@@ -123,7 +123,8 @@ internal class LambdaRules(project: Project) {
     private fun classify(lambda: KtExpression, depth: Int): LambdaRun {
         val outer = lambda.withWrappers().last()
         if ((outer.parent as? KtCallExpression)?.calleeExpression == outer) return LambdaRun.InPlace
-        val argument = argument(lambda) ?: return LambdaRun.Unknown
+        // The callee is missing: half-written code, or a project that hasn't synced. It has its own error.
+        val argument = argument(lambda) ?: return if (lambda.isArgument()) LambdaRun.Silent else LambdaRun.Unknown
         val function = argument.function
         val parameter = argument.parameter
 

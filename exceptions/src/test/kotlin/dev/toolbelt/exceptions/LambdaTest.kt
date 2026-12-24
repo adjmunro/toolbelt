@@ -163,6 +163,13 @@ class LambdaTest : CheckedExceptionsTestCase() {
         )
     }
 
+    fun `test a lambda passed to something unresolved is left alone`() {
+        open("fun f() { missing { io() } }")
+        assertEmpty(runInspection())
+        open("fun f() { io(); missing { io() } }")
+        assertSize(1, runInspection())
+    }
+
     fun `test an overridable function may do anything with its lambda`() = check(
         """
         import java.io.*
