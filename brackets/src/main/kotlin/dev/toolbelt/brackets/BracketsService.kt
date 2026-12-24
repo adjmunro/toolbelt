@@ -69,13 +69,13 @@ class BracketsService(private val project: Project) : Disposable {
         factory.eventMulticaster.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
                 if (event.caret == event.editor.caretModel.primaryCaret) {
-                    withCurrent(event.editor) { scope, document -> scope.caretMoved(document, document.settings) }
+                    withCurrent(event.editor) { scope, document -> scope.caretMoved(document, BracketsSettings.getInstance().state) }
                 }
             }
         }, this)
         factory.eventMulticaster.addVisibleAreaListener(object : VisibleAreaListener {
             override fun visibleAreaChanged(event: VisibleAreaEvent) {
-                withCurrent(event.editor) { scope, document -> scope.scrolled(document, document.settings) }
+                withCurrent(event.editor) { scope, document -> scope.scrolled(document, BracketsSettings.getInstance().state) }
             }
         }, this)
         project.messageBus.connect(this).subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
@@ -152,7 +152,7 @@ class BracketsService(private val project: Project) : Disposable {
         if (!PlatformGuides.takesGuides(editor) || shown(editor.document) == null) return
         val guides = EditorScope.getOrCreate(editor).platformGuides
         if (PlatformGuides.replacedIn(editor)) guides.hide() else guides.restore()
-        withCurrent(editor) { scope, document -> scope.refresh(document, document.settings) }
+        withCurrent(editor) { scope, document -> scope.refresh(document, BracketsSettings.getInstance().state) }
     }
 
     /**

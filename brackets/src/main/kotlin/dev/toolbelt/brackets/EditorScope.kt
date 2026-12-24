@@ -104,7 +104,8 @@ class EditorScope(private val editor: Editor) {
             val to = minOf(editor.document.textLength, visible.endOffset + visible.length)
             return Covered(listOf(TextRange(from, to)), null)
         }
-        // A line can be the whole file, as in minified JSON, so take the part of each line that can be seen.
+        // A line can be the whole file, as in minified JSON, and the visible range always holds whole lines, even
+        // soft-wrapped ones. Take the part of each row that can be seen.
         val screen = editor.scrollingModel.visibleArea
         val area = Rectangle(maxOf(0, screen.x - screen.width), screen.y, screen.width * 3, screen.height)
         val ranges = ArrayList<TextRange>()

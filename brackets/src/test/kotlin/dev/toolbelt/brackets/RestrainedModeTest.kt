@@ -123,11 +123,13 @@ class RestrainedModeTest : BracketsTestCase() {
         )
     }
 
-    fun `test switching the mode off removes the fading at once`() {
+    fun `test switching the mode off removes the fading at once and for good`() {
         openVisibly(code)
         caretTo("f(x")
         assertTrue(faded().isNotEmpty())
         change { copy(restrained = false) }
         assertEquals("", faded())
+        caretTo("1]")
+        assertEquals("a caret move before the next pass does not bring it back", "", faded())
     }
 }

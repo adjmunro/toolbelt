@@ -144,7 +144,9 @@ class PerformanceTest : BracketsTestCase() {
         report("caret move on one line of ${json.length / 1024} KB, restrained mode on", 40) {
             editor.caretModel.moveToOffset(spots[i++ % spots.size])
         }
-        assertTrue("${fades().size} of ${brackets().size}", fades().size < 500)
+        editor.caretModel.moveToOffset(spots.first())
+        // The IDE soft-wraps such a line, so a full screen of it holds nearly 2,000 brackets.
+        assertTrue("${fades().size} of ${brackets().size}", fades().size in 1..brackets().size / 20)
     }
 
     private fun typing(name: String, baseline: Long? = null): Long {
