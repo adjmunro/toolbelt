@@ -1,0 +1,380 @@
+package dev.toolbelt.exceptions
+
+import com.intellij.openapi.project.Project
+import com.intellij.psi.PsiElement
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.annotations.KaAnnotated
+import org.jetbrains.kotlin.analysis.api.components.resolveToCall
+import org.jetbrains.kotlin.analysis.api.expressions.expressionType
+import org.jetbrains.kotlin.analysis.api.resolution.KaExplicitReceiverValue
+import org.jetbrains.kotlin.analysis.api.resolution.KaFunctionCall
+import org.jetbrains.kotlin.analysis.api.resolution.KaImplicitReceiverValue
+import org.jetbrains.kotlin.analysis.api.resolution.KaReceiverValue
+import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
+import org.jetbrains.kotlin.analysis.api.resolution.symbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSamConstructorSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaValueParameterSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.allOverriddenSymbols
+import org.jetbrains.kotlin.analysis.api.symbols.symbol
+import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.analysis.api.types.isSubtypeOf
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.name.ClassId
+import org.jetbrains.kotlin.psi.KtAnnotatedExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtCallElement
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCatchClause
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDeclarationWithBody
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtThrowExpression
+import org.jetbrains.kotlin.psi.KtTryExpression
+import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.KtValueArgument
+import org.jetbrains.kotlin.psi.KtValueArgumentName
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
+
+/** What happens to an exception that leaves a lambda. */
+internal sealed interface LambdaRun {
+    /** It carries on from the call the lambda was passed to. */
+    data object InPlace : LambdaRun
+
+    /**
+     * The callee runs the lambda once per entry, inside a `try` that catches these classes. An
+     * exception is handled if every entry covers it. Otherwise it carries on from the call.
+     */
+    data class Catches(val calls: List<Set<ClassId>>) : LambdaRun
+
+    /** The functional interface's method declares these. We don't know who calls it. */
+    class Declares(val types: List<ExceptionType>) : LambdaRun
+
+    /** It fails the coroutine scope this other lambda belongs to. */
+    class JoinsScope(val scope: KtLambdaExpression) : LambdaRun
+
+    /** Nothing around the lambda can catch it. */
+    data object Detached : LambdaRun
+
+    /** Somebody else gets it later, so there is nothing to say here. */
+    data object Silent : LambdaRun
+
+    data object Unknown : LambdaRun
+}
+
+/** A lambda or function reference, and the call it is an argument of. */
+internal class LambdaArgument(val call: KaFunctionCall<*>, val parameter: KaValueParameterSymbol) {
+    val function: KaFunctionSymbol get() = call.symbol
+
+    /** The name used in the user's notes. A constructor goes by its class. */
+    val functionName: String?
+        get() = when (val function = function) {
+            is KaConstructorSymbol -> function.containingClassId?.asSingleFqName()?.asString()
+            else -> function.callableId?.asSingleFqName()?.asString()
+        }
+    val parameterName: String get() = parameter.name.asString()
+}
+
+/** Decides how a callee treats the lambdas passed to it. */
+internal class LambdaRules(project: Project) {
+    private val notes = LambdaNotes.of(project)
+
+    /** [lambda] is a lambda, an anonymous function, a function reference or a function-typed parameter. */
+    context(_: KaSession)
+    fun argument(lambda: KtExpression): LambdaArgument? {
+        val outer = lambda.withWrappers()
+        val parent = outer.last().parent
+        val call: KtElement = when {
+            parent is KtValueArgument -> parent.getStrictParentOfType<KtCallElement>()
+            parent is KtBinaryExpression && parent.right == outer.last() -> parent
+            else -> null
+        } ?: return null
+        val resolved = call.resolveToCall()?.successfulFunctionCallOrNull() ?: return null
+        val mapping = resolved.valueArgumentMapping
+        val parameter = outer.firstNotNullOfOrNull { mapping[it] } ?: return null
+        return LambdaArgument(resolved, parameter.symbol)
+    }
+
+    context(_: KaSession)
+    fun classify(lambda: KtExpression): LambdaRun = classify(lambda, depth = 0)
+
+    context(_: KaSession)
+    private fun classify(lambda: KtExpression, depth: Int): LambdaRun {
+        val outer = lambda.withWrappers().last()
+        if ((outer.parent as? KtCallExpression)?.calleeExpression == outer) return LambdaRun.InPlace
+        val argument = argument(lambda) ?: return LambdaRun.Unknown
+        val function = argument.function
+        val parameter = argument.parameter
+
+        fromUser(argument)?.let { return it }
+        fromBundledList(argument, lambda)?.let { return it }
+        if (function.contractRunsInPlace(parameter)) return LambdaRun.InPlace
+        if (function is KaNamedFunctionSymbol && function.isInline && !parameter.isNoinline && !parameter.isCrossinline) {
+            return LambdaRun.InPlace
+        }
+        interfaceMethod(argument)?.let { method ->
+            return LambdaRun.Declares(declaredExceptions(method, lambda))
+        }
+        if (function.isComposable()) return LambdaRun.Detached
+        return (parameter.psi as? KtParameter)?.let { fromSource(it, depth) } ?: LambdaRun.Unknown
+    }
+
+    context(_: KaSession)
+    private fun fromUser(argument: LambdaArgument): LambdaRun? {
+        val noted = argument.functionName?.let { notes.find(it, argument.parameterName) }
+        val annotations = argument.parameter.annotations.mapNotNull { it.classId?.asSingleFqName()?.asString() }
+        return when {
+            noted == LambdaNote.RUNS_IN_PLACE || annotations.any { it in CSENSE_RETHROWS } -> LambdaRun.InPlace
+            noted == LambdaNote.CATCHES_EVERYTHING || annotations.any { it in CSENSE_CATCHES } -> CATCHES_EVERYTHING
+            else -> null
+        }
+    }
+
+    /** Only behaviour that no signature or contract shows. */
+    context(_: KaSession)
+    private fun fromBundledList(argument: LambdaArgument, lambda: KtExpression): LambdaRun? {
+        val function = argument.function
+        val name = argument.functionName ?: return null
+        return when {
+            name in CATCH_ALL_FUNCTIONS -> CATCHES_EVERYTHING
+            name in IN_PLACE_FUNCTIONS || function is KaConstructorSymbol && ARRAY_CLASS.matches(name) -> LambdaRun.InPlace
+            name == "kotlinx.coroutines.launch" -> coroutine(argument, lambda, onOwn = LambdaRun.Detached)
+            // await() throws it again, wherever that is.
+            name == "kotlinx.coroutines.async" -> coroutine(argument, lambda, onOwn = LambdaRun.Silent)
+            name in DETACHED_FUNCTIONS -> LambdaRun.Detached
+            name.endsWith(".execute") && function.allOverriddenSymbols.any { it.fqName() == "java.util.concurrent.Executor.execute" } ->
+                LambdaRun.Detached
+            function.callableId?.packageName?.asString() == "kotlinx.coroutines.flow" ->
+                // The collector gets it, often through catch().
+                if (function.returnType.isSubtypeOf(FLOW)) LambdaRun.Silent else LambdaRun.InPlace
+            else -> null
+        }
+    }
+
+    /** `launch` and `async`: a failure goes to the scope they are called on, past any `try` in between. */
+    context(_: KaSession)
+    private fun coroutine(argument: LambdaArgument, lambda: KtExpression, onOwn: LambdaRun): LambdaRun {
+        val scope = scopeLambda(argument.call.extensionReceiver ?: argument.call.dispatchReceiver)
+        if (scope != null) {
+            val opener = argument(scope) ?: return LambdaRun.Unknown
+            when {
+                opener.functionName in SCOPE_FUNCTIONS -> return LambdaRun.JoinsScope(scope)
+                // supervisorScope lets its children fail alone, and with(viewModelScope) only borrows a scope.
+                opener.functionName == "kotlinx.coroutines.supervisorScope" -> {}
+                opener.function.callableId?.packageName?.asString() == "kotlin" -> {}
+                else -> return LambdaRun.Unknown
+            }
+        }
+        return if (argument.call.valueArgumentMapping.keys.any { it != lambda && hasExceptionHandler(it) }) LambdaRun.Silent else onOwn
+    }
+
+    context(_: KaSession)
+    private fun scopeLambda(receiver: KaReceiverValue?): KtLambdaExpression? {
+        val owner = when (receiver) {
+            is KaImplicitReceiverValue -> receiver.symbol.psi
+            is KaExplicitReceiverValue -> (receiver.expression as? KtThisExpression)?.owner()
+            else -> null
+        }
+        return owner as? KtLambdaExpression ?: (owner as? KtFunctionLiteral)?.parent as? KtLambdaExpression
+    }
+
+    /** `scope.launch(Dispatchers.IO + handler)` */
+    context(_: KaSession)
+    private fun hasExceptionHandler(context: KtExpression): Boolean =
+        context !is KtLambdaExpression &&
+            (listOf(context) + context.collectDescendantsOfType<KtExpression>())
+                .any { it.expressionType?.isSubtypeOf(EXCEPTION_HANDLER) == true }
+
+    context(_: KaSession)
+    private fun interfaceMethod(argument: LambdaArgument): KaNamedFunctionSymbol? {
+        val function = argument.function
+        val type: KaType = if (function is KaSamConstructorSymbol) function.returnType else argument.parameter.returnType
+        return type.interfaceMethod()
+    }
+
+    context(_: KaSession)
+    private fun fromSource(parameter: KtParameter, depth: Int): LambdaRun? {
+        val function = parameter.ownerFunction as? KtNamedFunction ?: return null
+        if (function.containingKtFile.isCompiled || !function.hasBody() || function.canBeOverridden()) return null
+        if (depth >= MAX_FUNCTIONS) return null
+        // Deeper answers stop at a different place, so only the first is worth keeping.
+        if (depth > 0) return readBody(function, parameter, depth)
+        return CachedValuesManager.getCachedValue(parameter) {
+            CachedValueProvider.Result.create(
+                LambdaRules(function.project).readBody(function, parameter, depth = 0),
+                LambdaNotes.dependencies(function.project) + PsiModificationTracker.MODIFICATION_COUNT,
+            )
+        }
+    }
+
+    /** Finds what surrounds each use of [parameter]. Any use that isn't a call or an in-place hand-over is unknown. */
+    private fun readBody(function: KtNamedFunction, parameter: KtParameter, depth: Int): LambdaRun = analyze(function) {
+        val name = parameter.name ?: return@analyze LambdaRun.Unknown
+        val shadowed = function.collectDescendantsOfType<KtNamedDeclaration> { it != parameter && it.name == name }.isNotEmpty()
+        if (shadowed) return@analyze LambdaRun.Unknown
+        val calls = ArrayList<Set<ClassId>>()
+        for (use in function.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }) {
+            if (use.isOtherName()) continue
+            if (use.isNullCheck()) continue
+            val direct = use.directCall()
+            val inside = if (direct != null) listOf(emptySet()) else when (val run = classify(use, depth + 1)) {
+                LambdaRun.InPlace -> listOf(emptySet())
+                is LambdaRun.Catches -> run.calls
+                else -> return@analyze LambdaRun.Unknown
+            }
+            val around = catchesAround(direct ?: use, function, depth) ?: return@analyze LambdaRun.Unknown
+            around.flatMapTo(calls) { outer -> inside.map { it + outer } }
+        }
+        if (calls.isNotEmpty() && calls.all(Set<ClassId>::isEmpty)) LambdaRun.InPlace else LambdaRun.Catches(calls.distinct())
+    }
+
+    /** Null if something between [use] and [function] isn't sure to run in place. */
+    context(_: KaSession)
+    private fun catchesAround(use: KtElement, function: KtNamedFunction, depth: Int): List<Set<ClassId>>? {
+        var caught = listOf(emptySet<ClassId>())
+        var child: PsiElement = use
+        while (child != function) {
+            val parent = child.parent ?: return null
+            when (parent) {
+                is KtTryExpression -> if (child == parent.tryBlock) {
+                    val here = parent.catchClauses.filterNot { it.rethrows() }
+                        .mapNotNull { it.caughtException()?.classId }
+                    caught = caught.map { it + here }
+                }
+                is KtLambdaExpression -> when (val run = classify(parent, depth)) {
+                    LambdaRun.InPlace -> {}
+                    is LambdaRun.Catches -> caught = caught.flatMap { outer -> run.calls.map { it + outer } }
+                    else -> return null
+                }
+                is KtNamedFunction -> if (parent != function) return null
+                is KtClassOrObject -> return null
+            }
+            child = parent
+        }
+        return caught
+    }
+
+    private companion object {
+        const val MAX_FUNCTIONS = 3
+        val CATCHES_EVERYTHING = LambdaRun.Catches(listOf(setOf(THROWABLE)))
+        val FLOW = ClassId.fromString("kotlinx/coroutines/flow/Flow")
+        val EXCEPTION_HANDLER = ClassId.fromString("kotlinx/coroutines/CoroutineExceptionHandler")
+        val ARRAY_CLASS = Regex("""kotlin\.\w*Array""")
+
+        val CSENSE_PACKAGES = listOf("csense.kotlin.annotations.exceptions", "org.csenseoss.kotlin.annotations.exceptions")
+        val CSENSE_RETHROWS = CSENSE_PACKAGES.map { "$it.RethrowsExceptions" }.toSet()
+        val CSENSE_CATCHES = CSENSE_PACKAGES.map { "$it.CatchesExceptions" }.toSet()
+
+        val CATCH_ALL_FUNCTIONS = setOf(
+            "kotlin.runCatching",
+            "kotlin.mapCatching",
+            "kotlin.recoverCatching",
+            "kotlin.test.assertFails",
+            "kotlin.test.assertFailsWith",
+            "org.junit.Assert.assertThrows",
+            "org.junit.jupiter.api.Assertions.assertThrows",
+            "org.junit.jupiter.api.assertThrows",
+        )
+        val IN_PLACE_FUNCTIONS = setOf(
+            "kotlinx.coroutines.suspendCancellableCoroutine",
+            "kotlinx.coroutines.runInterruptible",
+            "kotlinx.coroutines.withTimeoutOrNull",
+        )
+        val DETACHED_FUNCTIONS = setOf(
+            "kotlin.concurrent.thread",
+            "java.lang.Thread",
+            "java.util.concurrent.Executor.execute",
+        )
+        val SCOPE_FUNCTIONS = setOf(
+            "kotlinx.coroutines.coroutineScope",
+            "kotlinx.coroutines.withContext",
+            "kotlinx.coroutines.withTimeout",
+            "kotlinx.coroutines.withTimeoutOrNull",
+            "kotlinx.coroutines.runBlocking",
+            "kotlinx.coroutines.launch",
+            "kotlinx.coroutines.async",
+            "kotlinx.coroutines.flow.channelFlow",
+            "kotlinx.coroutines.flow.callbackFlow",
+        )
+    }
+}
+
+private val COMPOSABLE = ClassId.fromString("androidx/compose/runtime/Composable")
+
+internal fun KaAnnotated.isComposable(): Boolean = annotations.any { it.classId == COMPOSABLE }
+
+internal fun KtExpression.isArgument(): Boolean {
+    val outer = withWrappers().last()
+    val parent = outer.parent
+    return parent is KtValueArgument || parent is KtBinaryExpression && parent.right == outer && parent.operationToken == KtTokens.IDENTIFIER
+}
+
+private fun KaCallableSymbol.fqName(): String? = callableId?.asSingleFqName()?.asString()
+
+/** The expression with the labels, brackets and annotations around it, innermost first. */
+private fun KtExpression.withWrappers(): List<KtExpression> = generateSequence(this) {
+    it.parent as? KtParenthesizedExpression ?: it.parent as? KtLabeledExpression ?: it.parent as? KtAnnotatedExpression
+}.toList()
+
+/** The call when this name is what gets called: `b()`, `x.b()`, `b.invoke()`, `b?.invoke()`. */
+private fun KtNameReferenceExpression.directCall(): KtElement? {
+    val parent = parent
+    if (parent is KtCallExpression && parent.calleeExpression == this) return parent
+    if (parent !is KtQualifiedExpression || parent.receiverExpression != this) return null
+    val selector = parent.selectorExpression as? KtCallExpression ?: return null
+    return parent.takeIf { selector.calleeExpression?.text == "invoke" }
+}
+
+private fun KtNameReferenceExpression.isNullCheck(): Boolean {
+    val binary = parent as? KtBinaryExpression ?: return false
+    return binary.operationToken in setOf(KtTokens.EQEQ, KtTokens.EXCLEQ, KtTokens.EQEQEQ, KtTokens.EXCLEQEQEQ)
+}
+
+/** `x.b` without a call is a member of x that happens to share the name. */
+private fun KtNameReferenceExpression.isOtherName(): Boolean {
+    val parent = parent
+    return parent is KtDotQualifiedExpression && parent.selectorExpression == this ||
+        parent is KtValueArgumentName || parent is KtUserType
+}
+
+private fun KtNamedFunction.canBeOverridden(): Boolean {
+    val owner = parent.parent as? KtClassOrObject ?: return false
+    if (hasModifier(KtTokens.PRIVATE_KEYWORD) || hasModifier(KtTokens.FINAL_KEYWORD)) return false
+    val open = hasModifier(KtTokens.OPEN_KEYWORD) || hasModifier(KtTokens.OVERRIDE_KEYWORD) ||
+        owner is KtClass && owner.isInterface()
+    val ownerIsFinal = owner !is KtClass || !owner.isInterface() &&
+        listOf(KtTokens.OPEN_KEYWORD, KtTokens.ABSTRACT_KEYWORD, KtTokens.SEALED_KEYWORD).none(owner::hasModifier)
+    return open && !ownerIsFinal
+}
+
+/** `catch (e: IOException) { log(e); throw e }` catches nothing as far as the caller can tell. */
+internal fun KtCatchClause.rethrows(): Boolean {
+    val name = catchParameter?.name ?: return false
+    return catchBody?.collectDescendantsOfType<KtThrowExpression>().orEmpty().any { it.thrownExpression?.text == name }
+}
+
+context(_: KaSession)
+internal fun KtCatchClause.caughtException(): ExceptionType? = catchParameter?.symbol?.returnType?.asException()
+
+internal val KtDeclarationWithBody.isAnonymousFunction: Boolean get() = this is KtNamedFunction && nameIdentifier == null

@@ -1,10 +1,35 @@
 <idea-plugin>
   <depends>org.jetbrains.kotlin</depends>
+  <depends>com.intellij.java</depends>
 
   <extensions defaultExtensionNs="dev.toolbelt.ide">
     <feature
         id="exceptions"
         displayName="Checked exceptions"
-        description="Tracks exceptions that Kotlin code can throw."/>
+        description="Warns about checked exceptions that Kotlin code neither catches nor declares."/>
   </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <!-- alternativeId keeps @Suppress("CheckedExceptionsKotlin") working in code that used Csense. -->
+    <localInspection
+        language="kotlin"
+        shortName="ToolbeltCheckedExceptions"
+        alternativeId="CheckedExceptionsKotlin"
+        displayName="Unhandled checked exception"
+        groupName="Toolbelt"
+        enabledByDefault="true"
+        level="WARNING"
+        implementationClass="dev.toolbelt.exceptions.CheckedExceptionsInspection"/>
+    <projectConfigurable
+        parentId="dev.toolbelt.settings"
+        id="dev.toolbelt.settings.exceptions"
+        displayName="Checked Exceptions"
+        instance="dev.toolbelt.exceptions.ExceptionsConfigurable"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener
+        class="dev.toolbelt.exceptions.ExceptionsToggleListener"
+        topic="dev.toolbelt.core.FeatureToggleListener"/>
+  </applicationListeners>
 </idea-plugin>

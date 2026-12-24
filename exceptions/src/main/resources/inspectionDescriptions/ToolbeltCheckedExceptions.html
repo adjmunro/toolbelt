@@ -1,0 +1,16 @@
+<html>
+<body>
+Reports checked exceptions that nothing catches and no <code>@Throws</code> declares.
+<p>Checked means what it means in Java: any exception except <code>RuntimeException</code>, <code>Error</code> and
+their subclasses. Exceptions come from <code>throw</code>, <code>@Throws</code> and Java's <code>throws</code>.</p>
+<p><b>Example:</b></p>
+<pre><code>
+fun size(path: Path) = Files.size(path) // Unhandled IOException
+</code></pre>
+<p>Private and local functions need no <code>@Throws</code>. The warning appears where they are called.</p>
+<!-- tooltip end -->
+<p>When it isn't clear when a lambda runs, a <code>try</code> or <code>@Throws</code> around it counts as handling its
+exceptions.</p>
+<p>Unchecked exceptions, test sources and ignored exceptions are set in Settings | Tools | Toolbelt | Checked Exceptions.</p>
+</body>
+</html>
