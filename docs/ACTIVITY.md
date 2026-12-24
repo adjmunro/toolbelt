@@ -11,12 +11,13 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | agent: blame | Branch `worktree-agent-aeabb8ac3007ffcf2`, 60 tests pass. Tests use fixed sleeps, have the review look | needs review, then merge |
 | 2026-12-24 | agent: projectpaths | Branch `worktree-agent-aaf5dcfb019657023`, 49 tests pass | needs review, then merge |
 | 2026-12-24 | agent: brackets | Branch `worktree-agent-a10dc6497a6276dbe`, 89 tests pass, images checked by main | needs review, then merge |
-| 2026-12-24 | agent: diffbase | Own worktree | running |
+| 2026-12-25 | agent: diffbase | Branch `worktree-agent-ad10e4205e824f123` (also carries brackets), 108 tests, images checked by main. Ask for `diff.autoRefreshIndex=false` or `git diff-index` so it never takes the index lock | needs review, then merge |
 | 2026-12-24 | agent: review 1 | `brackets` and `projectpaths`, with test-quality | running |
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
 | 2026-12-25 | agent: catalogs | Branch `worktree-agent-aaaaef530e32545be` (also carries brackets), 76 tests pass, images checked by main | needs review, then merge |
 | 2026-12-25 | agent: mismatch | Own worktree | running |
+| 2026-12-25 | agent: exceptions-dive | Building `exceptions` in worktree `exceptions`, branch `worktree-exceptions` | running |
 
 ## Order of work
 
