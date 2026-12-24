@@ -9,7 +9,7 @@ import com.intellij.lang.Language
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
-import com.intellij.openapi.application.runReadAction
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.components.SerializablePersistentStateComponent
 import com.intellij.openapi.components.Service
@@ -96,9 +96,9 @@ internal class IdeHint : SerializablePersistentStateComponent<IdeHint.Data>(Data
     }
 
     private fun isOursOn(): Boolean =
-        CatalogsSettings.isOn { it.scriptHints } && runReadAction { DeclarativeInlayHintsSettings.getInstance().isProviderEnabled(OUR_PROVIDER) } != false
+        CatalogsSettings.isOn { it.scriptHints } && runReadActionBlocking { DeclarativeInlayHintsSettings.getInstance().isProviderEnabled(OUR_PROVIDER) } != false
 
-    private fun stored(): Boolean? = runReadAction { DeclarativeInlayHintsSettings.getInstance().isProviderEnabled(IDE_PROVIDER) }
+    private fun stored(): Boolean? = runReadActionBlocking { DeclarativeInlayHintsSettings.getInstance().isProviderEnabled(IDE_PROVIDER) }
 
     private fun forgetStored() = runWriteAction {
         val hints = DeclarativeInlayHintsSettings.getInstance()
