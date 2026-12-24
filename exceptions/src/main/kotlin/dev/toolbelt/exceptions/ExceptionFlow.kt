@@ -66,12 +66,19 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
     private val runs = HashMap<KtExpression, LambdaRun>()
     private val handledBy = HashMap<KtDeclaration, List<ExceptionType>>()
 
+    /** How often [findUnhandled] went over the file. */
+    var passes = 0
+        private set
+
     context(_: KaSession)
     fun findUnhandled(): Map<ThrowSite, List<Unhandled>> {
         val sites = collectThrowSites(file, filter)
         // A private function's exceptions depend on those of the functions it calls, in any order and
         // possibly in a circle. The sets only grow, so repeat until they stop.
-        while (sites.any { site -> spread(site) }) ProgressManager.checkCanceled()
+        do {
+            ProgressManager.checkCanceled()
+            passes++
+        } while (sites.count { site -> spread(site) } > 0)
         return sites.associateWith { site ->
             thrownAt(site).mapNotNull { (exception, origin) ->
                 (walk(site, exception).outcome as? Escapes)?.let { Unhandled(exception, origin, it.way) }
@@ -104,10 +111,12 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
         site.rethrown?.let { rethrown ->
             for (exception in caught[rethrown.clause].orEmpty()) {
                 val type = rethrown.type
-                when {
-                    type == null || exception.isSubtypeOf(type) -> result.putIfAbsent(exception, null)
-                    type.isSubtypeOf(exception) && filter.reports(type, declared = false) -> result.putIfAbsent(type, null)
+                val left = when {
+                    type == null || exception.isSubtypeOf(type) -> exception
+                    type.isSubtypeOf(exception) && filter.reports(type, declared = false) -> type
+                    else -> continue
                 }
+                if (rethrown.check.answer(left) != false) result.putIfAbsent(left, null)
             }
         }
         return result
@@ -204,7 +213,7 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
     private fun leave(lambda: KtExpression, exception: ExceptionType): LambdaRun {
         val run = runs.getOrPut(lambda) { rules.classify(lambda) }
         if (run !is LambdaRun.Catches) return run
-        return if (run.calls.all { classes -> classes.any { exception.isSubtypeOf(it) } }) run else run.afterwards
+        return if (run.calls.all { classes -> classes.any { it.covers(exception) } }) run else run.afterwards
     }
 
     context(_: KaSession)

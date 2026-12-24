@@ -64,7 +64,7 @@ internal sealed interface LambdaRun {
      * The callee calls the lambda once per entry, inside a `try` that catches these classes. An
      * exception is handled if every entry covers it. Any other goes the way of [afterwards].
      */
-    data class Catches(val calls: List<Set<ClassId>>, val afterwards: LambdaRun) : LambdaRun
+    data class Catches(val calls: List<Set<Caught>>, val afterwards: LambdaRun) : LambdaRun
 
     /** The functional interface's method declares these. We don't know who calls it. */
     class Declares(val types: List<ExceptionType>) : LambdaRun
@@ -115,10 +115,11 @@ internal class LambdaRules(project: Project) {
     }
 
     context(_: KaSession)
-    fun classify(lambda: KtExpression): LambdaRun = classify(lambda, depth = 0)
+    fun classify(lambda: KtExpression): LambdaRun = classify(lambda, reading = emptyList())
 
+    /** [reading] is the parameters whose functions we are in the middle of, outermost first. */
     context(_: KaSession)
-    private fun classify(lambda: KtExpression, depth: Int): LambdaRun {
+    private fun classify(lambda: KtExpression, reading: List<KtParameter>): LambdaRun {
         val outer = lambda.withWrappers().last()
         if ((outer.parent as? KtCallExpression)?.calleeExpression == outer) return LambdaRun.InPlace
         // The callee is missing: half-written code, or a project that hasn't synced. It has its own error.
@@ -131,7 +132,7 @@ internal class LambdaRules(project: Project) {
         val isInline = function is KaNamedFunctionSymbol && function.isInline
         if (function.isComposable() && !isInline) return LambdaRun.Detached
         // Before the signature, because an inline function may catch what its lambda throws.
-        (parameter.psi as? KtParameter)?.let { fromSource(it, depth) }?.takeIf { it != LambdaRun.Unknown }?.let { return it }
+        (parameter.psi as? KtParameter)?.let { fromSource(it, reading) }?.takeIf { it != LambdaRun.Unknown }?.let { return it }
         if (function.contractRunsInPlace(parameter)) return LambdaRun.InPlace
         if (isInline && !parameter.isNoinline && !parameter.isCrossinline) return LambdaRun.InPlace
         interfaceMethod(argument)?.let { method ->
@@ -214,53 +215,54 @@ internal class LambdaRules(project: Project) {
     }
 
     context(_: KaSession)
-    private fun fromSource(parameter: KtParameter, depth: Int): LambdaRun? {
+    private fun fromSource(parameter: KtParameter, reading: List<KtParameter>): LambdaRun? {
+        // Recursion, such as a retry or a tree walk. The calls we find on the way round are all there are.
+        if (parameter in reading) return NEVER_CALLED
         val function = parameter.ownerFunction as? KtNamedFunction ?: return null
         if (function.containingKtFile.isCompiled || !function.hasBody() || function.canBeOverridden()) return null
-        if (depth >= MAX_FUNCTIONS) return null
-        // Deeper answers stop at a different place, so only the first is worth keeping.
-        if (depth > 0) return readBody(function, parameter, depth)
+        if (reading.size >= MAX_FUNCTIONS) return null
+        // Further in, the answer depends on where we came from, so only the first is worth keeping.
+        if (reading.isNotEmpty()) return readBody(function, parameter, reading)
         return CachedValuesManager.getCachedValue(parameter) {
             CachedValueProvider.Result.create(
-                LambdaRules(function.project).readBody(function, parameter, depth = 0),
+                LambdaRules(function.project).readBody(function, parameter, outer = emptyList()),
                 LambdaNotes.dependencies(function.project) + PsiModificationTracker.MODIFICATION_COUNT,
             )
         }
     }
 
     /** Follows each use of [parameter] outwards, collecting what the `try` blocks around it catch. */
-    private fun readBody(function: KtNamedFunction, parameter: KtParameter, depth: Int): LambdaRun = analyze(function) {
+    private fun readBody(function: KtNamedFunction, parameter: KtParameter, outer: List<KtParameter>): LambdaRun = analyze(function) {
+        val reading = outer + parameter
         val name = parameter.name ?: return@analyze LambdaRun.Unknown
         val runs = ArrayList<Run>()
         for (use in function.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }) {
-            // A function that passes the lambda back to itself, such as a retry, adds nothing new.
-            if (!use.refersTo(parameter) || use.isNullCheck() || argument(use)?.parameter?.psi == parameter) continue
+            if (!use.refersTo(parameter) || use.isNullCheck()) continue
             val call = use.directCall()
-            if (call != null) runs += follow(call, function, depth) else runs += leave(use, function, depth + 1, emptySet())
+            if (call != null) runs += follow(call, function, reading) else runs += leave(use, function, reading, emptySet())
         }
         val afterwards = runs.map { it.afterwards }.distinct().singleOrNull() ?: LambdaRun.Unknown
         when {
-            // Never called, so it never throws.
-            runs.isEmpty() -> LambdaRun.Catches(emptyList(), LambdaRun.InPlace)
+            runs.isEmpty() -> NEVER_CALLED
             runs.all { it.caught.isEmpty() } -> afterwards
             else -> LambdaRun.Catches(runs.map { it.caught }.distinct(), afterwards)
         }
     }
 
     /** One way the lambda gets called: what catches its exceptions, and where the others go. */
-    private class Run(val caught: Set<ClassId>, val afterwards: LambdaRun)
+    private class Run(val caught: Set<Caught>, val afterwards: LambdaRun)
 
     context(_: KaSession)
-    private fun follow(from: KtElement, function: KtNamedFunction, depth: Int, caughtInside: Set<ClassId> = emptySet()): List<Run> {
+    private fun follow(from: KtElement, function: KtNamedFunction, reading: List<KtParameter>, caughtInside: Set<Caught> = emptySet()): List<Run> {
         var caught = caughtInside
         var child: PsiElement = from
         while (child != function) {
             val parent = child.parent ?: break
             when (parent) {
                 is KtTryExpression -> if (child == parent.tryBlock) {
-                    caught = caught + parent.catchClauses.filterNot { it.rethrows() }.mapNotNull { it.caughtException()?.classId }
+                    caught = caught + parent.catchClauses.caught()
                 }
-                is KtLambdaExpression -> return leave(parent, function, depth, caught)
+                is KtLambdaExpression -> return leave(parent, function, reading, caught)
                 is KtNamedFunction -> if (parent != function) return listOf(Run(caught, LambdaRun.Unknown))
                 is KtClassOrObject -> return listOf(Run(caught, LambdaRun.Unknown))
             }
@@ -271,21 +273,24 @@ internal class LambdaRules(project: Project) {
 
     /** Carries on from a lambda inside [function], or from the place where it passes its own lambda on. */
     context(_: KaSession)
-    private fun leave(lambda: KtExpression, function: KtNamedFunction, depth: Int, caught: Set<ClassId>): List<Run> =
-        when (val run = classify(lambda, depth)) {
-            LambdaRun.InPlace -> follow(lambda, function, depth, caught)
+    private fun leave(lambda: KtExpression, function: KtNamedFunction, reading: List<KtParameter>, caught: Set<Caught>): List<Run> =
+        when (val run = classify(lambda, reading)) {
+            LambdaRun.InPlace -> follow(lambda, function, reading, caught)
             is LambdaRun.Catches -> run.calls.flatMap {
-                if (run.afterwards == LambdaRun.InPlace) follow(lambda, function, depth, caught + it) else listOf(Run(caught + it, run.afterwards))
+                if (run.afterwards == LambdaRun.InPlace) follow(lambda, function, reading, caught + it) else listOf(Run(caught + it, run.afterwards))
             }
-            is LambdaRun.JoinsScope -> leave(run.scope, function, depth, caught)
-            LambdaRun.Silent -> listOf(Run(caught + THROWABLE, LambdaRun.InPlace))
+            is LambdaRun.JoinsScope -> leave(run.scope, function, reading, caught)
+            LambdaRun.Silent -> listOf(Run(caught + Caught(THROWABLE), LambdaRun.InPlace))
             LambdaRun.Detached -> listOf(Run(caught, LambdaRun.Detached))
             LambdaRun.Unknown, is LambdaRun.Declares -> listOf(Run(caught, LambdaRun.Unknown))
         }
 
     private companion object {
         const val MAX_FUNCTIONS = 3
-        val CATCHES_EVERYTHING = LambdaRun.Catches(listOf(setOf(THROWABLE)), LambdaRun.InPlace)
+        val CATCHES_EVERYTHING = LambdaRun.Catches(listOf(setOf(Caught(THROWABLE))), LambdaRun.InPlace)
+
+        /** So it never throws either. */
+        val NEVER_CALLED = LambdaRun.Catches(emptyList(), LambdaRun.InPlace)
         val FLOW = ClassId.fromString("kotlinx/coroutines/flow/Flow")
         val EXCEPTION_HANDLER = ClassId.fromString("kotlinx/coroutines/CoroutineExceptionHandler")
         val ARRAY_CLASS = Regex("""kotlin\.\w*Array""")
@@ -371,18 +376,6 @@ private fun KtNamedFunction.canBeOverridden(): Boolean {
     val ownerIsFinal = owner !is KtClass || !owner.isInterface() &&
         listOf(KtTokens.OPEN_KEYWORD, KtTokens.ABSTRACT_KEYWORD, KtTokens.SEALED_KEYWORD).none(owner::hasModifier)
     return open && !ownerIsFinal
-}
-
-/**
- * `catch (e: IOException) { log(e); throw e }` catches nothing as far as the caller can tell.
- * `if (e is CancellationException) throw e` is how a coroutine helper stops, and doesn't count.
- */
-context(_: KaSession)
-private fun KtCatchClause.rethrows(): Boolean {
-    val name = catchParameter?.name ?: return false
-    return catchBody?.collectDescendantsOfType<KtThrowExpression>().orEmpty()
-        .mapNotNull { it.thrownExpression }
-        .any { it.text == name && it.expressionType?.asException()?.isCancellation() != true }
 }
 
 context(_: KaSession)

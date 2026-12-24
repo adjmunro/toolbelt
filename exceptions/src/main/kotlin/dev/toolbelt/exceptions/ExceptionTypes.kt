@@ -46,6 +46,9 @@ internal fun ExceptionType.isSubtypeOf(other: ClassId): Boolean = classId == oth
 context(_: KaSession)
 internal fun ExceptionType.isCancellation(): Boolean = CANCELLATIONS.any { isSubtypeOf(it) }
 
+context(_: KaSession)
+internal fun ExceptionType.isUnchecked(): Boolean = UNCHECKED.any { isSubtypeOf(it) }
+
 /** `Exception` or `Throwable` itself, which may turn out to be anything, checked or not. */
 internal val ExceptionType.isVague: Boolean
     get() = classId == THROWABLE || classId.asString() == "java/lang/Exception" || classId.asString() == "kotlin/Exception"
@@ -69,7 +72,7 @@ internal class ExceptionFilter(private val unchecked: UncheckedMode, private val
         // Coroutines use it to stop. Catching it by accident breaks them.
         exception.isCancellation() -> Verdict.NEVER
         ignored.matches(exception.fqName) { exception.superNames() } -> Verdict.NEVER
-        UNCHECKED.any { exception.isSubtypeOf(it) } -> Verdict.UNCHECKED
+        exception.isUnchecked() -> Verdict.UNCHECKED
         else -> Verdict.CHECKED
     }
 

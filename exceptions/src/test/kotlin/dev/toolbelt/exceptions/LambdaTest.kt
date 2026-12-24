@@ -178,20 +178,48 @@ class LambdaTest : CheckedExceptionsTestCase() {
             "circles.kt",
             """
             import java.io.*
+            class Node(val children: List<Node>)
+            fun Node.walk(action: (Node) -> Unit) { action(this); children.forEach { it.walk { n -> action(n) } } }
+            fun Node.walkSafely(action: (Node) -> Unit) {
+                try { action(this) } catch (e: IOException) {}
+                children.forEach { it.walkSafely { n -> action(n) } }
+            }
             fun retry(times: Int, b: () -> Unit) {
                 try { b() } catch (e: IOException) { if (times > 0) retry(times - 1, b) }
             }
-            fun ping(b: () -> Unit) { pong(b) }
-            fun pong(b: () -> Unit) { ping(b) }
+            fun retryWrapped(times: Int, b: () -> Unit) {
+                try { b() } catch (e: IOException) { if (times > 0) retryWrapped(times - 1) { b() } }
+            }
+            fun ping(times: Int, f: () -> Unit) { f(); if (times > 0) pong(times - 1) { f() } }
+            fun pong(times: Int, g: () -> Unit) { try { g() } catch (e: IOException) {}; if (times > 0) ping(times - 1) { g() } }
+            fun forever(f: () -> Unit) { andEver { f() } }
+            fun andEver(g: () -> Unit) { forever { g() } }
             """.trimIndent(),
         )
         check(
             """
-            fun a() { retry(3) { io() } }
-            fun b() { retry(3) { <w>sql</w>() } }
-            fun c() { ping { <w>io</w>() } }
+            fun a(n: Node) { n.walk { <w>io</w>() } }
+            fun b(n: Node) { n.walkSafely { io(); <w>sql</w>() } }
+            fun c() { retry(3) { io(); <w>sql</w>() } }
+            fun d() { retryWrapped(3) { io(); <w>sql</w>() } }
+            fun e() { ping(3) { <w>io</w>() } }
+            fun f() { pong(3) { <w>io</w>() } }
+            fun neverRuns() { forever { io() } }
             """,
         )
+    }
+
+    fun `test project functions are read three deep`() {
+        myFixture.addFileToProject(
+            "deep.kt",
+            """
+            fun one(b: () -> Unit) { try { b() } catch (e: java.io.IOException) {} }
+            fun two(b: () -> Unit) { one { b() } }
+            fun three(b: () -> Unit) { two { b() } }
+            fun four(b: () -> Unit) { three { b() } }
+            """.trimIndent(),
+        )
+        check("fun a() { three { io() } }\nfun b() { four { <w>io</w>() } }")
     }
 
     fun `test a try around an object does not cover its getters`() {

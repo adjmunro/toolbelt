@@ -1,5 +1,11 @@
 package dev.toolbelt.exceptions
 
+import com.intellij.openapi.application.ReadAction
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.util.concurrency.AppExecutorUtil
+import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.psi.KtFile
+
 /** Private and local functions don't need `@Throws`. Their callers get the warning. */
 class PrivateFunctionsTest : CheckedExceptionsTestCase() {
     fun `test the caller of a private function gets the warning`() = check(
@@ -88,4 +94,20 @@ class PrivateFunctionsTest : CheckedExceptionsTestCase() {
         fun b(m: ConcurrentHashMap<String, Int>) { a(m) }
         """,
     )
+
+    fun `test one pass follows private functions that are declared before their callers`() {
+        val chain = (1..50).joinToString("\n") { "private fun f$it() { f${it - 1}() }" }
+        open("private fun f0() { io() }\n$chain\nfun top() { f50() }")
+        val file = myFixture.file as KtFile
+        val run = ReadAction.nonBlocking<Pair<Int, Int>> {
+            analyze(file) {
+                val filter = ExceptionFilter(UncheckedMode.NEVER, IgnoreList(emptyList()))
+                val flow = ExceptionFlow(file, filter, LambdaRules(project))
+                flow.findUnhandled().size to flow.passes
+            }
+        }
+        val (unhandled, passes) = PlatformTestUtil.waitForFuture(run.submit(AppExecutorUtil.getAppExecutorService()), 60_000)!!
+        assertEquals(1, unhandled)
+        assertEquals("the second pass finds nothing new", 2, passes)
+    }
 }

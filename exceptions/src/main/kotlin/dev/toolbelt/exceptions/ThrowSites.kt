@@ -75,8 +75,11 @@ internal class ThrowSite(
     val isReference: Boolean = false,
 )
 
-/** [type] is the static type of `e`, which a smart cast can make narrower than the clause's. */
-internal class Rethrown(val clause: KtCatchClause, val type: ExceptionType?)
+/**
+ * [type] is the static type of `e`, which a smart cast can make narrower than the clause's. [check] is
+ * what the code before the `throw` found out about it.
+ */
+internal class Rethrown(val clause: KtCatchClause, val type: ExceptionType?, val check: Check)
 
 /** Whether we work out what [this] throws instead of asking for `@Throws`. */
 context(_: KaSession)
@@ -229,7 +232,7 @@ private fun throwSite(element: KtThrowExpression, thrown: KtExpression, filter: 
     val caught = (thrown as? KtSimpleNameExpression)?.resolveToCall()?.successfulVariableAccessCall()?.symbol?.psi as? KtParameter
     if (caught != null && caught.isCatchParameter) {
         val clause = caught.getStrictParentOfType<KtCatchClause>() ?: return null
-        return ThrowSite(element, element, callee = null, rethrown = Rethrown(clause, type))
+        return ThrowSite(element, element, callee = null, rethrown = Rethrown(clause, type, clause.checksBefore(thrown)))
     }
     if (type == null || !filter.reports(type, declared = false)) return null
     // In getOrElse { throw it } all we know is Throwable, and it could just as well be unchecked.
@@ -241,20 +244,6 @@ context(_: KaSession)
 private fun KtExpression.isConstructorCall(): Boolean {
     val call = if (this is KtQualifiedExpression) selectorExpression else this
     return call?.resolveToCall()?.successfulFunctionCallOrNull()?.symbol is KaConstructorSymbol
-}
-
-/**
- * The expressions this one may evaluate to. After `throw` the compiler gives `a!!`, `a ?: b` and `if`
- * the expected type, Throwable, so only the parts tell us what is thrown.
- */
-private fun KtExpression.results(): List<KtExpression> = when (this) {
-    is KtParenthesizedExpression -> expression?.results().orEmpty()
-    is KtPostfixExpression -> if (operationToken == KtTokens.EXCLEXCL) baseExpression?.results().orEmpty() else listOf(this)
-    is KtBinaryExpression -> if (operationToken == KtTokens.ELVIS) left?.results().orEmpty() + right?.results().orEmpty() else listOf(this)
-    is KtIfExpression -> then?.results().orEmpty() + `else`?.results().orEmpty()
-    is KtWhenExpression -> entries.flatMap { it.expression?.results().orEmpty() }
-    is KtBlockExpression -> statements.lastOrNull()?.results().orEmpty()
-    else -> listOf(this)
 }
 
 /** Only as an argument. A stored reference throws nothing until somebody calls it. */
