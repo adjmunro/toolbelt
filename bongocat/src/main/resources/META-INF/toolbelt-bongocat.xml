@@ -5,4 +5,18 @@
         displayName="Bongo cat"
         description="A cat that drums along as you type."/>
   </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <applicationConfigurable
+        parentId="dev.toolbelt.settings"
+        id="dev.toolbelt.settings.bongocat"
+        displayName="Bongo Cat"
+        instance="dev.toolbelt.bongocat.BongoCatConfigurable"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener
+        topic="com.intellij.openapi.actionSystem.ex.AnActionListener"
+        class="dev.toolbelt.bongocat.BongoCatTypingListener"/>
+  </applicationListeners>
 </idea-plugin>
