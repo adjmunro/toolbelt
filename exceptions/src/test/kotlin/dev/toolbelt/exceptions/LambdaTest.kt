@@ -327,7 +327,7 @@ class LambdaTest : CheckedExceptionsTestCase() {
             "map.merge(1, 1) { _, _ -> io() }",
             "map.replaceAll { _, _ -> io() }",
             "java.util.concurrent.ConcurrentHashMap<Int, Int>().computeIfAbsent(1) { io() }",
-            "java.util.Optional.of(1).ifPresent { io() }",
+            "java.util.Optional.empty<Int>().ifPresent { io() }",
         )
         for (call in calls) check(
             """
