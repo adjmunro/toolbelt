@@ -18,8 +18,9 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
         super.setUp()
         // Kotlin refuses to highlight a build script outside a real Gradle project.
         ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
-        // Never the developer's own Gradle cache.
-        LocalArtifacts.getInstance().folder = FileUtil.createTempDirectory("gradle-cache", null).toPath()
+        // Never the developer's own cache, init scripts or local repository.
+        GradleHome.folder = FileUtil.createTempDirectory("gradle-home", null).toPath()
+        LocalMaven.home = FileUtil.createTempDirectory("m2", null).toPath()
     }
 
     override fun tearDown() {
@@ -27,6 +28,8 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
             settings.loadState(CatalogsSettings.Data())
             ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
             LocalArtifacts.getInstance().forget()
+            GradleHome.folder = null
+            LocalMaven.home = null
             FakeSync.clear(project)
         } catch (e: Throwable) {
             addSuppressedException(e)
@@ -45,7 +48,7 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
         myFixture.configureFromExistingVirtualFile(myFixture.addFileToProject(name, text.trimIndent()).virtualFile)
     }
 
-    protected class Hint(val offset: Int, val text: String, val tooltip: String?, val action: InlayActionData?)
+    protected data class Hint(val offset: Int, val text: String, val tooltip: String?, val action: InlayActionData?)
 
     /** Runs the IDE's own highlighting and returns every declarative hint it put in the editor. */
     protected fun hints(): List<Hint> {

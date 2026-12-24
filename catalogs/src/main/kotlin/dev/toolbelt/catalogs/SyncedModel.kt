@@ -1,16 +1,22 @@
 package dev.toolbelt.catalogs
 
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
 import com.intellij.openapi.externalSystem.model.DataNode
+import com.intellij.openapi.externalSystem.model.ExternalProjectInfo
 import com.intellij.openapi.externalSystem.model.ProjectKeys
 import com.intellij.openapi.externalSystem.model.project.LibraryData
 import com.intellij.openapi.externalSystem.model.project.ProjectData
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.GradleModuleData
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentHashMap
 
 /** A Gradle project that has a library on its class path, and the version it got. */
 internal data class Resolution(val version: String, val module: GradleModule)
@@ -24,27 +30,43 @@ internal data class GradleModule(
 
 /** Reads what the last Gradle sync left in the IDE. Never runs Gradle. */
 internal object SyncedModel {
-    fun projects(project: Project): List<DataNode<ProjectData>> =
-        ProjectDataManager.getInstance().getExternalProjectsData(project, GradleConstants.SYSTEM_ID)
-            .mapNotNull { it.externalProjectStructure }
+    /** The last sync of the build in [root]. */
+    fun info(project: Project, root: VirtualFile): ExternalProjectInfo? =
+        ProjectDataManager.getInstance().getExternalProjectData(project, GradleConstants.SYSTEM_ID, root.path)
 
     /**
      * What each artefact resolved to in the build that [catalog] belongs to. Empty if there was no sync, or the
      * catalogue has changed since, because then the model describes other versions than the ones on screen.
      */
     fun resolutions(project: Project, catalog: VirtualFile): Map<Coordinate, Set<Resolution>> {
-        val root = CatalogFiles.buildRoot(catalog)?.path ?: return emptyMap()
-        val info = ProjectDataManager.getInstance().getExternalProjectData(project, GradleConstants.SYSTEM_ID, root)
-            ?: return emptyMap()
+        val info = CatalogFiles.buildRoot(catalog)?.let { info(project, it) } ?: return emptyMap()
         val structure = info.externalProjectStructure ?: return emptyMap()
         val isUnsaved = FileDocumentManager.getInstance().isFileModified(catalog)
         if (isUnsaved || catalog.timeStamp > info.lastSuccessfulImportTimestamp) return emptyMap()
+        return project.service<ResolutionCache>().get(structure, info.externalProjectPath)
+    }
 
+    /** Goes through every library of every module, which is a lot in a big build, so once per sync. */
+    @Service(Service.Level.PROJECT)
+    private class ResolutionCache {
+        private class Entry(val structure: WeakReference<DataNode<ProjectData>>, val resolutions: Map<Coordinate, Set<Resolution>>)
+
+        private val entries = ConcurrentHashMap<String, Entry>()
+
+        fun get(structure: DataNode<ProjectData>, buildPath: String): Map<Coordinate, Set<Resolution>> {
+            // Every sync stores a new structure.
+            entries[buildPath]?.takeIf { it.structure.get() === structure }?.let { return it.resolutions }
+            return collect(structure, buildPath).also { entries[buildPath] = Entry(WeakReference(structure), it) }
+        }
+    }
+
+    private fun collect(structure: DataNode<ProjectData>, buildPath: String): Map<Coordinate, Set<Resolution>> {
         val result = HashMap<Coordinate, MutableSet<Resolution>>()
         for (module in ExternalSystemApiUtil.findAll(structure, ProjectKeys.MODULE)) {
+            ProgressManager.checkCanceled()
             // The identity path also works for projects of an included build, run from the root one.
             val path = GradleModuleData(module).run { gradleIdentityPathOrNull ?: gradlePathOrNull } ?: continue
-            val gradleModule = GradleModule(path, info.externalProjectPath)
+            val gradleModule = GradleModule(path, buildPath)
             // Libraries hang off the module, or off its source sets, depending on the kind of module.
             for (library in ExternalSystemApiUtil.findAllRecursively(module, ProjectKeys.LIBRARY_DEPENDENCY)) {
                 val (coordinate, version) = coordinates(library.data.target) ?: continue

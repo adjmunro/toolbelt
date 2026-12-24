@@ -19,7 +19,6 @@ import com.intellij.psi.impl.FakePsiElement
 import com.intellij.util.ProcessingContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import org.jdom.Element
 import org.toml.lang.psi.TomlLiteral
 
 /** Addresses of pages about an artefact. */
@@ -62,22 +61,14 @@ internal object WebPages {
     }
 
     /** GitHub's releases page if the POM points at GitHub, else the project's own page. */
-    fun fromPom(pom: Element): String? {
-        val scm = child(pom, "scm")
-        val addresses = listOfNotNull(
-            text(scm, "url"), text(scm, "connection"), text(scm, "developerConnection"), text(pom, "url"),
-            text(child(pom, "issueManagement"), "url"),
-        )
-        addresses.firstNotNullOfOrNull { GITHUB.find(it) }?.let { match ->
+    fun fromPom(pom: Map<String, String>): String? {
+        val addresses = listOf("scm/url", "scm/connection", "scm/developerConnection", "url", "issueManagement/url")
+        addresses.firstNotNullOfOrNull { pom[it]?.let(GITHUB::find) }?.let { match ->
             val (owner, name) = match.destructured
             return "https://github.com/$owner/${name.removeSuffix(".git")}/releases"
         }
-        return text(pom, "url")?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        return pom["url"]?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
     }
-
-    fun child(element: Element?, name: String): Element? = element?.children?.firstOrNull { it.name == name }
-
-    fun text(element: Element?, name: String): String? = child(element, name)?.textTrim?.ifEmpty { null }
 
     private val GITHUB = Regex("""github\.com[/:]([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)""")
 
@@ -130,14 +121,16 @@ internal class ReleaseNotes(private val project: Project, private val scope: Cor
         repeat(MAX_POMS) {
             val pom = MavenClient.getInstance().pom(target.repository, coordinate, version, online) ?: return target.fallback
             WebPages.fromPom(pom)?.let { return it }
-            val next = WebPages.child(pom, "parent")
-                ?: WebPages.child(WebPages.child(pom, "dependencies"), "dependency")?.takeIf { coordinate.name.endsWith(".gradle.plugin") }
-                ?: return target.fallback
+            val next = when {
+                "parent/artifactId" in pom -> "parent"
+                coordinate.name.endsWith(".gradle.plugin") -> "dependencies/dependency"
+                else -> return target.fallback
+            }
             coordinate = Coordinate(
-                WebPages.text(next, "groupId") ?: return target.fallback,
-                WebPages.text(next, "artifactId") ?: return target.fallback,
+                pom["$next/groupId"] ?: return target.fallback,
+                pom["$next/artifactId"] ?: return target.fallback,
             )
-            version = WebPages.text(next, "version") ?: return target.fallback
+            version = pom["$next/version"] ?: return target.fallback
             WebPages.knownReleaseNotes(coordinate, version)?.let { return it }
         }
         return target.fallback

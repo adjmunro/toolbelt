@@ -1,6 +1,5 @@
 package dev.toolbelt.catalogs
 
-import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.PlatformTestUtil
 import dev.toolbelt.core.ToolbeltSettings
 import java.nio.file.Files
@@ -20,7 +19,7 @@ class CompletionTest : NetworkTestCase() {
 
     override fun setUp() {
         super.setUp()
-        val cache = FileUtil.createTempDirectory("files", null).toPath()
+        val cache = GradleHome.folder!!.resolve("caches/modules-2/files-2.1")
         for (folder in listOf(
             "com.squareup.okio/okio/3.9.0", "com.squareup.okio/okio/3.10.0", "com.squareup.okio/okio/4.0.0-alpha1",
             "com.google.gson/gson/2.11.0", "p.cached/p.cached.gradle.plugin/0.9", "p.cached/p.cached.gradle.plugin/0.10",
@@ -28,7 +27,6 @@ class CompletionTest : NetworkTestCase() {
             Files.createDirectories(cache.resolve(folder).resolve("abc123"))
         }
         LocalArtifacts.getInstance().apply {
-            this.folder = cache
             forget()
             val job = refresh(project)!!
             PlatformTestUtil.waitWithEventsDispatching("Gradle's cache was never read", { job.isCompleted }, 30)
@@ -92,15 +90,14 @@ class CompletionTest : NetworkTestCase() {
             "[libraries]\nz = { module = \"a:b\", version.ref = \"<caret>\" }" to listOf("kotlin", "multi.part"),
             "[plugins]\nz = { id = \"a\", version = { ref = \"<caret>\" } }" to listOf("kotlin", "multi.part"),
             "[bundles]\nz = [\"<caret>\"]" to listOf("dotted.name", "okhttp"),
-            "[<caret>]" to listOf("bundles"),
             "[libraries]\nz = { <caret> }" to listOf("group", "module", "name", "version"),
             "[plugins]\nz = { <caret> }" to listOf("id", "version"),
         )
-        for ((text, expected) in cases) {
-            val offered = complete(text)
-            if (offered.singleOrNull()?.startsWith("[") == true) assertEquals("[${expected.single()}]", offered.single())
-            else assertEquals(text, expected, offered.sorted())
-        }
+        for ((text, expected) in cases) assertEquals(text, expected, complete(text).sorted())
+    }
+
+    fun `test the IDE completes the one table left`() {
+        assertEquals(listOf("bundles"), complete("[libraries]\n[versions]\n[plugins]\n[<caret>]"))
     }
 
     fun `test a bundle doesn't offer what it has`() {

@@ -46,6 +46,10 @@ internal class DeclaredVersion(
     val canRaise: Boolean
         get() = reject.isEmpty() && exactLiteral != null
 
+    /** Snapshots live elsewhere, and "unspecified" is what people give to plugins of their own build. */
+    val isWorthLookingUp: Boolean
+        get() = toString().let { text -> text.any(Char::isDigit) && !text.contains("SNAPSHOT", ignoreCase = true) }
+
     /** Written the way Gradle's own reports write it. */
     override fun toString(): String {
         if (strictly == null && prefer == null && reject.isEmpty()) return require.orEmpty()

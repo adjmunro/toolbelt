@@ -1,6 +1,7 @@
 package dev.toolbelt.catalogs
 
 import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPassFactory
+import com.intellij.ide.trustedProjects.TrustedProjectsListener
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -36,6 +37,15 @@ internal class CatalogsToggleListener : FeatureToggleListener {
 /** A sync changes the resolved versions and possibly the repositories. */
 internal class CatalogsSyncListener(private val project: Project) : ProjectDataImportListener {
     override fun onImportFinished(projectPath: String?) {
+        VersionLookup.getInstance(project).reset()
+        refreshOpenEditors(project)
+    }
+}
+
+/** Trust is what the first lookup in a project was waiting for. */
+@JvmDefaultWithoutCompatibility
+internal class CatalogsTrustListener : TrustedProjectsListener {
+    override fun onProjectTrusted(project: Project) {
         VersionLookup.getInstance(project).reset()
         refreshOpenEditors(project)
     }

@@ -1,10 +1,15 @@
 package dev.toolbelt.catalogs
 
+import com.intellij.ide.trustedProjects.TrustedProjects
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl
 import org.jetbrains.plugins.gradle.settings.GradleSettings
+import java.time.Duration
 
 /** Points the public repositories at a [MavenServer], with an empty cache. */
 abstract class NetworkTestCase : CatalogTestCase() {
@@ -18,20 +23,39 @@ abstract class NetworkTestCase : CatalogTestCase() {
         PublicRepositories.google = server.url("google")
         PublicRepositories.pluginPortal = server.url("portal")
         MavenClient.getInstance().apply {
-            folder = FileUtil.createTempDirectory("metadata", null).toPath()
+            folder = FileUtil.createTempDirectory("metadata", null).toPath().resolve("current")
             clock = { now }
             forget()
         }
         VersionLookup.getInstance(project).reset()
+        declare("google(); mavenCentral()")
+    }
+
+    /** Declares repositories the way most projects do, where build scripts can't add their own. */
+    protected fun declare(repositories: String) = settingsScript(
+        """
+        dependencyResolutionManagement {
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories { $repositories }
+        }
+        """,
+    )
+
+    protected fun settingsScript(text: String) {
+        val file = myFixture.tempDirFixture.findOrCreateDir(".").findChild("settings.gradle.kts")
+        if (file == null) myFixture.tempDirFixture.createFile("settings.gradle.kts", text)
+        else runWriteAction { VfsUtil.saveText(file, text) }
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
     }
 
     override fun tearDown() {
         try {
             GradleSettings.getInstance(project).isOfflineWork = false
+            TrustedProjects.setProjectTrusted(project, true)
             PublicRepositories.central = PublicRepositories.CENTRAL_URL
             PublicRepositories.google = PublicRepositories.GOOGLE_URL
             PublicRepositories.pluginPortal = PublicRepositories.PLUGIN_PORTAL_URL
-            service<MavenClient>().apply { clock = System::currentTimeMillis; forget() }
+            service<MavenClient>().apply { clock = System::currentTimeMillis; deadline = Duration.ofSeconds(20); forget() }
             VersionLookup.getInstance(project).reset()
             server.close()
         } catch (e: Throwable) {

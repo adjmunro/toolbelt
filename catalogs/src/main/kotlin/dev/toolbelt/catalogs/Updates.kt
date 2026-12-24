@@ -71,7 +71,7 @@ internal class UpdateGutter : LineMarkerProviderDescriptor(), DumbAware {
     override fun getLineMarkerInfo(element: PsiElement): LineMarkerInfo<*>? {
         if (element !is LeafPsiElement || !CatalogsSettings.isOn { it.updates }) return null
         val file = CatalogFiles.asCatalog(element.containingFile) ?: return null
-        val entry = entryOf(file, element) ?: return null
+        val entry = UpdateActions.entryOf(file, element) ?: return null
         val update = Update.find(file, entry) ?: return null
 
         val text = "Version ${update.offer.best} is available, ${update.current} is declared"
@@ -79,9 +79,9 @@ internal class UpdateGutter : LineMarkerProviderDescriptor(), DumbAware {
             element, element.textRange, icon, { text },
             { event, clicked ->
                 // The file may have changed since the icon was drawn, so look again.
-                val now = entryOf(file, clicked)?.let { Update.find(file, it) } ?: return@LineMarkerInfo
+                val now = UpdateActions.at(file, clicked) ?: return@LineMarkerInfo
                 JBPopupFactory.getInstance().createActionGroupPopup(
-                    null, UpdateActions.group(file, now), DataManager.getInstance().getDataContext(event.component),
+                    null, now, DataManager.getInstance().getDataContext(event.component),
                     JBPopupFactory.ActionSelectionAid.SPEEDSEARCH, true,
                 ).show(RelativePoint(event))
             },
@@ -96,15 +96,19 @@ internal class UpdateGutter : LineMarkerProviderDescriptor(), DumbAware {
         VersionLookup.getInstance(file.project).refresh(file)
         LocalArtifacts.getInstance().refresh(file.project)
     }
-
-    private fun entryOf(file: TomlFile, element: PsiElement): Entry? {
-        val key = element.parent as? TomlKeySegment ?: return null
-        return Catalog.of(file).entryOf(key)
-    }
 }
 
 internal object UpdateActions {
     private const val MAX_COPY_ITEMS = 8
+
+    /** The popup for the entry whose key is [element], or null if there is nothing to offer any more. */
+    fun at(file: TomlFile, element: PsiElement): DefaultActionGroup? =
+        entryOf(file, element)?.let { Update.find(file, it) }?.let { group(file, it) }
+
+    fun entryOf(file: TomlFile, element: PsiElement): Entry? {
+        val key = element.parent as? TomlKeySegment ?: return null
+        return Catalog.of(file).entryOf(key)
+    }
 
     fun group(file: TomlFile, update: Update): DefaultActionGroup {
         val group = DefaultActionGroup()

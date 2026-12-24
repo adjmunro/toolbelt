@@ -8,6 +8,8 @@ import com.intellij.openapi.externalSystem.model.project.LibraryDependencyData
 import com.intellij.openapi.externalSystem.model.project.LibraryLevel
 import com.intellij.openapi.externalSystem.model.project.ModuleData
 import com.intellij.openapi.externalSystem.model.project.ProjectData
+import com.intellij.openapi.externalSystem.model.project.repository.ProjectRepositoryData
+import com.intellij.openapi.externalSystem.model.project.repository.UrlRepositoryData
 import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsDataStorage
 import com.intellij.openapi.project.Project
 import com.intellij.testFramework.PlatformTestUtil
@@ -17,8 +19,10 @@ import org.jetbrains.plugins.gradle.util.gradlePath
 /** Leaves in the IDE what a Gradle sync would, without running Gradle. */
 internal object FakeSync {
     /** [modules] maps a Gradle path to the `group:name:version` of each library on its class path. */
-    fun run(project: Project, root: String, modules: Map<String, List<String>>, importedAt: Long = Long.MAX_VALUE) {
-        store(project, root, modules, importedAt)
+    fun run(
+        project: Project, root: String, modules: Map<String, List<String>>, importedAt: Long = Long.MAX_VALUE, repositories: List<ProjectRepositoryData> = emptyList(),
+    ) {
+        store(project, root, modules, importedAt, repositories)
         refreshOpenEditors(project)
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
     }
@@ -26,12 +30,19 @@ internal object FakeSync {
     /** The next test gets the same project, so take the model out again. */
     fun clear(project: Project) {
         for (synced in ExternalProjectsDataStorage.getInstance(project).list(GradleConstants.SYSTEM_ID)) {
-            store(project, synced.externalProjectPath, emptyMap(), 0)
+            store(project, synced.externalProjectPath, emptyMap(), 0, emptyList())
         }
     }
 
-    private fun store(project: Project, root: String, modules: Map<String, List<String>>, importedAt: Long) {
+    /** As the model has a repository that a build script declares. */
+    fun repository(url: String, type: UrlRepositoryData.Type = UrlRepositoryData.Type.MAVEN): ProjectRepositoryData =
+        UrlRepositoryData(GradleConstants.SYSTEM_ID, url, url, type)
+
+    private fun store(
+        project: Project, root: String, modules: Map<String, List<String>>, importedAt: Long, repositories: List<ProjectRepositoryData>,
+    ) {
         val projectNode = DataNode(ProjectKeys.PROJECT, ProjectData(GradleConstants.SYSTEM_ID, "demo", root, root), null)
+        repositories.forEach { projectNode.createChild(ProjectRepositoryData.KEY, it) }
         for ((path, libraries) in modules) {
             val module = ModuleData(path, GradleConstants.SYSTEM_ID, "JAVA_MODULE", path, root, "$root$path")
             module.gradlePath = path

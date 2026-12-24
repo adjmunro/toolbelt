@@ -20,9 +20,15 @@ internal object CatalogFiles {
     /** Gradle names a catalogue after its file: `libs.versions.toml` is `libs`. */
     fun nameOf(file: PsiFile): String = file.originalFile.name.removeSuffix(Catalog.FILE_SUFFIX)
 
+    /** The settings script of the build a catalogue belongs to: the nearest one above it. */
+    fun settingsScript(catalog: VirtualFile): VirtualFile? =
+        generateSequence(catalog.parent) { it.parent }
+            // In Gradle's own order of preference.
+            .firstNotNullOfOrNull { folder -> listOf("settings.gradle", "settings.gradle.kts").firstNotNullOfOrNull { folder.findChild(it) } }
+
     /** The folder of the build a catalogue belongs to. */
     fun buildRoot(catalog: VirtualFile): VirtualFile? =
-        catalog.parent?.let { if (it.name == FOLDER) it.parent else it }
+        settingsScript(catalog)?.parent ?: catalog.parent?.let { if (it.name == FOLDER) it.parent else it }
 
     /**
      * The catalogue a script means by [name]. The synced model knows of custom names and places. Before a
