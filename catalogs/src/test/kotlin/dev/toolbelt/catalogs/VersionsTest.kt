@@ -50,4 +50,43 @@ class VersionsTest : TestCase() {
 
     private fun offer(current: String, vararg available: String, preReleases: Boolean = false) =
         Versions.offer(current, listOf(available.toSet()), preReleases)
+
+    fun `test the number after a flavour is part of it`() {
+        assertEquals("12.8.1.jre8", offer("12.4.2.jre8", "12.4.2.jre8", "12.8.1.jre8", "12.4.2.jre11", "12.8.1.jre11")?.best)
+        assertEquals("0.3.1-kotlin-1.9", offer("0.3.0-kotlin-1.9", "0.3.1-kotlin-1.9", "0.3.1-kotlin-2.1", "0.3.0-kotlin-2.1")?.best)
+        assertNull(offer("42.2.5", "42.2.5", "42.2.6.jre7"))
+    }
+
+    fun `test a version made for another version stays with it`() {
+        val ksp = arrayOf("2.1.0-1.0.28", "2.1.0-1.0.29", "2.1.20-1.0.32", "2.2.0-2.0.2", "2.3.0")
+        assertEquals("2.1.0-1.0.29", offer("2.1.0-1.0.28", *ksp)?.best)
+        assertNull(offer("2.1.0-1.0.29", *ksp))
+        assertNull("the second half may be the other project's version", offer("0.3.0-2.1.0", "0.3.0-2.2.0"))
+        assertNull(offer("2.1.0-RC-1.0.28", "2.1.0-RC2-1.0.29", "2.1.0-1.0.29"))
+        assertNull(offer("1.0", "1.0-1", "2.0-1", "2.0.0-20250101.123456-1"))
+    }
+
+    fun `test knows which version another one was made for`() {
+        assertTrue(Versions.isPinnedTo("2.1.0-1.0.28", "2.1.0"))
+        assertFalse(Versions.isPinnedTo("2.1.0-1.0.28", "2.1"))
+        assertFalse(Versions.isPinnedTo("2.1.0-RC1", "2.1.0"))
+        assertFalse(Versions.isPinnedTo("2.1.0", "2.1.0"))
+    }
+
+    fun `test unknown words are no upgrade`() {
+        for (version in listOf("2.0.0-next.1", "2.0.0-pr.1", "2.0.0-SNAP3", "2.0.0-build.1", "2.0.0-insiders", "2.0.0-test")) {
+            assertNull(version, offer("1.0.0", version))
+        }
+    }
+
+    fun `test another numbering scheme is no upgrade`() {
+        assertNull(offer("3.0", "2024.09.00"))
+        assertNull(offer("2024.1", "20030203.1"))
+        assertNull(offer("1.0", "99999999.0", "999999.0"))
+        assertEquals("2025.01.00", offer("2024.09.00", "2025.01.00")?.best)
+    }
+
+    fun `test text that could break out of the catalogue is no version`() {
+        for (version in listOf("9.9.9\"\nx = \"1", "9.9'", "9.9 ", "9.9\n", "9.9/..", "\uFF19.0")) assertNull(version, offer("1.0", version))
+    }
 }

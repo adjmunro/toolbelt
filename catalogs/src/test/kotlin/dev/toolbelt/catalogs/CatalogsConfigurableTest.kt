@@ -1,8 +1,11 @@
 package dev.toolbelt.catalogs
 
+import com.intellij.configurationStore.deserialize
+import com.intellij.configurationStore.serialize
 import com.intellij.openapi.options.Configurable
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.util.ui.UIUtil
+import java.lang.reflect.Modifier
 import javax.swing.JComboBox
 
 class CatalogsConfigurableTest : CatalogTestCase() {
@@ -38,5 +41,18 @@ class CatalogsConfigurableTest : CatalogTestCase() {
         } finally {
             page.disposeUIResources()
         }
+    }
+
+    fun `test every option survives a restart`() {
+        val defaults = CatalogsSettings.Data()
+        val changed = CatalogsSettings.Data(
+            scriptHints = false, completion = false, updates = false, webLinks = false, resolvedVersions = false,
+            copyDeclaration = false, network = false, preReleases = true, browserTarget = BrowserTarget.MVN_REPOSITORY,
+        )
+        // So that a new option can't be forgotten here.
+        for (field in CatalogsSettings.Data::class.java.declaredFields.filter { !Modifier.isStatic(it.modifiers) }) {
+            assertFalse(field.name, field.get(defaults) == field.get(changed))
+        }
+        assertEquals(changed, serialize(changed)?.deserialize(CatalogsSettings.Data::class.java))
     }
 }

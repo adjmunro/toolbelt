@@ -149,6 +149,32 @@ class UpdateGutterTest : NetworkTestCase() {
         assertEmpty(icons().entries)
     }
 
+    fun `test offers nothing where setting one part would contradict another`() {
+        server.publish("central", "a:b", "1.0", "2.0")
+        val versions = listOf(
+            "{ strictly = \"1.0\", prefer = \"1.0\" }", "\"1.0!!1.0\"", "{ strictly = \"1.0\", require = \"1.0\" }",
+            "{ require = \"1.0\", reject = [\"1.5\"] }", "\"\\u0031.0\"", "{ strictly = \"1.0\" }", "\"1.0!!\"",
+        )
+        openCatalog("[versions]\n" + versions.withIndex().joinToString("\n") { (i, it) -> "v$i = $it" } +
+            "\n[libraries]\n" + versions.indices.joinToString("\n") { "l$it = { module = \"a:b\", version.ref = \"v$it\" }" })
+        lookUp()
+        assertEquals("only the last two have a single part", setOf(7, 8), icons().keys)
+        perform(popup("v6"), "Set to 2.0")
+        assertTrue("v6 = \"2.0!!\"" in myFixture.editor.document.text)
+    }
+
+    fun `test Kotlin isn't raised away from the KSP made for it`() {
+        server.publish("portal", "k:k.gradle.plugin", "2.1.0", "2.2.0")
+        server.publish("portal", "ksp:ksp.gradle.plugin", "2.1.0-1.0.28", "2.1.0-1.0.29", "2.2.0-2.0.2")
+        val kotlin = "[versions]\nkotlin = \"2.1.0\"\n[plugins]\nk = { id = \"k\", version.ref = \"kotlin\" }\n"
+        openCatalog(kotlin + "ksp = \"ksp:2.1.0-1.0.28\"")
+        lookUp()
+        assertEquals(mapOf(5 to "Version 2.1.0-1.0.29 is available, 2.1.0-1.0.28 is declared"), icons())
+        WriteCommandAction.runWriteCommandAction(project) { myFixture.editor.document.setText(kotlin) }
+        lookUp()
+        assertEquals(setOf(2), icons().keys)
+    }
+
     fun `test a private group never reaches a public repository`() {
         myFixture.addFileToProject(
             "settings.gradle.kts",

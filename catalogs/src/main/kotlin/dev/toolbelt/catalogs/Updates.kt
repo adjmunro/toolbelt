@@ -50,6 +50,8 @@ internal class Update(
             }
             val current = declared.exact?.takeIf { declared.canRaise } ?: return null
             if (users.isEmpty()) return null
+            // A plugin made for this very version, such as KSP 2.1.0-1.0.28 for Kotlin 2.1.0, would be left behind.
+            if (catalog.dependencies.any { user -> user.version?.exact?.let { Versions.isPinnedTo(it, current) } == true }) return null
             val lookup = VersionLookup.getInstance(file.project)
             val published = users.map { lookup.known(it) ?: return null }
             val offer = Versions.offer(current, published.map { it.versions }, CatalogsSettings.getInstance().state.preReleases)
@@ -70,8 +72,6 @@ internal class UpdateGutter : LineMarkerProviderDescriptor(), DumbAware {
         if (element !is LeafPsiElement || !CatalogsSettings.isOn { it.updates }) return null
         val file = CatalogFiles.asCatalog(element.containingFile) ?: return null
         val entry = entryOf(file, element) ?: return null
-        VersionLookup.getInstance(file.project).refresh(file)
-        LocalArtifacts.getInstance().refresh(file.project)
         val update = Update.find(file, entry) ?: return null
 
         val text = "Version ${update.offer.best} is available, ${update.current} is declared"
@@ -89,9 +89,17 @@ internal class UpdateGutter : LineMarkerProviderDescriptor(), DumbAware {
         )
     }
 
+    /** Called with a whole batch of elements, so the place to start a lookup for the file. */
+    override fun collectSlowLineMarkers(elements: List<PsiElement>, result: MutableCollection<in LineMarkerInfo<*>>) {
+        if (!CatalogsSettings.isOn { it.updates }) return
+        val file = CatalogFiles.asCatalog(elements.firstOrNull()?.containingFile) ?: return
+        VersionLookup.getInstance(file.project).refresh(file)
+        LocalArtifacts.getInstance().refresh(file.project)
+    }
+
     private fun entryOf(file: TomlFile, element: PsiElement): Entry? {
         val key = element.parent as? TomlKeySegment ?: return null
-        return Catalog.of(file).entries.firstOrNull { it.key == key }
+        return Catalog.of(file).entryOf(key)
     }
 }
 

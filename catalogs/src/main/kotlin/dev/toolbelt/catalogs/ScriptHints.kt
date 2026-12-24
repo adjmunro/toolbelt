@@ -22,6 +22,7 @@ import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrReferenceExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.path.GrMethodCallExpression
+import java.util.Optional
 
 /** The platform cuts each piece of hint text at 30 characters, which would lose the version. So hand it over in pieces. */
 internal fun PresentationTreeBuilder.linkedText(text: String, action: InlayActionData) =
@@ -92,13 +93,15 @@ internal abstract class ScriptHints(private val scriptSuffix: String) : InlayHin
     override fun createCollector(file: PsiFile, editor: Editor): InlayHintsCollector? {
         if (!CatalogsSettings.isOn { it.scriptHints } || !file.name.endsWith(scriptSuffix)) return null
         return object : SharedBypassCollector {
-            private val catalogs = HashMap<String, Catalog?>()
+            private val catalogs = HashMap<String, Optional<Catalog>>()
 
             override fun collectFromElement(element: PsiElement, sink: InlayTreeSink) {
                 val chain = chainAt(element) ?: return
                 if (chain.names.size < 2) return
                 val name = chain.names.first()
-                val catalog = catalogs.getOrPut(name) { CatalogFiles.find(file, name)?.let(Catalog::of) } ?: return
+                // Most names are no catalogue, and that is worth remembering too.
+                val catalog = catalogs.getOrPut(name) { Optional.ofNullable(CatalogFiles.find(file, name)?.let(Catalog::of)) }
+                    .orElse(null) ?: return
                 val entry = find(catalog, chain.names.drop(1)) ?: return
                 show(catalog, entry, chain.hintOffset, sink)
             }

@@ -24,19 +24,27 @@ internal class DeclaredVersion(
     val strictly: String? = null,
     val prefer: String? = null,
     val reject: List<String> = emptyList(),
-    /** The literal behind [exact], which "Set to" rewrites. */
+    /** The literal behind each part. */
     private val literals: Map<String, TomlLiteral> = emptyMap(),
 ) {
+    private val parts = listOfNotNull(
+        require?.let { "require" to it }, strictly?.let { "strictly" to it }, prefer?.let { "prefer" to it },
+    )
+
     /** The one version this asks for, or null for a range or a dynamic version. */
     val exact: String?
         get() = (prefer ?: require ?: strictly)?.takeIf { Versions.isExact(it) }
 
+    /** The literal to rewrite. Null if it has escapes, because then the text isn't the version. */
     val exactLiteral: TomlLiteral?
-        get() = literals[if (prefer != null) "prefer" else if (require != null) "require" else "strictly"]
+        get() = parts.singleOrNull()?.let { literals[it.first] }?.takeIf { exact != null && '\\' !in it.text }
 
-    /** Raising the version can only be suggested if no range limits it. */
+    /**
+     * Whether another version can simply take the place of this one. With several parts set, changing one would
+     * contradict the others.
+     */
     val canRaise: Boolean
-        get() = exact != null && listOfNotNull(require, strictly).all { Versions.isExact(it) && it == exact } && reject.isEmpty()
+        get() = reject.isEmpty() && exactLiteral != null
 
     /** Written the way Gradle's own reports write it. */
     override fun toString(): String {
@@ -124,10 +132,14 @@ internal class Catalog private constructor(file: TomlFile) {
     val entries: List<Entry> get() = versions + libraries + plugins + bundles
 
     private val byAccessor: Map<String, Entry> = entries.associateBy { it.accessor }
+    private val byKey: Map<TomlKeySegment, Entry> = entries.associateBy { it.key }
     private val librariesByAlias = libraries.associateBy { Accessors.normalise(it.alias) }
 
     /** [accessor] is the part after the catalogue's name. */
     fun find(accessor: String): Entry? = byAccessor[Accessors.accessor(accessor)]
+
+    /** The entry that this key names. */
+    fun entryOf(key: TomlKeySegment): Entry? = byKey[key]
 
     fun library(alias: String): LibraryEntry? = librariesByAlias[Accessors.normalise(alias)]
 

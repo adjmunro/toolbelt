@@ -60,24 +60,74 @@ internal object Versions {
         }
     }
 
-    /** One exact version, as opposed to `1.+`, `[1.0, 2.0[` or `latest.release`. */
-    fun isExact(version: String): Boolean =
-        version.isNotBlank() && version[0].isLetterOrDigit() && version.none { it in "+[](), !$" } && !version.startsWith("latest.")
+    private val EXACT = Regex("[A-Za-z0-9][A-Za-z0-9._-]*")
 
     /**
-     * What is left once numbers and stability words are gone: `jre` for Guava's `33.0-jre`. A version of
-     * another flavour isn't an upgrade.
+     * One exact version, as opposed to `1.+`, `[1.0, 2.0[` or `latest.release`. Strict about characters, because
+     * versions from a server get written into the catalogue.
      */
-    private fun flavour(version: String): Set<String> {
-        val parts = parts(version).map { it.lowercase() }
-        return parts.filterIndexedTo(mutableSetOf()) { i, part ->
-            !isNumber(part) && part !in PRE_RELEASE && part !in RELEASE &&
-                !(part in SHORT_PRE_RELEASE && parts.getOrNull(i + 1)?.let(::isNumber) == true)
+    fun isExact(version: String): Boolean =
+        EXACT.matches(version) && version.any(Char::isDigit) && !version.startsWith("latest.")
+
+    /** What a version says besides "this is number so and so". */
+    private data class Shape(
+        /**
+         * Everything before a second version, as in KSP's `2.1.0-1.0.28`, which only works with Kotlin 2.1.0.
+         * With it comes the start of the second one, because a library may put its own version first.
+         */
+        val pinnedTo: String?,
+        /** `jre8`, `android`, `kotlin-1.9`: words that aren't about stability, with the numbers that follow them. */
+        val flavour: List<String>,
+    )
+
+    private val TOKEN = Regex("([._-]*)([0-9]+|[A-Za-z]+)")
+
+    private fun shape(version: String): Shape {
+        val tokens = TOKEN.findAll(version).toList()
+        val words = tokens.map { it.groupValues[2].lowercase() }
+        var i = words.indices.firstOrNull { !isNumber(words[it]) || it > 0 && tokens[it].groupValues[1] != "." } ?: words.size
+        var pinnedTo: String? = null
+        val flavour = mutableListOf<String>()
+        while (i < words.size) {
+            val word = words[i]
+            // This number and the ones joined to it by dots.
+            fun numbersFrom(start: Int): Int =
+                if (start >= words.size || !isNumber(words[start])) start
+                else (start + 1 until words.size).firstOrNull { !isNumber(words[it]) || tokens[it].groupValues[1] != "." } ?: words.size
+            if (isNumber(word)) {
+                val end = numbersFrom(i)
+                if (flavour.isEmpty() && pinnedTo == null) {
+                    pinnedTo = version.substring(0, tokens[i].range.first) + "-" + words.subList(i, end).dropLast(1).joinToString(".")
+                } else flavour += words.subList(i, end)
+                i = end
+            } else {
+                val next = numbersFrom(i + 1)
+                val isPreRelease = word in PRE_RELEASE || word in SHORT_PRE_RELEASE && next > i + 1
+                when {
+                    // `RC-1.0.28` is a release candidate followed by a second version. `rc.1` and `RC-1` are just numbered.
+                    isPreRelease && next - i > 2 && tokens[i + 1].groupValues[1] == "-" -> i++
+                    isPreRelease -> i = next
+                    word in RELEASE -> i++
+                    else -> {
+                        flavour += words.subList(i, next)
+                        i = next
+                    }
+                }
+            }
         }
+        return Shape(pinnedTo, flavour)
     }
 
-    /** `20030203.000550`, which commons-io published before 2.0 and which would beat every real version. */
-    private fun isDate(version: String): Boolean = (parts(version).firstOrNull()?.length ?: 0) >= 8
+    /**
+     * Versions named after a date, such as `20030203.000550`, which commons-io published before 2.0. They beat
+     * every other number, so going from one scheme to the other proves nothing.
+     */
+    private fun dateDigits(version: String): Int =
+        (parts(version).firstOrNull()?.trimStart('0')?.length ?: 0).let { if (it >= 4) it else 0 }
+
+    /** Whether [other] is a version for this very version, as KSP's `2.1.0-1.0.28` is for Kotlin 2.1.0. */
+    fun isPinnedTo(other: String, version: String): Boolean =
+        isExact(other) && shape(other).pinnedTo?.startsWith("$version-") == true
 
     data class Offer(val stable: String?, val preRelease: String?) {
         val best: String get() = stable ?: preRelease!!
@@ -89,10 +139,10 @@ internal object Versions {
      */
     fun offer(current: String, available: List<Set<String>>, preReleases: Boolean): Offer? {
         if (available.isEmpty() || !isExact(current)) return null
-        val flavour = flavour(current)
+        val shape = shape(current)
         val newer = available.reduce { common, next -> common intersect next }.filter {
             isExact(it) && !it.contains("SNAPSHOT", ignoreCase = true) && ORDER.compare(it, current) > 0 &&
-                flavour(it) == flavour && (isDate(current) || !isDate(it))
+                shape(it) == shape && dateDigits(it) == dateDigits(current)
         }
         val stable = newer.filter(::isStable).maxWithOrNull(ORDER)
         val pre = if (preReleases || !isStable(current)) newer.filterNot(::isStable).maxWithOrNull(ORDER) else null
