@@ -16,7 +16,9 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
 | 2026-12-25 | agent: catalogs | Branch `worktree-agent-aaaaef530e32545be` (also carries brackets), 76 tests pass, images checked by main | needs review, then merge |
-| 2026-12-25 | agent: mismatch | Own worktree | running |
+| 2026-12-25 | agent: mismatch | Branch `worktree-agent-aa047ba24b1f4f0c3`, 65 tests pass, images checked by main | needs review, then merge |
+| 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | open |
+| 2026-12-25 | agent: expectactual | Own worktree | running |
 | 2026-12-25 | agent: exceptions-dive | Building `exceptions` in worktree `exceptions`, branch `worktree-exceptions` | running |
 
 ## Order of work
