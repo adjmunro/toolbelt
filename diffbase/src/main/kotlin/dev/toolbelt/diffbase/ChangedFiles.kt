@@ -74,10 +74,7 @@ class TreeChanges(files: List<Entry>) {
 
     val deleted: List<Entry> = files.filter { it.file.state == FileState.DELETED }
 
-    val size: Int get() = byPath.size
-
-    /** Changed files that still exist, in the order they appear in a sorted tree. */
-    val existing: List<String> = files.filter { it.file.state != FileState.DELETED }.map { it.path }.sorted()
+    val entries: Collection<Entry> get() = byPath.values
 
     init {
         for (file in files) {

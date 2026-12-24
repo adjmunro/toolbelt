@@ -1,6 +1,8 @@
 package dev.toolbelt.diffbase
 
 import com.intellij.openapi.progress.EmptyProgressIndicator
+import com.intellij.openapi.progress.ProcessCanceledException
+import com.intellij.openapi.util.TextRange
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 
 /** Which lines and words count as new, changed or deleted. */
@@ -20,7 +22,7 @@ class LineDiffTest : BasePlatformTestCase() {
         }.joinToString("\n")
     }
 
-    private fun mark(text: String, words: List<com.intellij.openapi.util.TextRange>): String =
+    private fun mark(text: String, words: List<TextRange>): String =
         words.sortedByDescending { it.startOffset }.fold(text) { all, word -> word.replace(all, "[${word.substring(text)}]") }
 
     fun `test nothing to show`() {
@@ -64,8 +66,17 @@ class LineDiffTest : BasePlatformTestCase() {
         assertFalse(diff("a\nb\n", "a\nb").isEmpty())
     }
 
+    fun `test text typed after the last line break replaces no empty line`() {
+        assertEquals("+x", diff("a\n", "a\nx"))
+        assertEquals("-x", diff("a\nx", "a\n"))
+    }
+
     fun `test changed indentation is a change with no words lost`() {
         assertEquals("-  a\n~[  ]  a", diff("x\n  a\ny\n", "x\n    a\ny\n"))
+    }
+
+    fun `test the indentation before a changed word is left alone`() {
+        assertEquals("-    old(x)\n~        [new](x)".replace("old", "[old]"), diff("a\n    old(x)\n", "a\n        new(x)\n"))
     }
 
     fun `test a cancelled comparison stops`() {
@@ -73,7 +84,7 @@ class LineDiffTest : BasePlatformTestCase() {
         var isCancelled = false
         try {
             LineDiff.compute("a\n".repeat(100), "b\n".repeat(100), indicator)
-        } catch (_: com.intellij.openapi.progress.ProcessCanceledException) {
+        } catch (_: ProcessCanceledException) {
             isCancelled = true
         }
         assertTrue(isCancelled)

@@ -27,6 +27,9 @@ import kotlinx.coroutines.withContext
 sealed class GhostNode<T : Any>(project: Project, value: T, settings: ViewSettings) : ProjectViewNode<T>(project, value, settings) {
     override fun contains(file: VirtualFile): Boolean = false
 
+    // This and the weights below are those of the platform's own nodes, which keeps the ghosts in order among them.
+    override fun getWeight(): Int = 20
+
     companion object {
         /** Nodes for [entries], which are all somewhere under [folder]. A chain of folders becomes one node. */
         fun build(
@@ -35,6 +38,7 @@ sealed class GhostNode<T : Any>(project: Project, value: T, settings: ViewSettin
             folder: String,
             entries: List<TreeChanges.Entry>,
             separator: String,
+            showFolder: Boolean = false,
         ): List<AbstractTreeNode<*>> {
             val (files, nested) = entries.partition { it.path.substringBeforeLast('/') == folder }
             val folders = nested.groupBy { it.path.removePrefix("$folder/").substringBefore('/') }.map { (name, inside) ->
@@ -42,7 +46,7 @@ sealed class GhostNode<T : Any>(project: Project, value: T, settings: ViewSettin
                 val label = path.removePrefix("$folder/").ifEmpty { name }.replace("/", separator)
                 GhostFolderNode(project, path, settings, label, inside, separator)
             }
-            return folders + files.map { GhostFileNode(project, it, settings) }
+            return folders + files.map { GhostFileNode(project, it, settings, showFolder) }
         }
 
         private fun commonFolder(one: String, other: String): String =
@@ -67,13 +71,14 @@ class GhostFolderNode(
         presentation.tooltip = "Every file in this folder was deleted"
     }
 
-    override fun getSortOrder(settings: NodeSortSettings): NodeSortOrder = NodeSortOrder.FOLDER
+    override fun getSortOrder(settings: NodeSortSettings): NodeSortOrder =
+        if (settings.isFoldersAlwaysOnTop) NodeSortOrder.FOLDER else super.getSortOrder(settings)
 
-    // The weights of the platform's own folder and file nodes, which keep the ghosts among their neighbours.
     override fun getTypeSortWeight(sortByType: Boolean): Int = 3
 }
 
-class GhostFileNode(project: Project, entry: TreeChanges.Entry, settings: ViewSettings) :
+/** [showFolder] tells `values/strings.xml` from `values-de/strings.xml` where a view puts both in one node. */
+class GhostFileNode(project: Project, entry: TreeChanges.Entry, settings: ViewSettings, private val showFolder: Boolean) :
     GhostNode<TreeChanges.Entry>(project, entry, settings) {
 
     private val fileName: String get() = value.path.substringAfterLast('/')
@@ -84,6 +89,7 @@ class GhostFileNode(project: Project, entry: TreeChanges.Entry, settings: ViewSe
 
     override fun update(presentation: PresentationData) {
         presentation.presentableText = fileName
+        if (showFolder) presentation.locationString = value.path.substringBeforeLast('/').substringAfterLast('/')
         presentation.setIcon(FileTypeManager.getInstance().getFileTypeByFileName(fileName).icon)
         presentation.forcedTextForeground = DiffColors.treeColor(DiffColors.DELETED_FILE)
         presentation.tooltip = "Deleted. Double-click to read the version in the base."

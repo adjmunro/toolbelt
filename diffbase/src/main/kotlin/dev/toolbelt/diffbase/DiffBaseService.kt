@@ -20,11 +20,11 @@ import dev.toolbelt.core.FeatureToggleListener
 import git4idea.commands.GitCommand
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
+import java.nio.file.Path
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.file.Path
 
 /** Told on the EDT when the base, its commit or the list of changed files changes. */
 fun interface DiffBaseListener {

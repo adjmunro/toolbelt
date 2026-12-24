@@ -22,6 +22,9 @@ import com.intellij.openapi.vcs.FileStatus
 import com.intellij.openapi.vcs.FileStatusManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.PsiElement
+import com.intellij.psi.SmartPsiElementPointer
+import com.intellij.psi.util.PsiUtilCore
 import com.intellij.util.ui.UIUtil
 
 object ProjectTree {
@@ -60,7 +63,7 @@ class DiffBaseNodeDecorator : ProjectViewNodeDecorator, DumbAware {
         val project = node.project ?: return
         val service = DiffBaseService.ifActive(project) ?: return
         if (!DiffBaseSettings.getInstance().state.treeColours) return
-        val file = node.virtualFile ?: return
+        val file = file(node) ?: return
         val key = ProjectTree.color(service.changes, file)
         when {
             key != null -> data.forcedTextForeground = DiffColors.treeColor(key)
@@ -68,6 +71,10 @@ class DiffBaseNodeDecorator : ProjectViewNodeDecorator, DumbAware {
             service.isComparing(file) && hasOwnColor(project, file) -> data.forcedTextForeground = UIUtil.getTreeForeground()
         }
     }
+
+    /** A file with a single class in it shows as that class, and such a node doesn't say which file it is. */
+    private fun file(node: ProjectViewNode<*>): VirtualFile? =
+        node.virtualFile ?: (node.equalityObject as? SmartPsiElementPointer<*>)?.virtualFile ?: PsiUtilCore.getVirtualFile(node.value as? PsiElement)
 
     private fun hasOwnColor(project: Project, file: VirtualFile): Boolean {
         val statuses = FileStatusManager.getInstance(project)
@@ -94,7 +101,8 @@ class DiffBaseTreeStructureProvider(private val project: Project) : TreeStructur
         if (!options.ghostFiles || changes.deleted.isEmpty() || parent is GhostNode) return children
 
         val shown = children.flatMap(ProjectTree::folders)
-        val ghosts = ProjectTree.folders(parent).filter(changes::hasChangesUnder).flatMap { folder ->
+        val folders = ProjectTree.folders(parent)
+        val ghosts = folders.filter(changes::hasChangesUnder).flatMap { folder ->
             // A folder with a node of its own takes care of what is in it.
             val nested = shown.filter { it.startsWith("$folder/") }
             val entries = changes.deleted.filter { entry ->
@@ -102,7 +110,7 @@ class DiffBaseTreeStructureProvider(private val project: Project) : TreeStructur
             }
             val file = LocalFileSystem.getInstance().findFileByPath(folder)
             val separator = if (file != null && ProjectFileIndex.getInstance(project).isInSource(file)) "." else "/"
-            GhostNode.build(project, settings ?: ViewSettings.DEFAULT, folder, entries, separator)
+            GhostNode.build(project, settings ?: ViewSettings.DEFAULT, folder, entries, separator, folders.size > 1)
         }
         return if (ghosts.isEmpty()) children else children + ghosts
     }

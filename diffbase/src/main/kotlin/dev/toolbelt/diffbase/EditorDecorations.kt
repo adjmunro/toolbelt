@@ -99,6 +99,9 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
             if (settings.wordHighlights) difference.styles.flatMapTo(wanted) { style -> style.words.map { it to word } }
         }
 
+        // A new split or colour scheme can come between an edit and its comparison.
+        wanted.removeIf { (range, _) -> range.endOffset > editor.document.textLength }
+
         // An edit usually leaves most of them where they should be. Replacing those would make the editor flicker.
         val kept = highlighters.filter { (key, highlighter) ->
             key in wanted && highlighter.isValid && highlighter.textRange == key.first
@@ -140,7 +143,7 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
             if (kept == null) missing += place to GhostRenderer(lines, showWords)
             else next += kept
         }
-        val stale = ghosts.filter { it !in next }
+        val stale = ghosts - next.toSet()
         editor.inlayModel.execute(missing.size + stale.size > BATCH_SIZE) {
             stale.forEach(Disposer::dispose)
             for ((place, renderer) in missing) {

@@ -7,9 +7,9 @@ import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
+import com.intellij.openapi.editor.EditorMouseHoverPopupManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
-
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -17,6 +17,7 @@ import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestApplicationManager
 import dev.toolbelt.core.ToolbeltSettings
 import git4idea.GitVcs
 import git4idea.repo.GitRepository
@@ -34,6 +35,9 @@ abstract class GitTestCase : HeavyPlatformTestCase() {
     protected val store: DiffBaseStore get() = DiffBaseStore.getInstance(project)
 
     override fun setUp() {
+        // It adds listeners when it is first used, which looks like a leak to whichever test comes first.
+        TestApplicationManager.getInstance()
+        EditorMouseHoverPopupManager.getInstance()
         super.setUp()
         repo = TestRepository(Files.createDirectories(Path.of(project.basePath!!)).toRealPath())
         repo.write(".gitignore", "*.iml\n.idea/\nignored/\n")
@@ -124,12 +128,14 @@ abstract class GitTestCase : HeavyPlatformTestCase() {
     }
 
     /** Changed files as `M path`, `A path` and `D path`, relative to the main repository. */
-    protected fun changes(): List<String> {
-        val all = service.changes
-        val existing = all.existing.map { all[it]!! }
-        return (existing + all.deleted).map { "${it.file.state.name.first()} ${it.path.removePrefix("${file(repo.path).path}/")}" }.sorted()
-            .map { it.replaceFirst("C ", "M ") }
-    }
+    protected fun changes(): List<String> = service.changes.entries.map { entry ->
+        val letter = when (entry.file.state) {
+            FileState.ADDED -> "A"
+            FileState.CHANGED -> "M"
+            FileState.DELETED -> "D"
+        }
+        "$letter ${entry.path.removePrefix("${file(repo.path).path}/")}"
+    }.sorted()
 
     protected fun switchFeature(on: Boolean) {
         ToolbeltSettings.getInstance().setEnabled(DiffBaseFeature.id, on)

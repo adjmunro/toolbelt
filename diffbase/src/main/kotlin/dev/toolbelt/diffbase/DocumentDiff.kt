@@ -19,14 +19,14 @@ import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.openapi.vcs.impl.ContentRevisionCache
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.vcsUtil.VcsUtil
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.milliseconds
 
 /** What a document is compared with. [change] is null for a file that is the same on disk and in the base. */
 data class Target(val root: VirtualFile, val commit: String, val path: String, val change: ChangedFile?)
@@ -125,7 +125,7 @@ class DocumentDiff(
         val settings = DiffBaseSettings.getInstance().state
         // Most open files are not changed at all. They cost nothing until someone types in them.
         if (target.change == null && !isUnsaved || !settings.fits(text.length)) return nothing
-        val base = when (val base = base(target)) {
+        val base = when (val base = withContext(Dispatchers.IO) { base(target) }) {
             is BaseText.Text -> base.text
             // Unknown to the base and not in the list of changes means that Git ignores the file.
             BaseText.NoFile -> if (target.change == null) return nothing else null

@@ -53,28 +53,34 @@ object LineDiff {
     }
 
     private fun difference(fragment: LineFragment, base: Lines, current: Lines): Difference {
-        val lines = LineRange(fragment.startLine2, fragment.endLine2)
-        val baseLines = LineRange(fragment.startLine1, fragment.endLine1)
+        val allLines = LineRange(fragment.startLine2, fragment.endLine2)
+        val allBaseLines = LineRange(fragment.startLine1, fragment.endLine1)
+        val lines = current.withoutLastBreak(allLines, allBaseLines)
+        val baseLines = base.withoutLastBreak(allBaseLines, allLines)
         val inner = fragment.innerFragments
         val words = inner?.map { TextRange(fragment.startOffset2 + it.startOffset2, fragment.startOffset2 + it.endOffset2) }
         val baseWords = inner?.map { TextRange(fragment.startOffset1 + it.startOffset1, fragment.startOffset1 + it.endOffset1) }
         val styles = (lines.first until lines.end).map { line ->
             val range = current.range(line)
-            val changed = words?.let { within(it, range) }.orEmpty()
+            val changed = words?.let { within(it, range, current.text) }.orEmpty()
             if (baseLines.isEmpty || words == null || coversAll(changed, range, current.text)) LineStyle(true, emptyList())
             else LineStyle(false, changed)
         }
         val old = (baseLines.first until baseLines.end).map { line ->
             val range = base.range(line)
-            val changed = baseWords?.let { within(it, range) }.orEmpty()
+            val changed = baseWords?.let { within(it, range, base.text) }.orEmpty()
             val shown = if (lines.isEmpty || coversAll(changed, range, base.text)) emptyList() else changed
             OldLine(base.text(range), range.startOffset, shown.map { it.shiftLeft(range.startOffset) })
         }
         return Difference(lines, baseLines, styles, old)
     }
 
-    private fun within(ranges: List<TextRange>, line: TextRange): List<TextRange> =
-        ranges.mapNotNull { it.intersection(line) }.filter { !it.isEmpty }
+    /** The parts of [ranges] in one line. The indentation before a changed word only counts when nothing else changed. */
+    private fun within(ranges: List<TextRange>, line: TextRange, text: CharSequence): List<TextRange> {
+        val indentEnd = (line.startOffset until line.endOffset).find { !text[it].isWhitespace() } ?: line.endOffset
+        return ranges.mapNotNull { it.intersection(line) }.filter { !it.isEmpty }
+            .map { if (it.startOffset < indentEnd && it.endOffset > indentEnd) TextRange(indentEnd, it.endOffset) else it }
+    }
 
     /** A line with nothing in common with the other side is a new line, however the two were paired up. */
     private fun coversAll(ranges: List<TextRange>, line: TextRange, text: CharSequence): Boolean {
@@ -108,6 +114,10 @@ object LineDiff {
 
         /** Nobody counts the empty line after the last line break as a line of the file. */
         val countWithoutLastBreak: Int get() = if (starts.size > 1 && starts.last() == text.length) starts.size - 1 else starts.size
+
+        /** Leaves that empty line out of [range], unless the line break is all there is to show. */
+        fun withoutLastBreak(range: LineRange, other: LineRange): LineRange =
+            if (range.end > countWithoutLastBreak && (range.count > 1 || other.count > 0 && !range.isEmpty)) range.copy(end = range.end - 1) else range
 
         fun range(line: Int): TextRange =
             TextRange(starts[line], if (line + 1 < starts.size) starts[line + 1] - 1 else text.length)

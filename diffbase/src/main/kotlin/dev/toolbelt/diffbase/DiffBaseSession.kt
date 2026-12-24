@@ -31,6 +31,9 @@ import git4idea.commands.GitCommand
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryChangeListener
 import git4idea.repo.GitRepositoryManager
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.measureTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,9 +44,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.measureTime
 
 /**
  * Follows the repositories, files and editors of a project while a base is in use. Disposing it on the
@@ -171,8 +171,8 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         val waiting = roots.keys.filterTo(HashSet()) { !due.containsKey(it) }
         for (event in events) {
             if (waiting.isEmpty()) return
-            val root = waiting.find { event.path.startsWith("$it/") && !event.path.startsWith("$it/.git/") } ?: continue
-            waiting -= root
+            val root = roots.keys.filter { event.path.startsWith("$it/") }.maxByOrNull { it.length } ?: continue
+            if (event.path.startsWith("$root/.git/") || !waiting.remove(root)) continue
             request(root, Due.FILES)
         }
     }

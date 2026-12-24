@@ -16,10 +16,10 @@ import com.intellij.util.ui.StatusText
 import git4idea.branch.GitBranchUtil
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
+import javax.swing.Icon
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import javax.swing.Icon
 
 /** One row of the switcher. [more] opens to the right and holds the less common way to use the same branch. */
 sealed interface Choice {

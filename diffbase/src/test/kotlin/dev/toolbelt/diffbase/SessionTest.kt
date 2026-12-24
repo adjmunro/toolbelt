@@ -1,9 +1,18 @@
 package dev.toolbelt.diffbase
 
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
+import com.intellij.openapi.editor.EditorKind
+import com.intellij.openapi.editor.Inlay
+import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
+import com.intellij.openapi.vfs.VfsUtil
 import git4idea.repo.GitRepositoryManager
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 
 /** The feature as a whole: pick a base, then edit, commit, switch and rebase. */
 class SessionTest : GitTestCase() {
@@ -11,7 +20,7 @@ class SessionTest : GitTestCase() {
     private fun shown(editor: Editor): String {
         val document = editor.document
         val old = editor.inlayModel.getBlockElementsInRange(0, document.textLength, GhostRenderer::class.java).map { inlay ->
-            val line = document.getLineNumber(inlay.offset) + if (inlay.placement == com.intellij.openapi.editor.Inlay.Placement.ABOVE_LINE) 1 else 2
+            val line = document.getLineNumber(inlay.offset) + if (inlay.placement == Inlay.Placement.ABOVE_LINE) 1 else 2
             line to "-$line:" + inlay.renderer.lines.joinToString("|") { it.line.text }
         }
         val new = service.differences(editor).flatMap { difference ->
@@ -132,11 +141,11 @@ class SessionTest : GitTestCase() {
     }
 
     fun `test Windows line endings and another encoding are not changes`() {
-        java.nio.file.Files.write(repo.path.resolve("a.txt"), "ż\r\n2\r\n".toByteArray(Charsets.UTF_8))
-        java.nio.file.Files.write(repo.path.resolve("bom.txt"), byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "1\n".toByteArray())
+        Files.write(repo.path.resolve("a.txt"), "ż\r\n2\r\n".toByteArray(Charsets.UTF_8))
+        Files.write(repo.path.resolve("bom.txt"), byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "1\n".toByteArray())
         repo.commit("a")
         repo.write("a.txt", "ż\r\n2\r\n3\r\n")
-        java.nio.file.Files.write(repo.path.resolve("bom.txt"), byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "1\n2\n".toByteArray())
+        Files.write(repo.path.resolve("bom.txt"), byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()) + "1\n2\n".toByteArray())
         register()
         pick(Base.Uncommitted)
         assertEquals("+3", shown(open("a.txt")))
@@ -354,8 +363,22 @@ class SessionTest : GitTestCase() {
         assertEmpty(changes())
         file("a.txt")
         repo.write("a.txt", "2 longer\n")
-        com.intellij.openapi.vfs.VfsUtil.markDirtyAndRefresh(false, true, true, file(repo.path))
+        VfsUtil.markDirtyAndRefresh(false, true, true, file(repo.path))
         waitUntil("the file is listed") { changes() == listOf("M a.txt") }
+    }
+
+    fun `test a file changed in the inner of two roots is noticed there`() {
+        repo.write(".gitignore", "inner/\n*.iml\n.idea/\n")
+        repo.commit("ignore")
+        val inner = TestRepository(repo.path.resolve("inner"))
+        inner.commit("a", "a.txt", "1\n")
+        val (outerRoot, innerRoot) = register(repo, inner)
+        pick(Base.Uncommitted, outerRoot)
+        pick(Base.Uncommitted, innerRoot)
+        file("inner/a.txt")
+        inner.write("a.txt", "2 longer\n")
+        VfsUtil.markDirtyAndRefresh(false, true, true, file(repo.path))
+        waitUntil("the file is listed") { changes() == listOf("M inner/a.txt") }
     }
 
     fun `test split editors show the same and a closed one leaves nothing behind`() {
@@ -364,14 +387,14 @@ class SessionTest : GitTestCase() {
         register()
         pick(Base.Uncommitted)
         val editor = open("a.txt")
-        val other = com.intellij.openapi.editor.EditorFactory.getInstance()
-            .createEditor(editor.document, project, com.intellij.openapi.editor.EditorKind.MAIN_EDITOR) as EditorImpl
+        val other = EditorFactory.getInstance()
+            .createEditor(editor.document, project, EditorKind.MAIN_EDITOR) as EditorImpl
         try {
             settle()
             assertEquals(shown(editor), shown(other))
             assertEquals("-1:1 +1", shown(other))
         } finally {
-            com.intellij.openapi.editor.EditorFactory.getInstance().releaseEditor(other)
+            EditorFactory.getInstance().releaseEditor(other)
         }
         edit(editor.document) { insertString(document(editor), "3\n") }
         assertEquals("-1:1 +1 +2", shown(editor))
@@ -379,11 +402,24 @@ class SessionTest : GitTestCase() {
 
     private fun document(editor: Editor): Int = editor.document.textLength
 
+    fun `test new colours right after an edit, before the next comparison`() {
+        repo.commit("a", "a.txt", "one two\nb\n")
+        repo.write("a.txt", "one three\nb\nc c c c\n")
+        register()
+        val editor = open("a.txt")
+        pick(Base.Uncommitted)
+        WriteCommandAction.runWriteCommandAction(project) { editor.document.setText("x") }
+        val scheme = EditorColorsManager.getInstance().globalScheme
+        ApplicationManager.getApplication().messageBus.syncPublisher(EditorColorsManager.TOPIC).globalSchemeChange(scheme)
+        settle()
+        assertEquals("-1:one two|b +1", shown(editor))
+    }
+
     fun `test the startup activity brings a stored base back`() {
         repo.write("a.txt", "1\n")
         register()
         store.turnOn(repository.root.path, "main", Base.Uncommitted)
-        inBackground { kotlinx.coroutines.runBlocking { DiffBaseStartup().execute(project) } }
+        inBackground { runBlocking { DiffBaseStartup().execute(project) } }
         settle()
         assertEquals(listOf("A a.txt"), changes())
     }
