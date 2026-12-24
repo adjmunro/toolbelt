@@ -5,6 +5,7 @@ import com.intellij.codeInspection.ex.LocalInspectionToolWrapper
 import com.intellij.configurationStore.deserialize
 import com.intellij.configurationStore.serialize
 import com.intellij.ide.util.PropertiesComponent
+import com.intellij.openapi.application.runWriteActionAndWait
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableEP
 import com.intellij.openapi.vfs.VfsUtil
@@ -102,6 +103,16 @@ class ExceptionsSettingsTest : CheckedExceptionsTestCase() {
         myFixture.addFileToProject(".callthough.throws", "some.other.function x\np.later   block")
         check("import p.*\nfun f() { later { <w>io</w>() }; ignored { io() } }")
         assertContainsElements(fixNames("import p.*\nfun f() { later { io() } }"), "Add @Throws(IOException::class) to 'f'")
+    }
+
+    fun `test editing a dotfile updates the open file`() {
+        val file = myFixture.addFileToProject(".ignore.throws", "").virtualFile
+        open(LATER)
+        assertSize(1, warnings())
+        runWriteActionAndWait { VfsUtil.saveText(file, "later b\n") }
+        assertEmpty(warnings())
+        runWriteActionAndWait { VfsUtil.saveText(file, "") }
+        assertSize(1, warnings())
     }
 
     fun `test the lambda fixes write the dotfiles`() {

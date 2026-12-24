@@ -6,8 +6,11 @@ import com.intellij.openapi.project.guessProjectDir
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.newvfs.BulkFileListener
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
+import com.intellij.util.PathUtil
 
 /** What the user can tell us about a function's lambda. The file names and format are Csense's. */
 enum class LambdaNote(val fileName: String) {
@@ -54,5 +57,12 @@ internal class LambdaNotes private constructor(private val entries: Map<LambdaNo
             .toSet()
 
         private val WHITESPACE = Regex("\\s+")
+    }
+}
+
+/** Neither file is source code, so the platform doesn't refresh the editors when one changes. */
+class LambdaNotesListener(private val project: Project) : BulkFileListener {
+    override fun after(events: List<VFileEvent>) {
+        if (events.any { event -> LambdaNote.entries.any { it.fileName == PathUtil.getFileName(event.path) } }) recheckOpenFiles(project)
     }
 }

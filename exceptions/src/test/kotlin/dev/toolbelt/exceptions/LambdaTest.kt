@@ -1,5 +1,8 @@
 package dev.toolbelt.exceptions
 
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.PsiDocumentManager
+
 /** What happens to an exception thrown inside a lambda. */
 class LambdaTest : CheckedExceptionsTestCase() {
     /** Each [call] runs its lambda on the spot, so a `try` or `@Throws` around it handles the exception. */
@@ -133,6 +136,19 @@ class LambdaTest : CheckedExceptionsTestCase() {
             fun f() { rethrowing { <w>io</w>() } }
             """,
         )
+    }
+
+    fun `test editing a project function updates the files that call it`() {
+        val helper = myFixture.addFileToProject("helpers.kt", "fun helper(b: () -> Unit) { b() }")
+        open("fun f() { helper { io() } }")
+        assertSize(1, warnings())
+        WriteCommandAction.runWriteCommandAction(project) {
+            val documents = PsiDocumentManager.getInstance(project)
+            val document = documents.getDocument(helper.containingFile)!!
+            document.setText("fun helper(b: () -> Unit) { try { b() } catch (e: java.io.IOException) {} }")
+            documents.commitDocument(document)
+        }
+        assertEmpty(warnings())
     }
 
     fun `test other things with the same name as the lambda`() {

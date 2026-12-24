@@ -32,4 +32,10 @@
         class="dev.toolbelt.exceptions.ExceptionsToggleListener"
         topic="dev.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
+
+  <projectListeners>
+    <listener
+        class="dev.toolbelt.exceptions.LambdaNotesListener"
+        topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
+  </projectListeners>
 </idea-plugin>

@@ -258,7 +258,6 @@ private class NoteLambdaFix(
 
     override fun applyFix(project: Project, descriptor: ProblemDescriptor) {
         LambdaNotes.add(project, note, function, parameter)
-        recheckOpenFiles(project)
     }
 }
 
