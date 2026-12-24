@@ -1,0 +1,67 @@
+package dev.toolbelt.catalogs
+
+import com.intellij.codeInsight.hints.declarative.InlayActionData
+import com.intellij.codeInsight.hints.declarative.impl.inlayRenderer.DeclarativeInlayRendererBase
+import com.intellij.codeInsight.hints.declarative.impl.views.TextInlayPresentationEntry
+import com.intellij.codeInsight.daemon.ProblemHighlightFilter
+import com.intellij.openapi.editor.Inlay
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import dev.toolbelt.core.ToolbeltSettings
+
+/** A light project with a `gradle/libs.versions.toml`. */
+abstract class CatalogTestCase : BasePlatformTestCase() {
+    protected val settings: CatalogsSettings get() = CatalogsSettings.getInstance()
+
+    override fun setUp() {
+        super.setUp()
+        // Kotlin refuses to highlight a build script outside a real Gradle project.
+        ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
+        // Never the developer's own Gradle cache.
+        LocalArtifacts.getInstance().folder = FileUtil.createTempDirectory("gradle-cache", null).toPath()
+    }
+
+    override fun tearDown() {
+        try {
+            settings.loadState(CatalogsSettings.Data())
+            ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
+            LocalArtifacts.getInstance().forget()
+            FakeSync.clear(project)
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    protected fun catalog(text: String) = myFixture.addFileToProject("gradle/libs.versions.toml", text.trimIndent())
+
+    protected fun openCatalog(text: String) {
+        myFixture.configureFromExistingVirtualFile(catalog(text).virtualFile)
+    }
+
+    protected fun openScript(text: String, name: String = "app/build.gradle.kts") {
+        myFixture.configureFromExistingVirtualFile(myFixture.addFileToProject(name, text.trimIndent()).virtualFile)
+    }
+
+    protected class Hint(val offset: Int, val text: String, val tooltip: String?, val action: InlayActionData?)
+
+    /** Runs the IDE's own highlighting and returns every declarative hint it put in the editor. */
+    protected fun hints(): List<Hint> {
+        myFixture.doHighlighting()
+        val model = myFixture.editor.inlayModel
+        val end = myFixture.editor.document.textLength
+        val inlays: List<Inlay<*>> = model.getInlineElementsInRange(0, end) + model.getAfterLineEndElementsInRange(0, end)
+        return inlays.mapNotNull { inlay ->
+            val list = (inlay.renderer as? DeclarativeInlayRendererBase<*>)?.presentationLists?.single() ?: return@mapNotNull null
+            val entries = list.getEntries()
+            Hint(
+                inlay.offset,
+                entries.joinToString("") { (it as TextInlayPresentationEntry).text },
+                list.model.tooltip,
+                entries.firstNotNullOfOrNull { it.clickArea?.actionData },
+            )
+        }
+    }
+}

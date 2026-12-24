@@ -1,0 +1,42 @@
+package dev.toolbelt.catalogs
+
+import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPassFactory
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.TextEditor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectManager
+import dev.toolbelt.core.FeatureToggleListener
+
+/** After a change of settings: what may be asked and shown is different now. */
+internal fun settingsChanged() = ProjectManager.getInstance().openProjects.forEach { project ->
+    VersionLookup.getInstance(project).reset()
+    refreshOpenEditors(project)
+}
+
+/** Redraws hints and gutter icons in every open catalogue and build script. */
+internal fun refreshOpenEditors(project: Project) {
+    ApplicationManager.getApplication().invokeLater({
+        for (editor in FileEditorManager.getInstance(project).allEditors) {
+            val name = editor.file?.name ?: continue
+            if (editor !is TextEditor || !CatalogFiles.isCatalog(editor.file) && !name.endsWith(".gradle") && !name.endsWith(".gradle.kts")) continue
+            // A plain daemon restart skips the hints as long as no file has changed.
+            DeclarativeInlayHintsPassFactory.scheduleRecompute(editor.editor, project)
+        }
+    }, project.disposed)
+}
+
+internal class CatalogsToggleListener : FeatureToggleListener {
+    override fun featureToggled(featureId: String, enabled: Boolean) {
+        if (featureId == CatalogsFeature.id) settingsChanged()
+    }
+}
+
+/** A sync changes the resolved versions and possibly the repositories. */
+internal class CatalogsSyncListener(private val project: Project) : ProjectDataImportListener {
+    override fun onImportFinished(projectPath: String?) {
+        VersionLookup.getInstance(project).reset()
+        refreshOpenEditors(project)
+    }
+}
