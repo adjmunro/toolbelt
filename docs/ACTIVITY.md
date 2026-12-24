@@ -8,7 +8,9 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | main | `git init`, `docs/DESIGN.md` with the open decisions settled | done |
 | 2026-12-24 | agent: scaffold | Gradle build, `core`, empty feature modules. Main re-ran the full build: 29 tests pass, verifier compatible | done |
 | 2026-12-24 | main | `docs/MODULES.md`, the working rules for feature agents | done |
-| 2026-12-24 | agents: brackets, blame, projectpaths | One worktree and branch each | running |
+| 2026-12-24 | agents: blame, projectpaths | One worktree and branch each | running |
+| 2026-12-24 | agent: brackets | Branch `worktree-agent-a10dc6497a6276dbe`, 89 tests pass, images checked by main | needs review, then merge |
+| 2026-12-25 | agent: diffbase | Own worktree | running |
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
 
