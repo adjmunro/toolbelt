@@ -38,6 +38,8 @@ dependencies {
     fixtureLibraries("com.squareup.okio:okio-jvm:3.6.0")
     fixtureLibraries("org.jetbrains.kotlin:kotlin-test:2.4.0")
     fixtureLibraries("junit:junit:4.13.2")
+    // The stdlib depends on it, and the compiler wants it for some JDK types.
+    fixtureLibraries("org.jetbrains:annotations:13.0")
     commonStdlib("org.jetbrains.kotlin:kotlin-stdlib:2.4.0:all")
 }
 

@@ -23,6 +23,7 @@ import org.jetbrains.kotlin.config.KotlinModuleKind
 import org.jetbrains.kotlin.idea.base.platforms.KotlinCommonLibraryKind
 import org.jetbrains.kotlin.idea.facet.getOrCreateFacet
 import org.jetbrains.kotlin.idea.facet.initializeIfNeeded
+import org.jetbrains.kotlin.idea.framework.KotlinSdkType
 import org.jetbrains.kotlin.platform.CommonPlatforms
 import org.jetbrains.kotlin.platform.TargetPlatform
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
@@ -81,6 +82,23 @@ object MultiplatformProjectDescriptor : DefaultLightProjectDescriptor() {
 
 class MultiplatformTest : CheckedExceptionsTestCase() {
     override fun getProjectDescriptor() = MultiplatformProjectDescriptor
+
+    // The Kotlin plugin adds its own SDK for the common module from a background task. One that turns up
+    // in the middle of a test counts as a leak, so add it first and take it away again.
+    override fun setUp() {
+        super.setUp()
+        KotlinSdkType.setUpIfNeeded()
+    }
+
+    override fun tearDown() {
+        try {
+            KotlinSdkType.removeKotlinSdkInTests()
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
 
     /** Puts [code] in a file of the common source set. */
     private fun common(name: String, code: String): VirtualFile = runWriteActionAndWait {

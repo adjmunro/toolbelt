@@ -323,11 +323,11 @@ class LambdaTest : CheckedExceptionsTestCase() {
             "map.forEach { _, _ -> io() }",
             "map.computeIfAbsent(1) { io() }",
             "map.computeIfPresent(1) { _, _ -> io() }",
-            "map.compute(1) { _: Int, _: Int? -> io() }",
+            "map.compute(1) { _, _ -> io() }",
             "map.merge(1, 1) { _, _ -> io() }",
             "map.replaceAll { _, _ -> io() }",
             "java.util.concurrent.ConcurrentHashMap<Int, Int>().computeIfAbsent(1) { io() }",
-            "java.util.Optional.empty<Int>().ifPresent { io() }",
+            "java.util.Optional.of(1).map { io() }",
         )
         for (call in calls) check(
             """
