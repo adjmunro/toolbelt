@@ -3,7 +3,6 @@ package dev.toolbelt.brackets
 import com.intellij.lang.ASTNode
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.progress.ProgressManager
-import com.intellij.psi.PsiCompiledFile
 import com.intellij.psi.PsiFile
 import it.unimi.dsi.fastutil.ints.IntArrayList
 
@@ -314,9 +313,7 @@ class BracketScanner private constructor(
         /** An empty model when [file]'s language is out of scope or the document is over the size limit. */
         fun scan(file: PsiFile, document: Document, settings: BracketsSettings.Data, tabSize: Int): BracketModel {
             val grammar = BracketGrammar.of(file)?.takeIf { settings.fits(document) }
-            val main = file.viewProvider.getPsi(file.viewProvider.baseLanguage) ?: file
-            // A Java class file has no tree of its own, only its decompiled text does.
-            val root = ((main as? PsiCompiledFile)?.decompiledPsiFile ?: main).node
+            val root = (file.viewProvider.getPsi(file.viewProvider.baseLanguage) ?: file).node
             if (grammar == null || root == null || root.textLength != document.textLength) {
                 return BracketModel.empty(document.modificationStamp)
             }

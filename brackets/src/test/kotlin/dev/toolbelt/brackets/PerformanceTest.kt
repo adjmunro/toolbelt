@@ -19,7 +19,7 @@ import kotlin.system.measureNanoTime
 class PerformanceTest : BracketsTestCase() {
     private val service get() = project.service<BracketsService>()
 
-    fun `test a large Kotlin file`() {
+    fun `test an edit in a large file leaves every other highlighter alone`() {
         val unit = """
             |    fun load%d(key: String, fallback: () -> List<Map<String, Int>>): List<Int> {
             |        val rows = cache[key] ?: run {
@@ -69,6 +69,15 @@ class PerformanceTest : BracketsTestCase() {
         print("pass after an edit, off the EDT", update)
         print("pass after an edit, on the EDT", scopes)
 
+        inBackground { print("pass with nothing changed, off the EDT", LongArray(200) { measureNanoTime { service.update(file, editor) } }) }
+        report("pass with nothing changed, on the EDT", 200) { service.updateScopes(document) }
+        val undone = LongArray(20) {
+            deleteAndUndo("f(1)\n        ")
+            PsiDocumentManager.getInstance(project).commitAllDocuments()
+            inBackground { measureNanoTime { service.update(file, editor) } }
+        }
+        print("pass after an undone deletion, off the EDT", undone)
+
         caretMoves("restrained mode off", quietCaret)
         change { copy(restrained = true) }
         inBackground { service.update(file, editor) }
@@ -113,6 +122,29 @@ class PerformanceTest : BracketsTestCase() {
         val across = report("caret move between scopes, $name", 200) { editor.caretModel.moveToOffset(if (i++ % 2 == 0) inside else elsewhere) }
         if (baseline != null) println("PERF   added by us: ${(within - baseline.first) / 1000.0} us within, ${(across - baseline.second) / 1000.0} us between")
         return within to across
+    }
+
+    fun `test the caret on one huge line only fades brackets on screen`() {
+        change { copy(restrained = true) }
+        val json = "{" + (0 until 12_000).joinToString(",") { "\"k$it\":{\"a\":[1,{\"b\":[2]}]}" } + "}"
+        myFixture.configureByText("a.json", json)
+        val editor = myFixture.editor
+        EditorTestUtil.setEditorVisibleSize(editor, 120, 50)
+        inBackground { service.update(myFixture.file, editor) }
+        service.updateScopes(editor.document)
+        val spots = listOf(json.indexOf("[2]") + 1, json.indexOf("\"k5\""), json.indexOf("[2]", 200) + 1, json.indexOf("\"k7\""))
+        var i = 0
+        change { copy(restrained = false) }
+        report("caret move on one line of ${json.length / 1024} KB, restrained mode off", 40) {
+            editor.caretModel.moveToOffset(spots[i++ % spots.size])
+        }
+        change { copy(restrained = true) }
+        inBackground { service.update(myFixture.file, editor) }
+        service.updateScopes(editor.document)
+        report("caret move on one line of ${json.length / 1024} KB, restrained mode on", 40) {
+            editor.caretModel.moveToOffset(spots[i++ % spots.size])
+        }
+        assertTrue("${fades().size} of ${brackets().size}", fades().size < 500)
     }
 
     private fun typing(name: String, baseline: Long? = null): Long {
