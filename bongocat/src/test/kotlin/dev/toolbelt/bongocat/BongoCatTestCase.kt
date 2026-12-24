@@ -28,9 +28,9 @@ abstract class BongoCatTestCase : BasePlatformTestCase() {
 
     override fun tearDown() {
         try {
-            // Switching off drops every cat and picture, so no test inherits them.
+            // Off drops every cat and picture, and on forgets that one broke, so no test inherits them.
             ToolbeltSettings.getInstance().setEnabled(BongoCatFeature.id, false)
-            ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
+            ToolbeltSettings.getInstance().setEnabled(BongoCatFeature.id, true)
             BongoCatSettings.getInstance().loadState(BongoCatSettings.Data())
             cats.now = { System.nanoTime() / 1_000_000 }
         } catch (e: Throwable) {

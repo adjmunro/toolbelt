@@ -1,6 +1,7 @@
 package dev.toolbelt.bongocat
 
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.event.VisibleAreaEvent
 import com.intellij.openapi.editor.event.VisibleAreaListener
@@ -97,16 +98,24 @@ internal class BongoCat(private val editor: Editor, private val owner: BongoCats
     }
 
     override fun paintComponent(g: Graphics) {
+        try {
+            paintCat(g)
+        } catch (e: Throwable) {
+            // The editor is in the middle of painting itself, so take the cat out of it afterwards.
+            ApplicationManager.getApplication().invokeLater { owner.guarded { throw e } }
+        }
+    }
+
+    private fun paintCat(g: Graphics) {
         val frame = drumming.frame ?: return
         val art = owner.art ?: return
         val now = owner.now()
         val progress = drumming.bamProgress(now)
         val scale = 1 + (BAM_MAX_SCALE - 1) * progress
-        val restWidth = pictureWidth()
-        val drawnWidth = (restWidth * scale).roundToInt()
-        val drawnHeight = (pictureHeight(restWidth) * scale).roundToInt()
-        var x = (width - drawnWidth) / 2
-        var y = (height - drawnHeight) / 2
+        val pictureWidth = pictureWidth()
+        val pictureHeight = pictureHeight(pictureWidth)
+        var x = (width - pictureWidth * scale) / 2.0
+        var y = (height - pictureHeight * scale) / 2.0
         if (drumming.isShaking(now)) {
             x += Random.nextInt(-BAM_SHAKE, BAM_SHAKE + 1)
             y += Random.nextInt(-BAM_SHAKE, BAM_SHAKE + 1)
@@ -115,7 +124,7 @@ internal class BongoCat(private val editor: Editor, private val owner: BongoCats
         try {
             val opacity = BongoCatSettings.getInstance().opacity / 100f
             g2.composite = AlphaComposite.SrcOver.derive(opacity * (1 - progress))
-            art.draw(g2, frame, x, y, drawnWidth, drawnHeight)
+            art.draw(g2, frame, x, y, pictureWidth, pictureHeight, scale, if (drumming.isBam) BAM_MAX_SCALE else 1f)
         } finally {
             g2.dispose()
         }

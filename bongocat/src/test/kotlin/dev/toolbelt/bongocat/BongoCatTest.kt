@@ -6,11 +6,13 @@ import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.util.ui.UIUtil
 import dev.toolbelt.core.ToolbeltSettings
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.InputMethodEvent
 import java.awt.font.TextHitInfo
+import java.awt.image.BufferedImage
 import java.text.AttributedString
 import java.util.EnumSet
 import javax.swing.JComponent
@@ -271,6 +273,22 @@ class BongoCatTest : BongoCatTestCase() {
             null,
         )
         WriteIntentReadAction.run { editor.contentComponent.dispatchEvent(event) }
+    }
+
+    fun `test a cat that can't be painted doesn't stop the editor painting`() {
+        open(lines)
+        press("a")
+        waitForArt()
+        cats.now = { error("no time") }
+        val g = BufferedImage(800, 600, BufferedImage.TYPE_INT_RGB).createGraphics()
+
+        val logged = LoggedErrorProcessor.executeAndReturnLoggedError {
+            editor.contentComponent.paint(g)
+            UIUtil.dispatchAllInvocationEvents()
+        }
+
+        assertEquals("no time", logged.message)
+        assertNull(cat())
     }
 
     fun `test a broken cat doesn't get in the way of typing`() {
