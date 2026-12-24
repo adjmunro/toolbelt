@@ -35,6 +35,22 @@ class PrivateFunctionsTest : CheckedExceptionsTestCase() {
         """,
     )
 
+    fun `test a default value only throws when it is used`() = check(
+        """
+        import java.io.*
+        private fun sum(x: Int = io(), y: Int = 1) = x + y
+        private fun both(x: Int = io()) = sql() + x
+        fun a() { sum(1); sum(x = 1, y = 2); <w>sum</w>(); <w>sum</w>(y = 1) }
+        fun b() { try { both(1) } catch (e: java.sql.SQLException) {}; try { <w>both</w>() } catch (e: java.sql.SQLException) {} }
+        fun c() {
+            fun local(x: Int = io()) = x
+            local(1)
+            <w>local</w>()
+        }
+        fun d(x: Int = <w>io</w>()) = x
+        """,
+    )
+
     fun `test Throws on a private function is taken at its word`() = check(
         """
         import java.io.*
@@ -89,9 +105,8 @@ class PrivateFunctionsTest : CheckedExceptionsTestCase() {
 
     fun `test a doubtful lambda in a private function is reported there`() = check(
         """
-        import java.util.concurrent.*
-        private fun a(m: ConcurrentHashMap<String, Int>) { m.computeIfAbsent("") { <w>io</w>() } }
-        fun b(m: ConcurrentHashMap<String, Int>) { a(m) }
+        private fun a() { lazy { <w>io</w>() } }
+        fun b() { a() }
         """,
     )
 

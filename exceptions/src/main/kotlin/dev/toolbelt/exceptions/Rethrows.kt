@@ -96,7 +96,7 @@ internal fun List<KtCatchClause>.caught(): List<Caught> {
         // Only the first clause that matches runs, so what it rethrows doesn't reach a later one.
         clause.catchBody?.collectDescendantsOfType<KtThrowExpression>().orEmpty()
             .flatMap { it.thrownExpression?.results().orEmpty() }
-            .filter { it.refersTo(clause) }
+            .filter { it.refersTo(clause.catchParameter) }
             .mapTo(rethrows) { Check.All(listOf(Check.Is(type, isInterface = false), clause.checksBefore(it))) }
         Caught(type, rethrows.toList())
     }
@@ -238,7 +238,7 @@ private class CatchChecks(private val clause: KtCatchClause) {
     private fun KtExpression?.isCaught(): Boolean = when (this) {
         is KtParenthesizedExpression -> expression.isCaught()
         is KtProperty -> !isVar && initializer.isCaught()
-        is KtNameReferenceExpression -> refersTo(clause) || localValue().isCaught()
+        is KtNameReferenceExpression -> refersTo(clause.catchParameter) || localValue().isCaught()
         else -> false
     }
 
@@ -247,10 +247,6 @@ private class CatchChecks(private val clause: KtCatchClause) {
 
     private operator fun Check.not(): Check = if (this is Check.Not) part else Check.Not(this)
 }
-
-/** Not a variable further in that happens to have the same name. */
-internal fun KtExpression.refersTo(clause: KtCatchClause): Boolean =
-    this is KtNameReferenceExpression && getReferencedName() == clause.catchParameter?.name && mainReference.resolve() == clause.catchParameter
 
 /**
  * The expressions this one may evaluate to. After `throw` the compiler gives `a!!`, `a ?: b` and `if`

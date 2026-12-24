@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.symbol
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.isSubtypeOf
 import org.jetbrains.kotlin.idea.references.mainReference
+import org.jetbrains.kotlin.idea.searching.inheritors.hasAnyOverridings
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -43,9 +44,11 @@ import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
@@ -129,6 +132,9 @@ internal class LambdaRules(project: Project) {
 
         fromUser(argument)?.let { return it }
         fromBundledList(argument, lambda)?.let { return it }
+        // execute(Runnable { io() }) is the same as execute { io() }.
+        val converted = lambda.takeIf { function is KaSamConstructorSymbol }?.getStrictParentOfType<KtCallExpression>()?.outermostTarget()
+        converted?.let { call -> argument(call)?.let { fromBundledList(it, call) } }?.let { return it }
         val isInline = function is KaNamedFunctionSymbol && function.isInline
         if (function.isComposable() && !isInline) return LambdaRun.Detached
         // Before the signature, because an inline function may catch what its lambda throws.
@@ -157,18 +163,22 @@ internal class LambdaRules(project: Project) {
     private fun fromBundledList(argument: LambdaArgument, lambda: KtExpression): LambdaRun? {
         val function = argument.function
         val name = argument.functionName ?: return null
+        fun overrides(names: Set<String>) = name in names || function.allOverriddenSymbols.any { it.fqName() in names }
         return when {
             name in CATCH_ALL_FUNCTIONS -> CATCHES_EVERYTHING
             name in IN_PLACE_FUNCTIONS || function is KaConstructorSymbol && ARRAY_CLASS.matches(name) -> LambdaRun.InPlace
             name == "kotlinx.coroutines.launch" -> coroutine(argument, lambda, onOwn = LambdaRun.Detached)
             // await() throws it again, wherever that is.
             name == "kotlinx.coroutines.async" -> coroutine(argument, lambda, onOwn = LambdaRun.Silent)
-            name in DETACHED_FUNCTIONS -> LambdaRun.Detached
-            name.endsWith(".execute") && function.allOverriddenSymbols.any { it.fqName() == "java.util.concurrent.Executor.execute" } ->
-                LambdaRun.Detached
             function.callableId?.packageName?.asString() == "kotlinx.coroutines.flow" ->
                 // The collector gets it, often through catch().
                 if (function.returnType.isSubtypeOf(FLOW)) LambdaRun.Silent else LambdaRun.InPlace
+            // Looking up what a function overrides costs more than its name, so check that first.
+            name.substringAfterLast('.') !in MEMBER_NAMES -> null
+            overrides(DETACHED_FUNCTIONS) -> LambdaRun.Detached
+            // The Future keeps it for whoever calls get().
+            overrides(FUTURE_FUNCTIONS) -> LambdaRun.Silent
+            overrides(IN_PLACE_MEMBERS) -> LambdaRun.InPlace
             else -> null
         }
     }
@@ -176,7 +186,8 @@ internal class LambdaRules(project: Project) {
     /** `launch` and `async`: a failure goes to the scope they are called on, past any `try` in between. */
     context(_: KaSession)
     private fun coroutine(argument: LambdaArgument, lambda: KtExpression, onOwn: LambdaRun): LambdaRun {
-        val scope = scopeLambda(argument.call.extensionReceiver ?: argument.call.dispatchReceiver)
+        val receiver = argument.call.extensionReceiver ?: argument.call.dispatchReceiver
+        val scope = scopeLambda(receiver)
         if (scope != null) {
             val opener = argument(scope) ?: return LambdaRun.Unknown
             when {
@@ -187,7 +198,9 @@ internal class LambdaRules(project: Project) {
                 else -> return LambdaRun.Unknown
             }
         }
-        return if (argument.call.valueArgumentMapping.keys.any { it != lambda && hasExceptionHandler(it) }) LambdaRun.Silent else onOwn
+        val contexts = argument.call.valueArgumentMapping.keys.filter { it != lambda && it !is KtLambdaExpression } +
+            listOfNotNull((receiver as? KaExplicitReceiverValue)?.expression)
+        return if (contexts.any { hasExceptionHandler(it, HashSet()) }) LambdaRun.Silent else onOwn
     }
 
     context(_: KaSession)
@@ -200,12 +213,15 @@ internal class LambdaRules(project: Project) {
         return owner as? KtLambdaExpression ?: (owner as? KtFunctionLiteral)?.parent as? KtLambdaExpression
     }
 
-    /** `scope.launch(Dispatchers.IO + handler)` */
+    /** `Dispatchers.IO + handler`, or a `val` in the same file that was set to something like it. */
     context(_: KaSession)
-    private fun hasExceptionHandler(context: KtExpression): Boolean =
-        context !is KtLambdaExpression &&
-            (listOf(context) + context.collectDescendantsOfType<KtExpression>())
-                .any { it.expressionType?.isSubtypeOf(EXCEPTION_HANDLER) == true }
+    private fun hasExceptionHandler(context: KtExpression, seen: MutableSet<KtProperty>): Boolean =
+        (listOf(context) + context.collectDescendantsOfType<KtExpression>()).any { part ->
+            if (part.expressionType?.isSubtypeOf(EXCEPTION_HANDLER) == true) return@any true
+            val property = (part as? KtNameReferenceExpression)?.mainReference?.resolve() as? KtProperty
+            if (property == null || property.isVar || property.containingFile != context.containingFile || !seen.add(property)) return@any false
+            (property.initializer ?: property.delegateExpression)?.let { hasExceptionHandler(it, seen) } == true
+        }
 
     context(_: KaSession)
     private fun interfaceMethod(argument: LambdaArgument): KaNamedFunctionSymbol? {
@@ -219,7 +235,9 @@ internal class LambdaRules(project: Project) {
         // Recursion, such as a retry or a tree walk. The calls we find on the way round are all there are.
         if (parameter in reading) return NEVER_CALLED
         val function = parameter.ownerFunction as? KtNamedFunction ?: return null
-        if (function.containingKtFile.isCompiled || !function.hasBody() || function.canBeOverridden()) return null
+        if (function.containingKtFile.isCompiled || !function.hasBody()) return null
+        // There is no telling which version runs, so don't guess.
+        if (function.isOverridden()) return LambdaRun.Silent
         if (reading.size >= MAX_FUNCTIONS) return null
         // Further in, the answer depends on where we came from, so only the first is worth keeping.
         if (reading.isNotEmpty()) return readBody(function, parameter, reading)
@@ -313,12 +331,63 @@ internal class LambdaRules(project: Project) {
             "kotlinx.coroutines.suspendCancellableCoroutine",
             "kotlinx.coroutines.runInterruptible",
             "kotlinx.coroutines.withTimeoutOrNull",
+            "kotlin.coroutines.suspendCoroutine",
+            "kotlin.comparisons.compareValuesBy",
+            "kotlin.collections.binarySearch",
+            "kotlin.collections.chunked",
+            "kotlin.collections.elementAtOrElse",
+            "kotlin.collections.joinTo",
+            "kotlin.collections.joinToString",
+            "kotlin.collections.removeAll",
+            "kotlin.collections.retainAll",
+            "kotlin.collections.sortBy",
+            "kotlin.collections.sortByDescending",
+            "kotlin.collections.sortedBy",
+            "kotlin.collections.sortedByDescending",
+            "kotlin.collections.windowed",
+            "kotlin.io.forEachBlock",
+            "kotlin.io.forEachLine",
+            "kotlin.sequences.elementAtOrElse",
+            "kotlin.sequences.joinTo",
+            "kotlin.sequences.joinToString",
+            "kotlin.text.Regex.replace",
+            "kotlin.text.chunked",
+            "kotlin.text.replace",
+            "kotlin.text.windowed",
+        )
+
+        /** The JDK's, which other classes override. Kotlin has its own names for the JDK's collections. */
+        val IN_PLACE_MEMBERS = setOf(
+            "kotlin.collections.Iterable.forEach",
+            "kotlin.collections.Iterator.forEachRemaining",
+            "kotlin.collections.Map.forEach",
+            "kotlin.collections.MutableCollection.removeIf",
+            "kotlin.collections.MutableList.replaceAll",
+            "kotlin.collections.MutableMap.compute",
+            "kotlin.collections.MutableMap.computeIfAbsent",
+            "kotlin.collections.MutableMap.computeIfPresent",
+            "kotlin.collections.MutableMap.merge",
+            "kotlin.collections.MutableMap.replaceAll",
+            "java.util.Optional.filter",
+            "java.util.Optional.flatMap",
+            "java.util.Optional.ifPresent",
+            "java.util.Optional.ifPresentOrElse",
+            "java.util.Optional.map",
+            "java.util.Optional.or",
+            "java.util.Optional.orElseGet",
+            "java.util.Optional.orElseThrow",
+        )
+        val FUTURE_FUNCTIONS = setOf(
+            "java.util.concurrent.CompletableFuture.runAsync",
+            "java.util.concurrent.CompletableFuture.supplyAsync",
+            "java.util.concurrent.ExecutorService.submit",
         )
         val DETACHED_FUNCTIONS = setOf(
             "kotlin.concurrent.thread",
             "java.lang.Thread",
             "java.util.concurrent.Executor.execute",
         )
+        val MEMBER_NAMES = (IN_PLACE_MEMBERS + FUTURE_FUNCTIONS + DETACHED_FUNCTIONS).map { it.substringAfterLast('.') }.toSet()
         val SCOPE_FUNCTIONS = setOf(
             "kotlinx.coroutines.coroutineScope",
             "kotlinx.coroutines.withContext",
@@ -346,12 +415,12 @@ internal fun KtExpression.isArgument(): Boolean {
 private fun KaCallableSymbol.fqName(): String? = callableId?.asSingleFqName()?.asString()
 
 /** The expression with the labels, brackets and annotations around it, innermost first. */
-private fun KtExpression.withWrappers(): List<KtExpression> = generateSequence(this) {
+internal fun KtExpression.withWrappers(): List<KtExpression> = generateSequence(this) {
     it.parent as? KtParenthesizedExpression ?: it.parent as? KtLabeledExpression ?: it.parent as? KtAnnotatedExpression
 }.toList()
 
 /** The call when this name is what gets called: `b()`, `x.b()`, `b.invoke()`, `b?.invoke()`. */
-private fun KtNameReferenceExpression.directCall(): KtElement? {
+internal fun KtNameReferenceExpression.directCall(): KtElement? {
     val parent = parent
     if (parent is KtCallExpression && parent.calleeExpression == this) return parent
     if (parent !is KtQualifiedExpression || parent.receiverExpression != this) return null
@@ -365,8 +434,15 @@ private fun KtNameReferenceExpression.isNullCheck(): Boolean {
 }
 
 /** Not `x.b`, a `b` declared further in, or the name in `f(b = 1)`. */
-private fun KtNameReferenceExpression.refersTo(parameter: KtParameter): Boolean =
-    parent !is KtValueArgumentName && mainReference.multiResolve(false).any { it.element == parameter }
+internal fun KtExpression.refersTo(declaration: KtNamedDeclaration?): Boolean =
+    this is KtNameReferenceExpression && getReferencedName() == declaration?.name && parent !is KtValueArgumentName &&
+        // A call of a variable resolves to `invoke` as well.
+        mainReference.multiResolve(false).any { it.element == declaration }
+
+/** Whether another class in the project has a version of its own. */
+private fun KtNamedFunction.isOverridden(): Boolean = canBeOverridden() && CachedValuesManager.getCachedValue(this) {
+    CachedValueProvider.Result.create(hasAnyOverridings(), PsiModificationTracker.MODIFICATION_COUNT)
+}
 
 private fun KtNamedFunction.canBeOverridden(): Boolean {
     val owner = parent.parent as? KtClassOrObject ?: return false

@@ -268,11 +268,110 @@ class LambdaTest : CheckedExceptionsTestCase() {
         assertSize(1, runInspection())
     }
 
-    fun `test an overridable function may do anything with its lambda`() = check(
+    fun `test an overridable function is trusted until something overrides it`() {
+        val helpers = myFixture.addFileToProject(
+            "helpers.kt",
+            """
+            import java.io.*
+            interface SafeApi {
+                fun <T> safe(b: () -> T): T? = try { b() } catch (e: IOException) { null }
+                fun plain(b: () -> Unit) { b() }
+                fun nobodyKnows(b: () -> Unit)
+            }
+            open class Base { open fun safe(b: () -> Unit) { try { b() } catch (e: IOException) {} } }
+            """.trimIndent(),
+        )
+        val code = """
+            class Repo : SafeApi { fun f() { safe { io(); SQL }; plain { PLAIN }; nobodyKnows { <w>io</w>() } }; override fun nobodyKnows(b: () -> Unit) {} }
+            fun a(x: Base) { x.safe { io(); SQL } }
+        """
+        val repo = code.replace("nobodyKnows { <w>io</w>() }", "(this as SafeApi).nobodyKnows { <w>io</w>() }")
+        check(repo.replace("SQL", "<w>sql</w>()").replace("PLAIN", "<w>io</w>()"))
+        myFixture.addFileToProject(
+            "overrides.kt",
+            """
+            class Loud : SafeApi {
+                override fun <T> safe(b: () -> T): T? = b()
+                override fun plain(b: () -> Unit) {}
+                override fun nobodyKnows(b: () -> Unit) {}
+            }
+            class LoudBase : Base() { override fun safe(b: () -> Unit) { b() } }
+            """.trimIndent(),
+        )
+        assertTrue(helpers.isValid)
+        check(repo.replace("SQL", "sql()").replace("PLAIN", "io()"))
+    }
+
+    fun `test functions of the standard library and the JDK that run their lambda`() {
+        val calls = listOf(
+            "f.forEachLine { io() }",
+            "f.useLines { io() }",
+            "f.forEachBlock { _, _ -> io() }",
+            "java.io.StringReader(\"\").forEachLine { io() }",
+            "list.joinToString { io().toString() }",
+            "list.sortedBy { io() }",
+            "list.chunked(2) { io() }",
+            "list.binarySearch { io() }",
+            "mutable.removeAll { io() == it }",
+            "\"\".replace(Regex(\"\")) { io().toString() }",
+            "Regex(\"\").replace(\"\") { io().toString() }",
+            "mutable.removeIf { io() == it }",
+            "mutable.replaceAll { io() }",
+            "java.util.ArrayList(mutable).forEach(java.util.function.Consumer { io() })",
+            "java.util.ArrayList(mutable).removeIf { io() == it }",
+            "mutable.iterator().forEachRemaining { io() }",
+            "map.forEach { _, _ -> io() }",
+            "map.computeIfAbsent(1) { io() }",
+            "map.computeIfPresent(1) { _, _ -> io() }",
+            "map.compute(1) { _: Int, _: Int? -> io() }",
+            "map.merge(1, 1) { _, _ -> io() }",
+            "map.replaceAll { _, _ -> io() }",
+            "java.util.concurrent.ConcurrentHashMap<Int, Int>().computeIfAbsent(1) { io() }",
+            "java.util.Optional.of(1).ifPresent { io() }",
+        )
+        for (call in calls) check(
+            """
+            import java.io.*
+            private fun load(f: File, list: List<Int>, mutable: MutableList<Int>, map: MutableMap<Int, Int>) { $call }
+            fun a(f: File) { try { load(f, listOf(), mutableListOf(), mutableMapOf()) } catch (e: IOException) {} }
+            fun b(f: File) { <w>load</w>(f, listOf(), mutableListOf(), mutableMapOf()) }
+            """,
+        )
+    }
+
+    fun `test functions that run their lambda later stay doubtful`() {
+        for (call in listOf("sequenceOf(1).map { <w>io</w>() }", "lazy { <w>io</w>() }", "compareBy<Int> { <w>io</w>() }")) check(
+            """
+            import java.io.*
+            private fun load(): Any = $call
+            fun a() { try { load() } catch (e: IOException) {} }
+            """,
+        )
+    }
+
+    fun `test a lambda in a local variable that is only called`() = check(
         """
         import java.io.*
-        open class A { open fun safe(b: () -> Unit) { try { b() } catch (e: IOException) {} } }
-        fun a(x: A) { x.safe { <w>io</w>() } }
+        fun a() { val read = { io() }; try { read() } catch (e: IOException) {} }
+        fun b() { val read = { io() }; <w>read</w>(); listOf(1).forEach { <w>read</w>() } }
+        fun c() { val read = fun(): Int { return io() }; try { read.invoke() } catch (e: IOException) {}; read.<w>invoke</w>() }
+        fun d() { val read: (Int) -> Int = named@{ io() + it }; try { println(read(1)) } catch (e: IOException) {} }
+        fun e() { val inner = { io() }; val outer = { inner() }; <w>outer</w>() }
+        fun f() { val read = { try { io() } catch (e: IOException) { 0 } }; read() }
+        @Throws(IOException::class) fun g() { val read = { io() }; read() }
+        private fun h() { val read = { io() }; read() }
+        fun i() { <w>h</w>() }
+        """,
+    )
+
+    fun `test a lambda in a local variable that goes elsewhere`() = check(
+        """
+        import java.io.*
+        var saved: () -> Int = { 1 }
+        fun a() { val read = { <w>io</w>() }; saved = read; try { read() } catch (e: IOException) {} }
+        fun b(): () -> Int { val read = { <w>io</w>() }; return read }
+        fun c() { var read = { <w>io</w>() }; read = { 1 }; read() }
+        fun d() { val read = { <w>io</w>() } }
         """,
     )
 
@@ -299,7 +398,7 @@ class LambdaTest : CheckedExceptionsTestCase() {
         """
         import java.util.concurrent.*
         fun a(e: ExecutorService) { e.submit(Callable { io() }) }
-        fun b(e: ExecutorService) { e.submit(Runnable { <w>io</w>() }) }
+        fun b(e: ExecutorService) { e.execute(Runnable { <w>io</w>() }) }
         fun interface Task { @Throws(java.io.IOException::class) fun run() }
         fun c(t: Task) {}
         fun d() { c { io() }; c(::io) }
@@ -325,6 +424,36 @@ class LambdaTest : CheckedExceptionsTestCase() {
                 thread { <w>io</w>() }
                 Thread { <w>io</w>() }.start()
             } catch (e: IOException) {}
+        }
+        """,
+    )
+
+    fun `test a Future keeps the exception for whoever asks for the result`() = check(
+        """
+        import java.util.concurrent.*
+        fun a(e: ExecutorService, p: ThreadPoolExecutor) { e.submit { io() }; e.submit(Runnable { io() }); p.submit { io() } }
+        fun b() { CompletableFuture.supplyAsync { io() }; CompletableFuture.runAsync { io() } }
+        fun c(e: ExecutorService) { try { e.execute(Runnable { <w>io</w>() }) } catch (x: java.io.IOException) {} }
+        """,
+    )
+
+    fun `test a coroutine scope with an exception handler`() = check(
+        """
+        import kotlinx.coroutines.*
+        class VM(outside: CoroutineScope) {
+            private val handler = CoroutineExceptionHandler { _, _ -> }
+            private val context = SupervisorJob() + handler
+            private val direct = CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
+            private val indirect = CoroutineScope(context + Dispatchers.IO)
+            private val later by lazy { CoroutineScope(handler) }
+            private val without = CoroutineScope(SupervisorJob())
+            private val unknown = outside
+            private val a = b
+            private val b: CoroutineScope get() = a
+            fun a() { direct.launch { io() }; this.direct.launch { io() }; indirect.launch { io() }; later.launch { io() } }
+            fun b() { CoroutineScope(Dispatchers.IO + handler).launch { io() }; (without + handler).launch { io() }; without.launch(context) { io() } }
+            fun c() { direct.launch { launch { io() }; coroutineScope { launch { io() } } } }
+            fun d() { without.launch { <w>io</w>() }; unknown.launch { <w>io</w>() }; a.launch { <w>io</w>() } }
         }
         """,
     )

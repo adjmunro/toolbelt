@@ -2,6 +2,9 @@ package dev.toolbelt.exceptions
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiElement
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.resolveToCall
 import org.jetbrains.kotlin.analysis.api.expressions.expressionType
@@ -18,7 +21,9 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSyntheticJavaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.symbol
+import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -35,6 +40,8 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtImportList
+import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -56,6 +63,7 @@ import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
 import org.jetbrains.kotlin.psi.KtWhenExpression
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 
 /** One expression that can throw. */
@@ -67,7 +75,10 @@ internal class ThrowSite(
     /** `read()`, for the message at the caller of a private function. Null for a `throw`. */
     val callee: String?,
     val exceptions: List<ExceptionType> = emptyList(),
-    /** Private and local functions called here, which also throw whatever we infer for them. */
+    /**
+     * Private and local functions called here, which also throw whatever we infer for them. A parameter
+     * stands for its default value.
+     */
     val inferFrom: List<KtDeclaration> = emptyList(),
     /** For `throw e` in a `catch (e: …)`. */
     val rethrown: Rethrown? = null,
@@ -91,6 +102,36 @@ internal fun KtDeclaration.isInferred(): Boolean = when (this) {
 }
 
 private fun KtProperty.isPrivateMember() = !isLocal && hasModifier(KtTokens.PRIVATE_KEYWORD)
+
+/** `val read = { io() }` in a function, when all anyone does is call it. That makes it a local function. */
+internal fun KtProperty.isLocalFunction(): Boolean = isLocal && !isVar && CachedValuesManager.getCachedValue(this) {
+    val uses = parent.collectDescendantsOfType<KtNameReferenceExpression> { it.refersTo(this) }
+    CachedValueProvider.Result.create(uses.isNotEmpty() && uses.all { it.directCall() != null }, PsiModificationTracker.MODIFICATION_COUNT)
+}
+
+/** The local `val` this lambda or anonymous function is the value of. */
+internal fun KtExpression.localFunction(): KtProperty? {
+    val value = withWrappers().last()
+    return (value.parent as? KtProperty)?.takeIf { it.initializer == value && it.isLocalFunction() }
+}
+
+/** The `read` of `read()` or `read.invoke()`, if its lambda counts as a local function. */
+private fun KtCallExpression.calledVariable(): KtProperty? {
+    val name = (parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == this && calleeExpression?.text == "invoke" }?.receiverExpression
+        ?: calleeExpression
+    val variable = (name as? KtNameReferenceExpression)?.mainReference?.multiResolve(false)?.firstNotNullOfOrNull { it.element as? KtProperty }
+    val value = variable?.initializer ?: return null
+    return value.unwrapped()?.localFunction()
+}
+
+/** The lambda or anonymous function inside labels, brackets and annotations. */
+private fun KtExpression.unwrapped(): KtExpression? = when (this) {
+    is KtLambdaExpression, is KtNamedFunction -> this
+    is KtParenthesizedExpression -> expression?.unwrapped()
+    is KtLabeledExpression -> baseExpression?.unwrapped()
+    is KtAnnotatedExpression -> baseExpression?.unwrapped()
+    else -> null
+}
 
 context(_: KaSession)
 internal fun collectThrowSites(file: KtFile, filter: ExceptionFilter): List<ThrowSite> {
@@ -130,7 +171,12 @@ context(_: KaSession)
 private fun collect(element: KtElement, filter: ExceptionFilter): List<ThrowSite> = when (element) {
     is KtCallExpression -> {
         val call = element.resolveToCall()?.successfulFunctionCallOrNull()
-        listOfNotNull(call?.site(element, element.calleeExpression ?: element, filter))
+        val variable = element.takeIf { call?.symbol?.callableId?.callableName?.asString() == "invoke" }?.calledVariable()
+        if (variable != null) {
+            listOf(ThrowSite(element, element.calleeExpression ?: element, "${variable.name}()", inferFrom = listOf(variable)))
+        } else {
+            listOfNotNull(call?.site(element, element.calleeExpression ?: element, filter))
+        }
     }
     is KtBinaryExpression, is KtUnaryExpression -> operatorSites(element as KtOperationExpression, filter)
     is KtArrayAccessExpression -> {
@@ -190,7 +236,7 @@ private fun propertySites(name: KtNameReferenceExpression, filter: ExceptionFilt
 }
 
 /** The `a.b` in `a.b += 1`, given `b`. */
-private fun KtExpression.outermostTarget(): KtExpression {
+internal fun KtExpression.outermostTarget(): KtExpression {
     val parent = parent
     return if (parent is KtQualifiedExpression && parent.selectorExpression == this) parent else this
 }
@@ -269,9 +315,16 @@ private fun KaCallableSymbol.site(
     isReference: Boolean = false,
 ): ThrowSite? {
     val declared = declaredExceptions(this, element) { call?.typeArgument(it) }.filter { filter.reports(it, declared = true) }
-    val inferred = listOfNotNull(inferredSource(named)?.takeIf { it.isInferred() })
+    val source = inferredSource(named)?.takeIf { it.isInferred() }
+    val inferred = listOfNotNull(source) + (source as? KtNamedFunction)?.defaultsUsedBy(call).orEmpty()
     if (declared.isEmpty() && inferred.isEmpty()) return null
     return ThrowSite(element, anchor, label(named), declared, inferred, isReference = isReference)
+}
+
+/** The parameters this call leaves out, whose default values therefore run. */
+private fun KtNamedFunction.defaultsUsedBy(call: KaCallableMemberCall<*, *>?): List<KtParameter> {
+    val given = (call as? KaFunctionCall<*> ?: return emptyList()).valueArgumentMapping.values.map { it.symbol.psi }
+    return valueParameters.filter { it.hasDefaultValue() && it !in given }
 }
 
 /** The body behind this function or accessor. A delegated property stands for its delegate. */

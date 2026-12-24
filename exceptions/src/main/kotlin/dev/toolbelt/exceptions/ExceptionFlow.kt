@@ -21,6 +21,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
@@ -131,6 +132,7 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
         var enclosingTry: KtTryExpression? = null
         var doubtful: LambdaArgument? = null
         var isDoubtful = false
+        var default: KtParameter? = null
 
         fun escape(declareOn: List<KtDeclaration> = emptyList()) =
             Walk(Escapes(WayOut(if (isDoubtful) emptyList() else declareOn, enclosingTry, doubtful)), null)
@@ -160,12 +162,15 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
                 is KtLambdaExpression, is KtCallableReferenceExpression, is KtNamedFunction, is KtPropertyAccessor -> {
                     if (node is KtDeclaration && !(node is KtNamedFunction && node.isAnonymousFunction)) {
                         if (handles(node, exception)) return Walk(Handled, null)
-                        if (node.isInferred()) return if (isDoubtful) escape() else Walk(LeavesFunction(node), null)
+                        // A default value only runs when the caller leaves the argument out.
+                        if (node.isInferred()) return if (isDoubtful) escape() else Walk(LeavesFunction(default ?: node), null)
                         return escape(listOfNotNull(node.takeIf { it.canDeclareThrows() }))
                     }
+                    val variable = (node as KtExpression).localFunction()
+                    if (variable != null) return if (isDoubtful) escape() else Walk(LeavesFunction(variable), null)
                     if (node is KtCallableReferenceExpression && node != site.element) {
                         // The receiver of `io()::read` runs right here.
-                    } else when (val run = leave(node as KtExpression, exception)) {
+                    } else when (val run = leave(node, exception)) {
                         LambdaRun.InPlace -> {}
                         LambdaRun.Silent, is LambdaRun.Catches -> return Walk(Handled, null)
                         LambdaRun.Detached -> {
@@ -181,6 +186,7 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
                         }
                     }
                 }
+                is KtParameter -> if (child == node.defaultValue) default = node
                 is KtSecondaryConstructor, is KtPrimaryConstructor -> {
                     node as KtDeclaration
                     return if (handles(node, exception)) Walk(Handled, null) else escape(listOf(node))
@@ -258,6 +264,8 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
     private fun KtDeclaration.label(): String = when (this) {
         is KtPropertyAccessor -> property.name.orEmpty()
         is KtNamedFunction -> "$name()"
+        is KtParameter -> "${ownerFunction?.name}()"
+        is KtProperty -> if (isLocal) "$name()" else name.orEmpty()
         else -> name.orEmpty()
     }
 
