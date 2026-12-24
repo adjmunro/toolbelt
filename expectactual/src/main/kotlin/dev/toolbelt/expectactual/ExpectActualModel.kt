@@ -37,7 +37,7 @@ data class ExpectActualState(val phase: Phase, val rows: List<ExpectRow> = empty
  * The tool window's data. [run] keeps it fresh and is only active while the window is visible. In between,
  * the listeners just note which files changed.
  */
-internal class ExpectActualModel(private val project: Project, parent: Disposable) {
+internal class ExpectActualModel(val project: Project, parent: Disposable) {
     private val scanner = ExpectScanner(project)
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val changed = ConcurrentHashMap.newKeySet<VirtualFile>()

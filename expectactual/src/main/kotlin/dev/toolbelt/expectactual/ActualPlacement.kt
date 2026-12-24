@@ -9,6 +9,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
 import org.jetbrains.jps.model.java.JavaSourceRootProperties
 import org.jetbrains.jps.model.java.JavaSourceRootType
+import org.jetbrains.jps.model.module.JpsModuleSourceRootType
 import org.jetbrains.kotlin.config.SourceKotlinRootType
 import org.jetbrains.kotlin.config.TestSourceKotlinRootType
 import org.jetbrains.kotlin.idea.base.externalSystem.KotlinBuildSystemFacade
@@ -146,7 +147,7 @@ internal class ActualPlacement(private val project: Project) {
 
     companion object {
         private const val SAMPLE = 50
-        private val SOURCE_TYPES = setOf(
+        private val SOURCE_TYPES: Set<JpsModuleSourceRootType<*>> = setOf(
             JavaSourceRootType.SOURCE, JavaSourceRootType.TEST_SOURCE, SourceKotlinRootType, TestSourceKotlinRootType,
         )
 
