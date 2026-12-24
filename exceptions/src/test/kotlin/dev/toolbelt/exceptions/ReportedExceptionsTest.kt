@@ -44,6 +44,33 @@ class ReportedExceptionsTest : CheckedExceptionsTestCase() {
         """,
     )
 
+    fun `test the static type of what is thrown`() = check(
+        """
+        import java.io.*
+        @Throws(IOException::class) fun a(e: IOException?) { throw e!! }
+        @Throws(IOException::class) fun b(e: IOException?) { throw e ?: FileNotFoundException() }
+        @Throws(IOException::class) fun c(b: Boolean) { throw if (b) EOFException() else { FileNotFoundException() } }
+        fun d(e: IOException?) { throw (e ?: IllegalStateException()) }
+        fun e(e: Exception) { throw when (e) { is IOException -> IllegalStateException(e); else -> AssertionError() } }
+        """.replace("throw (e ?: IllegalStateException())", "<w>throw (e ?: IllegalStateException())</w>"),
+    )
+
+    fun `test a value that is only known to be an Exception is left alone`() = check(
+        """
+        fun a() { runCatching { 1 }.getOrElse { throw it } }
+        fun b(e: Exception?) { throw e!! }
+        fun c() { <w>throw Exception()</w> }
+        fun d() { <w>throw java.lang.Exception()</w> }
+        """,
+    )
+
+    fun `test rethrowing only cancellation`() = check(
+        """
+        import java.util.concurrent.*
+        fun a(c: Callable<Int>) { try { c.call(); io() } catch (e: Exception) { if (e is CancellationException) throw e } }
+        """,
+    )
+
     fun `test errors and runtime exceptions are not checked`() = check(
         """
         interface Marker

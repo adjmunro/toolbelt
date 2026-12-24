@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.annotations.KaAnnotationValue
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySetterSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSamConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.findClass
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.defaultType
@@ -47,6 +48,8 @@ internal fun declaredExceptions(
     useSite: KtElement,
     typeArgument: (String) -> KaType? = { null },
 ): List<ExceptionType> {
+    // `Interceptor { }` creates an object. Its source is the interface, whose method may well throw.
+    if (symbol is KaSamConstructorSymbol) return emptyList()
     val annotated = symbol.annotations.filter { it.classId in THROWS }
         .flatMap { annotation -> annotation.arguments.flatMap { it.expression.classLiterals() } }
     val fromPsi = when (val psi = symbol.psi) {

@@ -117,6 +117,7 @@ class LambdaTest : CheckedExceptionsTestCase() {
             fun safe(b: () -> Unit) { try { b() } catch (e: IOException) {} }
             fun outer(b: () -> Unit) { safe { b() } }
             fun catching(b: () -> Unit) { runCatching { b() } }
+            inline fun inlined(b: () -> Unit) { try { b() } catch (_: IOException) {} }
             fun halfSafe(b: () -> Unit) { try { b() } catch (e: IOException) {}; b() }
             fun rethrowing(b: () -> Unit) { try { b() } catch (e: IOException) { println(e); throw e } }
             """.trimIndent(),
@@ -127,8 +128,37 @@ class LambdaTest : CheckedExceptionsTestCase() {
             fun b() { safe { <w>sql</w>() } }
             fun c() { outer { io() } }
             fun d() { catching { io(); sql() } }
+            fun g() { inlined { io() } }
             fun e() { halfSafe { <w>io</w>() } }
             fun f() { rethrowing { <w>io</w>() } }
+            """,
+        )
+    }
+
+    fun `test a project function that starts a coroutine`() {
+        myFixture.addFileToProject(
+            "tasks.kt",
+            """
+            import java.io.*
+            import kotlinx.coroutines.*
+            fun CoroutineScope.task(b: suspend () -> Unit) = launch { b() }
+            fun CoroutineScope.passOn(b: suspend CoroutineScope.() -> Unit) = launch(block = b)
+            fun CoroutineScope.safeTask(b: suspend () -> Unit) = launch { showErrors { b() } }
+            suspend fun showErrors(b: suspend () -> Unit) {
+                try { b() } catch (e: Exception) { if (e is CancellationException) throw e; println(e) }
+            }
+            suspend fun joined(b: suspend () -> Unit) = coroutineScope { try { launch { b() } } catch (e: IOException) {} }
+            """.trimIndent(),
+        )
+        check(
+            """
+            import java.io.*
+            import kotlinx.coroutines.*
+            fun a(scope: CoroutineScope) { try { scope.task { <w>io</w>() } } catch (e: IOException) {} }
+            fun b(scope: CoroutineScope) { try { scope.passOn { <w>io</w>() } } catch (e: IOException) {} }
+            fun c(scope: CoroutineScope) { scope.safeTask { io() } }
+            suspend fun d() { joined { <w>io</w>() } }
+            suspend fun e() { try { joined { io() } } catch (e: IOException) {} }
             """,
         )
     }
@@ -168,6 +198,13 @@ class LambdaTest : CheckedExceptionsTestCase() {
         fun interface Task { @Throws(java.io.IOException::class) fun run() }
         fun c(t: Task) {}
         fun d() { c { io() }; c(::io) }
+        """,
+    )
+
+    fun `test creating a functional interface throws nothing`() = check(
+        """
+        import okhttp3.Interceptor
+        fun a() = Interceptor { chain -> chain.proceed(chain.request()) }
         """,
     )
 

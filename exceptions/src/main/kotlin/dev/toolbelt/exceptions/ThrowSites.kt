@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
 import org.jetbrains.kotlin.analysis.api.resolution.successfulVariableAccessCall
 import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSyntheticJavaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
@@ -21,6 +22,7 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
@@ -31,15 +33,20 @@ import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtImportList
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtOperationExpression
 import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPropertyDelegate
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
@@ -48,6 +55,7 @@ import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
 import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
+import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 
 /** One expression that can throw. */
@@ -143,7 +151,7 @@ private fun collect(element: KtElement, filter: ExceptionFilter): List<ThrowSite
         }
         listOfNotNull(anchor?.let { element.constructorSymbol()?.site(element, it, filter) })
     }
-    is KtThrowExpression -> listOfNotNull(throwSite(element, filter))
+    is KtThrowExpression -> element.thrownExpression?.results().orEmpty().mapNotNull { throwSite(element, it, filter) }
     is KtCallableReferenceExpression -> listOfNotNull(referenceSite(element, filter))
     else -> emptyList()
 }
@@ -181,7 +189,7 @@ private fun propertySites(name: KtNameReferenceExpression, filter: ExceptionFilt
 /** The `a.b` in `a.b += 1`, given `b`. */
 private fun KtExpression.outermostTarget(): KtExpression {
     val parent = parent
-    return if (parent is org.jetbrains.kotlin.psi.KtQualifiedExpression && parent.selectorExpression == this) parent else this
+    return if (parent is KtQualifiedExpression && parent.selectorExpression == this) parent else this
 }
 
 /** Read and then written by `+=`, `++` and the like. */
@@ -216,8 +224,7 @@ private fun delegateSites(delegate: KtPropertyDelegate, filter: ExceptionFilter)
 }
 
 context(_: KaSession)
-private fun throwSite(element: KtThrowExpression, filter: ExceptionFilter): ThrowSite? {
-    val thrown = element.thrownExpression ?: return null
+private fun throwSite(element: KtThrowExpression, thrown: KtExpression, filter: ExceptionFilter): ThrowSite? {
     val type = thrown.expressionType?.asException()
     val caught = (thrown as? KtSimpleNameExpression)?.resolveToCall()?.successfulVariableAccessCall()?.symbol?.psi as? KtParameter
     if (caught != null && caught.isCatchParameter) {
@@ -225,7 +232,29 @@ private fun throwSite(element: KtThrowExpression, filter: ExceptionFilter): Thro
         return ThrowSite(element, element, callee = null, rethrown = Rethrown(clause, type))
     }
     if (type == null || !filter.reports(type, declared = false)) return null
+    // In getOrElse { throw it } all we know is Throwable, and it could just as well be unchecked.
+    if (type.isVague && !thrown.isConstructorCall()) return null
     return ThrowSite(element, element, callee = null, exceptions = listOf(type))
+}
+
+context(_: KaSession)
+private fun KtExpression.isConstructorCall(): Boolean {
+    val call = if (this is KtQualifiedExpression) selectorExpression else this
+    return call?.resolveToCall()?.successfulFunctionCallOrNull()?.symbol is KaConstructorSymbol
+}
+
+/**
+ * The expressions this one may evaluate to. After `throw` the compiler gives `a!!`, `a ?: b` and `if`
+ * the expected type, Throwable, so only the parts tell us what is thrown.
+ */
+private fun KtExpression.results(): List<KtExpression> = when (this) {
+    is KtParenthesizedExpression -> expression?.results().orEmpty()
+    is KtPostfixExpression -> if (operationToken == KtTokens.EXCLEXCL) baseExpression?.results().orEmpty() else listOf(this)
+    is KtBinaryExpression -> if (operationToken == KtTokens.ELVIS) left?.results().orEmpty() + right?.results().orEmpty() else listOf(this)
+    is KtIfExpression -> then?.results().orEmpty() + `else`?.results().orEmpty()
+    is KtWhenExpression -> entries.flatMap { it.expression?.results().orEmpty() }
+    is KtBlockExpression -> statements.lastOrNull()?.results().orEmpty()
+    else -> listOf(this)
 }
 
 /** Only as an argument. A stored reference throws nothing until somebody calls it. */
@@ -265,8 +294,8 @@ private fun KaCallableSymbol.inferredSource(named: KaCallableSymbol): KtDeclarat
 
 private fun label(symbol: KaCallableSymbol): String {
     val name = symbol.callableId?.callableName?.asString()
-        ?: (symbol.psi as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name
-        ?: (symbol as? org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol)?.containingClassId?.shortClassName?.asString()
+        ?: (symbol.psi as? KtNamedDeclaration)?.name
+        ?: (symbol as? KaConstructorSymbol)?.containingClassId?.shortClassName?.asString()
         ?: "call"
     return if (symbol is KaVariableSymbol) name else "$name()"
 }

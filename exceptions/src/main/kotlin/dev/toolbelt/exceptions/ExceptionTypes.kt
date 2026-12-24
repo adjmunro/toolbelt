@@ -43,6 +43,13 @@ internal fun ExceptionType.isSubtypeOf(other: ExceptionType): Boolean = this == 
 context(_: KaSession)
 internal fun ExceptionType.isSubtypeOf(other: ClassId): Boolean = classId == other || type.isSubtypeOf(other)
 
+context(_: KaSession)
+internal fun ExceptionType.isCancellation(): Boolean = CANCELLATIONS.any { isSubtypeOf(it) }
+
+/** `Exception` or `Throwable` itself, which may turn out to be anything, checked or not. */
+internal val ExceptionType.isVague: Boolean
+    get() = classId == THROWABLE || classId.asString() == "java/lang/Exception" || classId.asString() == "kotlin/Exception"
+
 /** Which exceptions the user wants to hear about. */
 internal class ExceptionFilter(private val unchecked: UncheckedMode, private val ignored: IgnoreList) {
     private val answers = HashMap<ExceptionType, Verdict>()
@@ -60,7 +67,7 @@ internal class ExceptionFilter(private val unchecked: UncheckedMode, private val
     context(_: KaSession)
     private fun judge(exception: ExceptionType): Verdict = when {
         // Coroutines use it to stop. Catching it by accident breaks them.
-        CANCELLATIONS.any { exception.isSubtypeOf(it) } -> Verdict.NEVER
+        exception.isCancellation() -> Verdict.NEVER
         ignored.matches(exception.fqName) { exception.superNames() } -> Verdict.NEVER
         UNCHECKED.any { exception.isSubtypeOf(it) } -> Verdict.UNCHECKED
         else -> Verdict.CHECKED

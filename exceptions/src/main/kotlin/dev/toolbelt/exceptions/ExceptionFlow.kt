@@ -106,7 +106,7 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
                 val type = rethrown.type
                 when {
                     type == null || exception.isSubtypeOf(type) -> result.putIfAbsent(exception, null)
-                    type.isSubtypeOf(exception) -> result.putIfAbsent(type, null)
+                    type.isSubtypeOf(exception) && filter.reports(type, declared = false) -> result.putIfAbsent(type, null)
                 }
             }
         }
@@ -156,11 +156,9 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
                     }
                     if (node is KtCallableReferenceExpression && node != site.element) {
                         // The receiver of `io()::read` runs right here.
-                    } else when (val run = runs.getOrPut(node as KtExpression) { rules.classify(node) }) {
+                    } else when (val run = leave(node as KtExpression, exception)) {
                         LambdaRun.InPlace -> {}
-                        LambdaRun.Silent -> return Walk(Handled, null)
-                        is LambdaRun.Catches ->
-                            if (run.calls.all { classes -> classes.any { exception.isSubtypeOf(it) } }) return Walk(Handled, null)
+                        LambdaRun.Silent, is LambdaRun.Catches -> return Walk(Handled, null)
                         LambdaRun.Detached -> {
                             if (!isDoubtful) doubtful = rules.argument(node)
                             isDoubtful = true
@@ -199,6 +197,14 @@ internal class ExceptionFlow(private val file: KtFile, private val filter: Excep
             child = next
             node = next.parent ?: return escape()
         }
+    }
+
+    /** [LambdaRun.Catches] only if it catches this [exception]. */
+    context(_: KaSession)
+    private fun leave(lambda: KtExpression, exception: ExceptionType): LambdaRun {
+        val run = runs.getOrPut(lambda) { rules.classify(lambda) }
+        if (run !is LambdaRun.Catches) return run
+        return if (run.calls.all { classes -> classes.any { exception.isSubtypeOf(it) } }) run else run.afterwards
     }
 
     context(_: KaSession)
