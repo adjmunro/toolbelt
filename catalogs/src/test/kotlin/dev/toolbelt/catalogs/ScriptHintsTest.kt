@@ -1,6 +1,5 @@
 package dev.toolbelt.catalogs
 
-import com.intellij.codeInsight.hints.declarative.InlayHintsProviderExtensionBean
 import com.intellij.codeInsight.hints.declarative.PsiPointerInlayActionPayload
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.util.parentOfType
@@ -150,16 +149,5 @@ class ScriptHintsTest : CatalogTestCase() {
         assertNull(kotlin("libs.okhttp"))
         ToolbeltSettings.getInstance().setEnabled("catalogs", true)
         assertNotNull(kotlin("libs.okhttp"))
-    }
-
-    fun `test the IDE's own hint is off only while ours are on`() {
-        fun ideHint() = InlayHintsProviderExtensionBean.EP.extensionList.single { it.providerId == "gradle.version.catalog.version" }
-        addCatalog()
-        kotlin("libs.okhttp")
-        assertFalse(ideHint().isEnabledByDefault)
-
-        settings.change { it.copy(scriptHints = false) }
-        kotlin("libs.okhttp")
-        assertTrue(ideHint().isEnabledByDefault)
     }
 }

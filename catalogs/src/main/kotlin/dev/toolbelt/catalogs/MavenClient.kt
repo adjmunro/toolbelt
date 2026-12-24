@@ -10,8 +10,12 @@ import com.intellij.util.io.DigestUtil
 import com.intellij.util.io.HttpRequests
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -120,7 +124,7 @@ internal class MavenClient {
                 if (!online()) throw WentOffline()
                 checkTestsStayLocal(next)
                 beforeRequest(next)
-                when (val reply = request(next, end, job)) {
+                when (val reply = hangingUpAt(end) { request(next, end, job, it) }) {
                     is Reply.Body -> return@withContext reply.bytes
                     is Reply.MovedTo -> next = follow(next, reply.location, isPublic)
                 }
@@ -134,7 +138,39 @@ internal class MavenClient {
         class MovedTo(val location: String?) : Reply
     }
 
-    private fun request(address: URI, end: Long, job: Job): Reply {
+    private class Wait {
+        @Volatile var connection: HttpURLConnection? = null
+        @Volatile var isOver = false
+    }
+
+    /**
+     * Runs [request], and closes its connection if there are no headers by [end] or the lookup is cancelled.
+     * Java waits for headers in one call, with a timeout that starts again with every byte.
+     */
+    private suspend fun hangingUpAt(end: Long, request: (Wait) -> Reply): Reply = coroutineScope {
+        val waiting = Wait()
+        val watchdog = launch(Dispatchers.Default) {
+            try {
+                delay(TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime()))
+            } finally {
+                withContext(NonCancellable) {
+                    // Java may try once more on a new connection.
+                    while (!waiting.isOver) {
+                        waiting.connection?.disconnect()
+                        delay(50)
+                    }
+                }
+            }
+        }
+        try {
+            request(waiting)
+        } finally {
+            waiting.isOver = true
+            watchdog.cancel()
+        }
+    }
+
+    private fun request(address: URI, end: Long, job: Job, waiting: Wait): Reply {
         val timeout = minOf(TIMEOUT_MS.toLong(), TimeUnit.NANOSECONDS.toMillis(end - System.nanoTime())).toInt()
         if (timeout <= 0) throw IOException("Took too long")
         return HttpRequests.request(address.toString())
@@ -144,10 +180,16 @@ internal class MavenClient {
             .throwStatusCodeException(false)
             // HttpRequests uses the IDE's proxy settings. The rest names neither the user nor the IDE.
             .userAgent("Toolbelt")
-            .tuner { (it as? HttpURLConnection)?.setAuthenticator(ProxyOnlyAuthenticator) }
+            .tuner {
+                it as HttpURLConnection
+                it.setAuthenticator(ProxyOnlyAuthenticator)
+                waiting.connection = it
+            }
             .connect { request ->
                 val connection = request.connection as HttpURLConnection
-                when (val status = connection.responseCode) {
+                val status = connection.responseCode
+                waiting.isOver = true
+                when (status) {
                     HttpURLConnection.HTTP_OK -> Reply.Body(request.inputStream.use { read(it, end, job) })
                     HttpURLConnection.HTTP_NOT_FOUND, HttpURLConnection.HTTP_GONE -> Reply.Body(null)
                     301, 302, 303, 307, 308 -> Reply.MovedTo(connection.getHeaderField("Location"))

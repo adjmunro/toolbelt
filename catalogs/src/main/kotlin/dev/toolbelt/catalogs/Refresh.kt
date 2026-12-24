@@ -3,6 +3,7 @@ package dev.toolbelt.catalogs
 import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPassFactory
 import com.intellij.ide.trustedProjects.TrustedProjectsListener
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.service
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.TextEditor
@@ -11,9 +12,12 @@ import com.intellij.openapi.project.ProjectManager
 import dev.toolbelt.core.FeatureToggleListener
 
 /** After a change of settings: what may be asked and shown is different now. */
-internal fun settingsChanged() = ProjectManager.getInstance().openProjects.forEach { project ->
-    VersionLookup.getInstance(project).reset()
-    refreshOpenEditors(project)
+internal fun settingsChanged() {
+    service<IdeHint>().update()
+    for (project in ProjectManager.getInstance().openProjects) {
+        VersionLookup.getInstance(project).reset()
+        refreshOpenEditors(project)
+    }
 }
 
 /** Redraws hints and gutter icons in every open catalogue and build script. */

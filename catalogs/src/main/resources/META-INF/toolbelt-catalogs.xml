@@ -50,6 +50,7 @@
   <applicationListeners>
     <listener topic="dev.toolbelt.core.FeatureToggleListener" class="dev.toolbelt.catalogs.CatalogsToggleListener"/>
     <listener topic="com.intellij.ide.trustedProjects.TrustedProjectsListener" class="dev.toolbelt.catalogs.CatalogsTrustListener"/>
+    <listener topic="com.intellij.ide.AppLifecycleListener" class="dev.toolbelt.catalogs.IdeHintCloser"/>
   </applicationListeners>
   <projectListeners>
     <listener topic="com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener"

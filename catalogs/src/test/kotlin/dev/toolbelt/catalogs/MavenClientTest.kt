@@ -1,9 +1,12 @@
 package dev.toolbelt.catalogs
 
 import kotlinx.coroutines.runBlocking
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.attribute.FileTime
 import java.time.Duration
+import kotlin.concurrent.thread
 
 /** The client against servers that behave badly, and its cache. */
 class MavenClientTest : NetworkTestCase() {
@@ -73,6 +76,33 @@ class MavenClientTest : NetworkTestCase() {
         }
         assertEquals(Answer.Unknown, ask())
         assertTrue("$chunks", chunks < 1_000)
+    }
+
+    fun `test a server that drips its headers is cut off`() {
+        client.deadline = Duration.ofMillis(300)
+        var sent = 0
+        ServerSocket(0, 5, InetAddress.getByName("127.0.0.1")).use { socket ->
+            val dripping = thread {
+                // Until the test closes the socket, for as many times as the client comes back.
+                runCatching {
+                    while (true) socket.accept().use { connection ->
+                        runCatching {
+                            val out = connection.getOutputStream()
+                            out.write("HTTP/1.1 200 OK\r\nX: ".toByteArray())
+                            while (sent++ < 2_000) {
+                                out.write('a'.code)
+                                out.flush()
+                                Thread.sleep(10)
+                            }
+                        }
+                    }
+                }
+            }
+            assertEquals(Answer.Unknown, ask("http://127.0.0.1:${socket.localPort}/"))
+            socket.close()
+            dripping.join()
+        }
+        assertTrue("$sent", sent < 1_000)
     }
 
     private fun serve(body: String) {
