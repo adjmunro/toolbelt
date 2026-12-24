@@ -16,6 +16,8 @@ import com.intellij.psi.PsiDocumentManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.util.ui.UIUtil
 import javax.swing.JCheckBox
+import javax.swing.JSlider
+import javax.swing.JTextField
 
 /** The feature's switch, its settings, and what is left behind in the editor. */
 class SwitchingTest : BracketsTestCase() {
@@ -64,6 +66,26 @@ class SwitchingTest : BracketsTestCase() {
         assertEquals(before, platformGuides().size)
         myFixture.doHighlighting()
         assertEquals(before, platformGuides().size)
+    }
+
+    private fun ideGuideRanges() = platformGuides().map { it.startOffset to it.endOffset }.sortedBy { it.first }
+
+    fun `test IDE guides all come back after a deletion that was undone`() {
+        for (giveBack in listOf({ setFeature(false) }, { change { copy(passiveGuides = false, activeGuide = false) } })) {
+            setFeature(false)
+            open("a.kt", code)
+            val expected = ideGuideRanges()
+            assertNotEmpty(expected)
+            settings.update(BracketsSettings.Data())
+            setFeature(true)
+            myFixture.doHighlighting()
+
+            deleteAndUndo(code.substringAfter("{\n").substringBeforeLast("}")) { myFixture.doHighlighting() }
+            myFixture.doHighlighting()
+            giveBack()
+            myFixture.doHighlighting()
+            assertEquals(expected, ideGuideRanges())
+        }
     }
 
     fun `test IDE guides return when both of ours are off, and brackets stay`() {
@@ -209,15 +231,18 @@ class SwitchingTest : BracketsTestCase() {
         assertEquals("dev.toolbelt.settings", entry.parentId)
         val page = (entry as ConfigurableEP<*>).createConfigurable() as BracketsConfigurable
         try {
-            val boxes = UIUtil.findComponentsOfType(page.createComponent(), JCheckBox::class.java)
+            val component = page.createComponent()!!
+            val boxes = UIUtil.findComponentsOfType(component, JCheckBox::class.java)
             page.reset()
             assertFalse(page.isModified)
             boxes.single { it.text.startsWith("Square") }.isSelected = false
             boxes.single { it.text.startsWith("Fade") }.isSelected = true
+            UIUtil.findComponentOfType(component, JSlider::class.java)!!.value = 65
+            UIUtil.findComponentOfType(component, JTextField::class.java)!!.text = "42"
             assertTrue(page.isModified)
             assertEquals("nothing changes before Apply", BracketsSettings.Data(), settings.state)
             page.apply()
-            assertEquals(BracketsSettings.Data(square = false, restrained = true), settings.state)
+            assertEquals(BracketsSettings.Data(square = false, restrained = true, fadedOpacity = 65, maxFileSizeKb = 42), settings.state)
             assertFalse(page.isModified)
         } finally {
             page.disposeUIResources()

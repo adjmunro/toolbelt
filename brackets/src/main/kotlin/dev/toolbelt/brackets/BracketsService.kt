@@ -14,6 +14,7 @@ import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
 import com.intellij.openapi.editor.event.VisibleAreaEvent
 import com.intellij.openapi.editor.event.VisibleAreaListener
+import com.intellij.openapi.editor.ex.DocumentEx
 import com.intellij.openapi.editor.impl.DocumentMarkupModel
 import com.intellij.openapi.editor.markup.HighlighterLayer as Layers
 import com.intellij.openapi.editor.markup.HighlighterTargetArea
@@ -31,6 +32,8 @@ import java.util.WeakHashMap
 /** What is on screen for one document, in every editor that shows it. */
 class ShownDocument(
     val model: BracketModel,
+    /** [sequenceOf] the document when its highlighters last matched [model]. */
+    val sequence: Int,
     val settings: BracketsSettings.Data,
     val tabSize: Int,
     val brackets: HighlighterLayer,
@@ -66,19 +69,17 @@ class BracketsService(private val project: Project) : Disposable {
         factory.eventMulticaster.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
                 if (event.caret == event.editor.caretModel.primaryCaret) {
-                    withCurrent(event.editor) { scope, document -> scope.caretMoved(document, document.settings) }
+                    withCurrent(event.editor) { scope, document -> scope.caretMoved(document, BracketsSettings.getInstance().state) }
                 }
             }
         }, this)
         factory.eventMulticaster.addVisibleAreaListener(object : VisibleAreaListener {
             override fun visibleAreaChanged(event: VisibleAreaEvent) {
-                withCurrent(event.editor) { scope, document -> scope.scrolled(document, document.settings) }
+                withCurrent(event.editor) { scope, document -> scope.scrolled(document, BracketsSettings.getInstance().state) }
             }
         }, this)
         project.messageBus.connect(this).subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
-            for (editor in editors()) withCurrent(editor) { scope, document ->
-                scope.refresh(document, document.settings, coloursChanged = true)
-            }
+            for (editor in editors()) recolour(editor, BracketsSettings.getInstance().state)
         })
     }
 
@@ -94,12 +95,16 @@ class BracketsService(private val project: Project) : Disposable {
             model.stamp == document.modificationStamp && this.settings == settings && this.tabSize == tabSize
 
         // The daemon also restarts when nothing in this file changed, and a split shows a document twice.
-        if (shown(document)?.isCurrent() == true) return
-        val model = BracketScanner.scan(file, document, settings, tabSize)
+        val sequence = sequenceOf(document)
+        val known = shown(document)?.takeIf { it.isCurrent() }
+        if (known?.sequence == sequence) return
+        // Undo gives the text its old stamp back, so the old model fits again. The highlighters that went with the
+        // deleted text do not come back by themselves.
+        val model = known?.model ?: BracketScanner.scan(file, document, settings, tabSize)
         synchronized(lock) {
             if (disposed || !BracketsFeature.isEnabled) return
             val old = shown(document)
-            if (old?.isCurrent() == true) return
+            if (old?.isCurrent() == true && old.sequence == sequence) return
             val brackets = (old?.brackets ?: HighlighterLayer.EMPTY)
                 .changeTo(model.brackets, bracketPainter(document), ProgressManager::checkCanceled)
             val guides = if (brackets.cancelled != null) null else (old?.guides ?: HighlighterLayer.EMPTY)
@@ -110,6 +115,7 @@ class BracketsService(private val project: Project) : Disposable {
                 SHOWN,
                 ShownDocument(
                     if (cancelled == null) model else BracketModel.empty(NO_STAMP),
+                    sequence,
                     settings,
                     tabSize,
                     brackets.layer,
@@ -146,7 +152,7 @@ class BracketsService(private val project: Project) : Disposable {
         if (!PlatformGuides.takesGuides(editor) || shown(editor.document) == null) return
         val guides = EditorScope.getOrCreate(editor).platformGuides
         if (PlatformGuides.replacedIn(editor)) guides.hide() else guides.restore()
-        withCurrent(editor) { scope, document -> scope.refresh(document, document.settings, coloursChanged = false) }
+        withCurrent(editor) { scope, document -> scope.refresh(document, BracketsSettings.getInstance().state) }
     }
 
     /**
@@ -155,6 +161,12 @@ class BracketsService(private val project: Project) : Disposable {
      */
     private fun shown(document: Document): ShownDocument? =
         DocumentMarkupModel.forDocument(document, project, false)?.getUserData(SHOWN)
+
+    private fun recolour(editor: Editor, settings: BracketsSettings.Data) {
+        // In a document edited since the last pass there is nothing to fade by yet. The next pass fades it afresh.
+        EditorScope.of(editor)?.takeIf { editor.project === project }?.clearFading()
+        withCurrent(editor) { scope, document -> scope.refresh(document, settings) }
+    }
 
     /** Runs [action] if [editor] is ours and nobody typed since the last scan. The next pass catches up. */
     private inline fun withCurrent(editor: Editor, action: (EditorScope, ShownDocument) -> Unit) {
@@ -186,7 +198,9 @@ class BracketsService(private val project: Project) : Disposable {
             // What the caret decides shows at once. The rest follows with the restarted daemon.
             val settings = BracketsSettings.getInstance().state
             for (editor in editors()) {
-                withCurrent(editor) { scope, document -> scope.refresh(document, settings, coloursChanged = true) }
+                recolour(editor, settings)
+                // Before the restart, so that the IDE's pass finds its guides ready to be brought up to date.
+                if (!PlatformGuides.replacedIn(editor)) EditorScope.of(editor)?.platformGuides?.restore()
                 editor.contentComponent.repaint()
             }
         }
@@ -202,6 +216,9 @@ class BracketsService(private val project: Project) : Disposable {
     companion object {
         private const val NO_STAMP = -1L
         private val SHOWN = Key.create<ShownDocument>("dev.toolbelt.brackets.shown")
+
+        /** Grows with every change and, unlike the modification stamp, never goes back on undo. */
+        private fun sequenceOf(document: Document): Int = (document as? DocumentEx)?.modificationSequence ?: 0
 
         /** Above the language plugins' own semantic colours, below warnings and the matched brace. */
         const val LAYER: Int = Layers.ADDITIONAL_SYNTAX + 10

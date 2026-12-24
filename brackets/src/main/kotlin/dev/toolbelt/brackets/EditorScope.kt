@@ -5,7 +5,10 @@ import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.util.Key
+import com.intellij.openapi.util.TextRange
 import dev.toolbelt.brackets.BracketColors.withOpacity
+import java.awt.Point
+import java.awt.Rectangle
 
 /**
  * What depends on one editor's caret: the active guide and restrained mode's fading. Moving the caret
@@ -22,8 +25,10 @@ class EditorScope(private val editor: Editor) {
     private var faded = HighlighterLayer.EMPTY
     private var scopeStart = 0
     private var scopeEnd = Int.MAX_VALUE
-    private var coveredFrom = 0
-    private var coveredTo = -1
+    private var covered: Covered? = null
+
+    /** The text that has its fading. [area] is set if long lines made that less than whole lines. */
+    private class Covered(val ranges: List<TextRange>, val area: Rectangle?)
 
     /** Call on the EDT when the caret moved. [document] must match the document's current text. */
     fun caretMoved(document: ShownDocument, settings: BracketsSettings.Data) {
@@ -40,17 +45,22 @@ class EditorScope(private val editor: Editor) {
         fade(document, settings)
     }
 
-    /** Call when the text, the settings or the colours changed. */
-    fun refresh(document: ShownDocument, settings: BracketsSettings.Data, coloursChanged: Boolean) {
-        if (coloursChanged || !settings.restrained) clearFading()
+    /** Call when the text or the settings changed. For new colours, call [clearFading] first. */
+    fun refresh(document: ShownDocument, settings: BracketsSettings.Data) {
+        if (!settings.restrained) clearFading()
         scopeStart = -1
         caretMoved(document, settings)
     }
 
     fun scrolled(document: ShownDocument, settings: BracketsSettings.Data) {
         if (!settings.restrained) return
-        val visible = editor.calculateVisibleRange()
-        if (visible.startOffset < coveredFrom || visible.endOffset > coveredTo) fade(document, settings)
+        val covered = covered
+        val stillCovered = when {
+            covered == null -> false
+            covered.area != null -> covered.area.contains(editor.scrollingModel.visibleArea)
+            else -> covered.ranges.single().contains(editor.calculateVisibleRange())
+        }
+        if (!stillCovered) fade(document, settings)
     }
 
     fun clear() {
@@ -68,15 +78,16 @@ class EditorScope(private val editor: Editor) {
     }
 
     private fun fade(document: ShownDocument, settings: BracketsSettings.Data) {
-        val visible = editor.calculateVisibleRange()
-        coveredFrom = maxOf(0, visible.startOffset - visible.length)
-        coveredTo = minOf(editor.document.textLength, visible.endOffset + visible.length)
+        val near = nearScreen()
+        covered = near
         val brackets = document.model.brackets
         val target = Ranges.Builder()
-        for (index in brackets.firstFrom(coveredFrom) until brackets.size) {
-            val start = brackets.starts[index]
-            if (start >= coveredTo) break
-            if (start !in scopeStart until scopeEnd) target.add(start, brackets.ends[index], brackets.styles[index])
+        for (range in near.ranges) {
+            for (index in brackets.firstFrom(range.startOffset) until brackets.size) {
+                val start = brackets.starts[index]
+                if (start >= range.endOffset) break
+                if (start !in scopeStart until scopeEnd) target.add(start, brackets.ends[index], brackets.styles[index])
+            }
         }
         val attributes = Array(BracketColors.COUNT) {
             TextAttributes().apply {
@@ -86,9 +97,32 @@ class EditorScope(private val editor: Editor) {
         faded = faded.changeTo(target.build(), FadePainter(attributes)).layer
     }
 
-    private fun clearFading() {
+    private fun nearScreen(): Covered {
+        val visible = editor.calculateVisibleRange()
+        if (visible.length <= MAX_WHOLE_LINES_LENGTH) {
+            val from = maxOf(0, visible.startOffset - visible.length)
+            val to = minOf(editor.document.textLength, visible.endOffset + visible.length)
+            return Covered(listOf(TextRange(from, to)), null)
+        }
+        // A line can be the whole file, as in minified JSON, and the visible range always holds whole lines, even
+        // soft-wrapped ones. Take the part of each row that can be seen.
+        val screen = editor.scrollingModel.visibleArea
+        val area = Rectangle(maxOf(0, screen.x - screen.width), screen.y, screen.width * 3, screen.height)
+        val ranges = ArrayList<TextRange>()
+        for (line in editor.yToVisualLine(area.y)..editor.yToVisualLine(area.y + area.height)) {
+            val y = editor.visualLineToY(line)
+            val from = maxOf(offsetAt(area.x, y), ranges.lastOrNull()?.endOffset ?: 0)
+            val to = minOf(offsetAt(area.x + area.width, y) + 1, editor.document.textLength)
+            if (from < to) ranges += TextRange(from, to)
+        }
+        return Covered(ranges, area)
+    }
+
+    private fun offsetAt(x: Int, y: Int): Int = editor.visualPositionToOffset(editor.xyToVisualPosition(Point(x, y)))
+
+    fun clearFading() {
         faded = faded.changeTo(Ranges.EMPTY, FadePainter(emptyArray())).layer
-        coveredTo = -1
+        covered = null
     }
 
     private inner class FadePainter(private val attributes: Array<TextAttributes>) : HighlighterLayer.Painter {
@@ -106,6 +140,9 @@ class EditorScope(private val editor: Editor) {
     }
 
     companion object {
+        /** In characters. Several times what a screen of ordinary code holds. */
+        private const val MAX_WHOLE_LINES_LENGTH = 20_000
+
         private val KEY = Key.create<EditorScope>("dev.toolbelt.brackets.scope")
 
         fun of(editor: Editor): EditorScope? = editor.getUserData(KEY)
