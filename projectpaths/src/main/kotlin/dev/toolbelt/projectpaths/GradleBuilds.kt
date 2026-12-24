@@ -5,6 +5,7 @@ import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
 import com.intellij.openapi.externalSystem.service.internal.ExternalSystemProcessingManager
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.util.io.FileUtil
@@ -29,16 +30,35 @@ internal data class BuildView(
     /** By full path, `:` being the root. */
     val projects: Map<String, ProjectEntry>,
     val settings: SettingsScript?,
-    /** The root directory of the synced project this build belongs to, or null before a sync. */
-    val syncedMainRoot: String?,
+    /** The synced model this build came from, or null before a sync. */
+    val synced: SyncedBuild?,
 ) {
     fun pathOf(dir: VirtualFile): String? =
         projects.entries.firstOrNull { FileUtil.pathsEqual(it.value.dir, dir.path) }?.key
 
     fun directoryOf(entry: ProjectEntry): VirtualFile? = root.fileSystem.findFileByPath(entry.dir)
+
+    /**
+     * Whether [path] could be a project Gradle would find but we can't: the settings script includes some
+     * in code we can't read, and it has changed since the sync or there is a module where [path] points.
+     */
+    fun mayHaveUnread(path: String): Boolean {
+        if (settings?.hidesIncludes != true) return false
+        val file = settingsFileIn(root) ?: return false
+        val syncedAt = synced?.syncedAt ?: return true
+        if (file.timeStamp > syncedAt || FileDocumentManager.getInstance().isFileModified(file)) return true
+        val directory = root.findFileByRelativePath(path.removePrefix(":").replace(':', '/'))
+        return directory?.children.orEmpty().any { it.name.endsWith(".gradle") || it.name.endsWith(".gradle.kts") }
+    }
 }
 
-internal data class SyncedBuild(val root: String, val mainRoot: String, val projects: Map<String, String>)
+internal data class SyncedBuild(
+    val root: String,
+    val mainRoot: String,
+    /** Directory by project path. */
+    val projects: Map<String, String>,
+    val syncedAt: Long,
+)
 
 /**
  * The builds in the IDE's synced Gradle model. A project that has not synced successfully, or whose
@@ -65,7 +85,7 @@ private fun readSyncedBuilds(project: Project): List<SyncedBuild> = gradleData(p
         .groupBy { it.first }
         .mapNotNull { (_, modules) ->
             val root = modules.firstOrNull { it.second == ":" }?.third ?: return@mapNotNull null
-            SyncedBuild(root, mainRoot, modules.associate { it.second to it.third })
+            SyncedBuild(root, mainRoot, modules.associate { it.second to it.third }, info.lastSuccessfulImportTimestamp)
         }
 }
 
@@ -132,5 +152,5 @@ private fun computeView(project: Project, root: VirtualFile, settings: SettingsS
             projects[path] = ProjectEntry(dir, settings?.buildFileNames?.get(path))
         }
     }
-    return BuildView(root, projects, settings, synced.firstOrNull()?.mainRoot)
+    return BuildView(root, projects, settings, synced.firstOrNull())
 }

@@ -40,6 +40,11 @@ internal class PathLiteral(
     private val fromRoot: Boolean,
     /** Inside `subprojects { }` and the like, a relative path means something we can't know. */
     private val inOtherProjectBlock: Boolean,
+    /**
+     * Whether this is surely Gradle's own call. Plenty of other things have a `project("KEY")`, so a
+     * path without a colon only counts inside `dependencies { }` or on a project receiver.
+     */
+    val isCertain: Boolean,
 ) {
     val contentRange: TextRange
         get() = ElementManipulators.getValueTextRange(element)
@@ -112,12 +117,17 @@ private fun kotlinLiteral(string: KtStringTemplateExpression, inSettings: Boolea
     val argumentName = mapKey ?: argument.getArgumentName()?.asName?.asString()
     val index = arguments.arguments.indexOf(argument)
 
-    return classify(string, value, call.calleeName() ?: return null, argumentName, index, receiver?.text, inSettings) {
-        generateSequence(call.parent) { it.parent }
-            .filterIsInstance<KtLambdaExpression>()
-            .mapNotNull { lambda -> generateSequence(lambda.parent) { it.parent }.take(3).filterIsInstance<KtCallExpression>().firstOrNull() }
-            .any { it.calleeName() in OTHER_PROJECT_BLOCKS }
-    }
+    // The names of the calls whose lambdas surround this one.
+    val blocks = generateSequence(call.parent) { it.parent }
+        .filterIsInstance<KtLambdaExpression>()
+        .map { lambda ->
+            generateSequence(lambda.parent) { it.parent }.take(3)
+                .filterIsInstance<KtCallExpression>().firstOrNull()?.calleeName()
+        }
+
+    return classify(
+        string, value, call.calleeName() ?: return null, argumentName, index, receiver?.text, inSettings, blocks,
+    )
 }
 
 private fun groovyLiteral(literal: GrLiteral, inSettings: Boolean): PathLiteral? {
@@ -136,18 +146,20 @@ private fun groovyLiteral(literal: GrLiteral, inSettings: Boolean): PathLiteral?
     val invoked = call.invokedExpression as? GrReferenceExpression ?: return null
     val index = if (named != null) -1 else argumentList.expressionArguments.indexOf(literal)
 
+    val blocks = generateSequence(call.parent) { it.parent }
+        .filterIsInstance<GrClosableBlock>()
+        .map { closure ->
+            val owner = (closure.parent as? GrMethodCall) ?: (closure.parent?.parent as? GrMethodCall)
+            (owner?.invokedExpression as? GrReferenceExpression)?.referenceName
+        }
+
     return classify(
         literal, value, invoked.referenceName ?: return null, argumentName, index,
-        invoked.qualifierExpression?.text, inSettings,
-    ) {
-        generateSequence(call.parent) { it.parent }
-            .filterIsInstance<GrClosableBlock>()
-            .mapNotNull { (it.parent as? GrMethodCall) ?: (it.parent?.parent as? GrMethodCall) }
-            .any { (it.invokedExpression as? GrReferenceExpression)?.referenceName in OTHER_PROJECT_BLOCKS }
-    }
+        invoked.qualifierExpression?.text, inSettings, blocks,
+    )
 }
 
-private inline fun classify(
+private fun classify(
     element: PsiElement,
     value: String,
     callName: String,
@@ -155,7 +167,7 @@ private inline fun classify(
     index: Int,
     receiver: String?,
     inSettings: Boolean,
-    inOtherProjectBlock: () -> Boolean,
+    blocks: Sequence<String?>,
 ): PathLiteral? {
     val chain = receiver?.split('.')?.map { it.trim() }.orEmpty()
     // Someone else's `project` function, such as `foo.project("x")`.
@@ -163,18 +175,28 @@ private inline fun classify(
     val kind = when (callName) {
         "project", "evaluationDependsOn" -> CallKind.PROJECT
         "findProject" -> CallKind.LOOKUP
-        // `include` also filters files in build scripts, so it only counts in a settings script.
-        "include" -> CallKind.INCLUDE.takeIf { inSettings && chain.all { it == "this" || it == "settings" } }
+        // `include` also filters files, so it only counts in a settings script, and only outside blocks
+        // such as `fileTree { }`, where it means the other thing.
+        "include" -> CallKind.INCLUDE.takeIf {
+            inSettings && chain.all { it == "this" || it == "settings" } && blocks.all { it in INCLUDE_BLOCKS }
+        }
         else -> null
     } ?: return null
     val isPathArgument = if (kind == CallKind.INCLUDE) {
-        argumentName == null
+        // A project path has none of these, but a file pattern does.
+        argumentName == null && value.none { it in "*?/" }
     } else {
         argumentName == "path" || argumentName == null && index == 0
     }
     if (!isPathArgument) return null
     val fromRoot = inSettings || chain.any { it == "rootProject" || it == "settings" }
-    return PathLiteral(element, value, kind, fromRoot, !fromRoot && inOtherProjectBlock())
+    val isCertain = kind == CallKind.INCLUDE || value.startsWith(":") || chain.any { it != "this" } ||
+        blocks.any { it == "dependencies" }
+    return PathLiteral(
+        element, value, kind, fromRoot,
+        inOtherProjectBlock = !fromRoot && blocks.any { it in OTHER_PROJECT_BLOCKS },
+        isCertain = isCertain,
+    )
 }
 
 /** The text of a string without interpolation or escapes, neither of which belongs in a project path. */
@@ -186,3 +208,4 @@ internal fun KtCallExpression.calleeName(): String? =
 
 private val PROJECT_RECEIVERS = setOf("this", "project", "rootProject", "settings", "dependencies")
 private val OTHER_PROJECT_BLOCKS = setOf("subprojects", "allprojects", "childProjects", "project", "configure")
+private val INCLUDE_BLOCKS = setOf("forEach", "forEachIndexed", "each", "eachWithIndex", "repeat", "times", "run")

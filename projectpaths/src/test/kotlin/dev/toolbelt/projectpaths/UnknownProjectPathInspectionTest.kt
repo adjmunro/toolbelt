@@ -8,6 +8,8 @@ import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
 import com.intellij.openapi.externalSystem.service.internal.ExternalSystemProcessingManager
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.DumbModeTestUtils
 import dev.toolbelt.core.ToolbeltSettings
@@ -39,7 +41,7 @@ class UnknownProjectPathInspectionTest : GradleProjectTestCase() {
 
     private fun unknown(typed: String, path: String = typed) = "warning '$typed' Unknown Gradle project path '$path'"
 
-    fun `test an unknown path is a warning and a near one is offered`() {
+    fun `test an unknown path is a warning`() {
         sync()
         open(
             "app/build.gradle.kts",
@@ -54,15 +56,25 @@ class UnknownProjectPathInspectionTest : GradleProjectTestCase() {
         )
 
         assertEquals(listOf(unknown(":cor"), unknown(":feature:logni")), problems())
+    }
 
-        fixture.editor.caretModel.moveToOffset(text.indexOf(":cor\"") + 1)
-        fixture.launchAction(fixture.findSingleIntention("Change to ':core'"))
-        fixture.editor.caretModel.moveToOffset(text.indexOf(":feature:logni") + 1)
-        fixture.launchAction(fixture.findSingleIntention("Change to ':feature:login'"))
+    fun `test the fix changes the path to the closest one`() {
+        sync()
+        for ((typed, closest) in listOf(
+            ":cor" to ":core",
+            ":feature:logni" to ":feature:login",
+            // The right module under the wrong parent, or with none.
+            ":authentication:login" to ":feature:login",
+            ":login" to ":feature:login",
+        )) {
+            open("app/build.gradle.kts", """dependencies { implementation(project("$typed<caret>")) }""")
 
-        assertTrue(text, "project(\":core\"))\n    implementation(project(\":core\"))" in text)
-        assertTrue(text, "project(path = \":feature:login\")" in text)
-        assertEmpty(problems())
+            assertEquals(listOf(unknown(typed)), problems())
+            fixture.launchAction(fixture.findSingleIntention("Change to '$closest'"))
+
+            assertEquals("""dependencies { implementation(project("$closest")) }""", text)
+            assertEmpty(problems())
+        }
     }
 
     fun `test no fix is offered when nothing is close`() {
@@ -153,18 +165,55 @@ class UnknownProjectPathInspectionTest : GradleProjectTestCase() {
 
     fun `test a relative path resolves against the current project`() {
         sync()
-        open("feature/build.gradle.kts", """project("login")""")
+        open("feature/build.gradle.kts", """dependencies { implementation(project("login")) }""")
         assertEmpty(problems())
 
-        open("feature/build.gradle.kts", """project("logim")""")
+        open("feature/build.gradle.kts", """dependencies { implementation(project("logim")) }""")
         assertEquals(listOf(unknown("logim", ":feature:logim")), problems())
         fixture.editor.caretModel.moveToOffset(text.indexOf("logim") + 1)
         fixture.launchAction(fixture.findSingleIntention("Change to 'login'"))
-        assertEquals("""project("login")""", text)
+        assertEquals("""dependencies { implementation(project("login")) }""", text)
 
-        open("app/build.gradle.kts", """rootProject.project("core")
-            project("core")""")
-        assertEquals(listOf(unknown("core", ":app:core")), problems())
+        open(
+            "app/build.gradle.kts",
+            """
+            rootProject.project("core")
+            rootProject.project("nope")
+            dependencies { implementation(project("core")) }
+            """,
+        )
+        assertEquals(listOf(unknown("nope", ":nope"), unknown("core", ":app:core")), problems())
+    }
+
+    fun `test someone else's project function is not flagged`() {
+        sync()
+        open(
+            "app/build.gradle.kts",
+            """
+            fun project(key: String) = key
+            tracker {
+                project("MOBILE")
+            }
+            project("WEB")
+            """,
+        )
+
+        assertEmpty(problems())
+    }
+
+    fun `test a path the script asks about with findProject may be missing`() {
+        sync()
+        open(
+            "app/build.gradle.kts",
+            """
+            if (findProject(":optional") != null) {
+                dependencies { implementation(project(":optional")) }
+            }
+            project(":nope")
+            """,
+        )
+
+        assertEquals(listOf(unknown(":nope")), problems())
     }
 
     fun `test an included build resolves paths in itself`() {
@@ -307,5 +356,194 @@ class UnknownProjectPathInspectionTest : GradleProjectTestCase() {
 
         ToolbeltSettings.getInstance().setEnabled(ProjectPathsFeature.id, true)
         assertEquals(listOf(unknown(":nope")), problems())
+    }
+
+    fun `test a file filter in a settings script is not a project`() {
+        sync()
+        open(
+            "settings.gradle.kts",
+            """
+            include(":app", ":core", ":feature:login")
+            include("**/top.gradle.kts")
+            fileTree(rootDir) {
+                include("**/build.gradle.kts")
+                exclude("build-logic")
+            }.forEach { include(":" + it.parentFile.name) }
+            """,
+        )
+
+        assertEmpty(problems())
+    }
+
+    fun `test a file filter in a Groovy settings script is not a project`() {
+        write("groovy/lib/build.gradle")
+        write("groovy/settings.gradle")
+        sync(SyncedModule(":", "groovy"), SyncedModule(":lib", "groovy/lib"))
+        open("groovy/settings.gradle", "fileTree('.') { include '**/build.gradle' }.each { include it.parentFile.name }")
+
+        assertEmpty(problems())
+    }
+
+    // Each of these could be adding `:fresh:one`, and Gradle hasn't had a look yet.
+    fun `test nothing unknown is flagged when settings include in ways we can't read and have changed`() {
+        sync()
+        val d = '$'
+        for (script in listOf(
+            """listOf("one").forEach { include(":fresh:${d}it") }""",
+            """fun module(path: String) { include(path) }
+                module(":fresh:one")""",
+            """listOf(":fresh:one").forEach(::include)""",
+            """includeFlat("fresh")""",
+            """apply(from = "modules.gradle.kts")""",
+            """mapOf("a" to ":fresh:one").forEach { (_, path) -> custom { include(path) } }""",
+        )) {
+            open("settings.gradle.kts", script)
+            open("app/build.gradle.kts", """project(":fresh:one")""")
+            assertEquals(script, emptyList<String>(), problems())
+        }
+
+        // Settings that say all they include are no reason to keep quiet.
+        open("settings.gradle.kts", """include(":app", ":core", ":feature:login")""")
+        open("app/build.gradle.kts", """project(":fresh:one")""")
+        assertEquals(listOf(unknown(":fresh:one")), problems())
+    }
+
+    fun `test Groovy settings that include in ways we can't read`() {
+        write("groovy/settings.gradle")
+        write("groovy/lib/build.gradle")
+        sync(SyncedModule(":", "groovy"), SyncedModule(":lib", "groovy/lib"))
+        for (script in listOf(
+            "['one'].each { include it }",
+            "['one'].each { include \":fresh:${'$'}it\" }",
+            "['one'].each(this.&include)",
+            "apply from: 'modules.gradle'",
+        )) {
+            open("groovy/settings.gradle", script)
+            open("groovy/lib/build.gradle", "project(':fresh')")
+            assertEquals(script, emptyList<String>(), problems())
+        }
+    }
+
+    fun `test an unsaved change to settings counts as a change`() {
+        open("settings.gradle.kts", """include(":app"); listOf("one").forEach { include(it) }""")
+        val settings = fixture.editor.document
+        sync()
+        open("app/build.gradle.kts", """project(":nope")""")
+        assertEquals(listOf(unknown(":nope")), problems())
+
+        WriteCommandAction.runWriteCommandAction(project) { settings.insertString(0, "// edited\n") }
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        DaemonCodeAnalyzer.getInstance(project).restart("test")
+
+        assertEmpty(problems())
+    }
+
+    // A settings script that scans directories doesn't change when a module is added.
+    fun `test unchanged settings we can't read in full still flag a typo but not a module on disk`() {
+        open("settings.gradle.kts", """include(":app"); listOf("one").forEach { include(it) }""")
+        write("scanned/build.gradle.kts")
+        sync()
+        open(
+            "app/build.gradle.kts",
+            """
+            project(":scanned")
+            project(":nope")
+            """,
+        )
+
+        assertEquals(listOf(unknown(":nope")), problems())
+    }
+
+    /** A repository that only holds plugins. Nobody can know which projects its users have. */
+    fun `test a convention plugin in a stand-alone plugin build is not checked`() {
+        write("plugins/settings.gradle.kts", "include(\":convention\")")
+        sync(SyncedModule(":", ""), SyncedModule(":convention", "convention"))
+        open("convention/src/main/kotlin/android.gradle.kts", """project(":core:common")""")
+
+        assertEmpty(problems())
+    }
+
+    fun `test a convention plugin used by another included build is not flagged`() {
+        write("lib-build/settings.gradle.kts", "include(\":lib-core\")")
+        write("lib-build/lib-core/build.gradle.kts")
+        sync(
+            *DEFAULT_MODULES,
+            SyncedModule(":", "lib-build", identity = ":lib-build"),
+            SyncedModule(":lib-core", "lib-build/lib-core", identity = ":lib-build:lib-core"),
+        )
+        open(
+            "build-logic/convention/src/main/kotlin/lib.gradle.kts",
+            """
+            project(":lib-core")
+            project(":nope")
+            """,
+        )
+
+        assertEquals(listOf(unknown(":nope")), problems())
+    }
+
+    fun `test a submodule's own settings script is not checked against the build around it`() {
+        write("feature/login/settings.gradle.kts")
+        sync()
+        open("feature/login/settings.gradle.kts", """include(":only-when-alone")""")
+
+        assertEmpty(problems())
+    }
+
+    fun `test includes with odd shapes`() {
+        sync()
+        open(
+            "settings.gradle.kts",
+            """
+            include(":app")
+            sourceControl { }
+            fun module(path: String, dir: String) { include(path); project(path).projectDir = file(dir) }
+            module(":x", "elsewhere/x")
+            include(":y"); project(":y").apply { projectDir = file("elsewhere/y") }
+            """,
+        )
+
+        assertEmpty(problems())
+    }
+
+    fun `test a directory that can't be read off the settings script is not reported`() {
+        write("kept/marker.txt")
+        sync()
+        open(
+            "settings.gradle.kts",
+            """
+            include(":a", ":b", ":c", ":d", ":e")
+            val custom = "x"
+            project(":a").projectDir = file(custom)
+            project(":b").projectDir = rootDir.resolve("kept")
+            project(":c").projectDir = settingsDir.resolve("gone")
+            project(":d").projectDir = custom.resolve("y")
+            """,
+        )
+
+        assertEquals(
+            listOf(
+                "weak warning ':c' No directory for project ':c' at gone",
+                "weak warning ':e' No directory for project ':e' at e",
+            ),
+            problems(),
+        )
+    }
+
+    fun `test setProjectDir silences the directory check`() {
+        write("groovy/settings.gradle")
+        sync(SyncedModule(":", "groovy"))
+        open("settings.gradle.kts", """include(":a", ":b"); project(":a").setProjectDir(file("x"))""")
+        assertEmpty(problems())
+
+        open("groovy/settings.gradle", "include ':a', ':b'\nproject(':a').setProjectDir(file('x'))")
+        assertEmpty(problems())
+    }
+
+    fun `test a settings plugin's includes have no directory to check`() {
+        sync()
+        open("build-logic/convention/src/main/kotlin/x.settings.gradle.kts", """include(":nowhere")""")
+
+        assertEmpty(problems())
     }
 }

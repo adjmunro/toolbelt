@@ -11,6 +11,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.psi.ElementManipulators
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementVisitor
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.text.EditDistance
 
 /** Project paths that don't exist. Says nothing unless the synced model is there to say so. */
@@ -20,11 +21,21 @@ class UnknownProjectPathInspection : LocalInspectionTool() {
         if (DumbService.isDumb(project) || isSyncing(project)) return PsiElementVisitor.EMPTY_VISITOR
         val context = scriptContext(holder.file)?.takeIf { it.canFlag } ?: return PsiElementVisitor.EMPTY_VISITOR
 
+        // A script that asks `findProject(":a")` knows the project may be missing.
+        val optional by lazy {
+            PsiTreeUtil.collectElements(holder.file) { true }
+                .mapNotNull { pathLiteral(it, context.isSettings) }
+                .filter { it.kind == CallKind.LOOKUP }
+                .mapNotNullTo(HashSet()) { it.absolutePath(context.currentProject) }
+        }
+
         return object : PsiElementVisitor() {
             override fun visitElement(element: PsiElement) {
                 val literal = pathLiteral(element, context.isSettings) ?: return
                 when (literal.kind) {
-                    CallKind.PROJECT -> checkExists(holder, context, literal)
+                    CallKind.PROJECT -> if (literal.isCertain && literal.absolutePath(context.currentProject) !in optional) {
+                        checkExists(holder, context, literal)
+                    }
                     CallKind.INCLUDE -> checkDirectory(holder, context, literal)
                     CallKind.LOOKUP -> {}
                 }
@@ -34,7 +45,7 @@ class UnknownProjectPathInspection : LocalInspectionTool() {
 
     private fun checkExists(holder: ProblemsHolder, context: ScriptContext, literal: PathLiteral) {
         val path = literal.absolutePath(context.currentProject) ?: return
-        if (context.find(path) != null) return
+        if (context.find(path) != null || context.mayHaveUnread(path)) return
 
         var suggestion = closestPath(path, context.view.projects.keys - ":")
         // Keep a relative path relative where the suggestion allows it.
@@ -80,11 +91,6 @@ private class ReplacePathFix(private val path: String) : PsiUpdateModCommandQuic
 
 /** The existing path [unknown] was most likely meant to be, or null if none is near. */
 internal fun closestPath(unknown: String, known: Collection<String>): String? {
-    fun letters(path: String) = path.filter(Char::isLetterOrDigit).lowercase()
-
-    // Only the case or the separators are wrong, as in `:feature-login`.
-    known.firstOrNull { letters(it) == letters(unknown) }?.let { return it }
-
     val allowed = when {
         unknown.length <= 2 -> 0
         unknown.length <= 4 -> 1

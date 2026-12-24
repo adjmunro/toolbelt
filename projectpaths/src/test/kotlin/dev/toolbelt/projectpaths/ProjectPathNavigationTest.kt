@@ -131,4 +131,27 @@ class ProjectPathNavigationTest : GradleProjectTestCase() {
         assertEquals(listOf("core/build.gradle"), targets())
         assertEquals(1, gutters().size)
     }
+
+    fun `test a module's own name and a renamed root build file`() {
+        write("legacy/legacy.gradle")
+        write("root.gradle.kts")
+        open("settings.gradle.kts", "include(\":legacy\")\nrootProject.buildFileName = \"root.gradle.kts\"")
+
+        assertEquals("legacy/legacy.gradle", target("app/build.gradle.kts", """project(":lega<caret>cy")"""))
+        assertEquals("root.gradle.kts", target("app/build.gradle.kts", """project(":<caret>")"""))
+    }
+
+    fun `test a convention plugin goes to the main build before a sync`() {
+        assertEquals(
+            "core/build.gradle",
+            target("build-logic/convention/src/main/kotlin/android.gradle.kts", """project(":co<caret>re")"""),
+        )
+    }
+
+    fun `test include in a settings plugin opens the module`() {
+        assertEquals(
+            "app/build.gradle.kts",
+            target("build-logic/convention/src/main/kotlin/x.settings.gradle.kts", """include(":a<caret>pp")"""),
+        )
+    }
 }

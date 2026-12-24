@@ -5,6 +5,7 @@ import com.intellij.codeInsight.lookup.Lookup
 import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.extensions.ExtensionPointName
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.externalSystem.model.DataNode
 import com.intellij.openapi.externalSystem.model.ProjectKeys
 import com.intellij.openapi.externalSystem.model.internal.InternalExternalProjectInfo
@@ -93,6 +94,8 @@ abstract class GradleProjectTestCase : UsefulTestCase() {
     protected fun open(path: String, text: String) {
         val existing = fixture.tempDirFixture.getFile(path)
         val file = existing ?: fixture.addFileToProject(path, "").virtualFile
+        // An unsaved edit, such as an applied fix, would otherwise win over the new text.
+        FileDocumentManager.getInstance().saveAllDocuments()
         runWriteAction { VfsUtil.saveText(file, text.trimIndent()) }
         PsiDocumentManager.getInstance(project).commitAllDocuments()
         fixture.configureFromExistingVirtualFile(file)
@@ -133,10 +136,14 @@ abstract class GradleProjectTestCase : UsefulTestCase() {
             structure.createChild(ProjectKeys.MODULE, moduleData)
         }
         val info = InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, rootPath, structure)
-        info.lastImportTimestamp = ++syncStamp
+        // Never the same twice, as two syncs never are.
+        syncStamp = maxOf(syncStamp + 1, System.currentTimeMillis())
+        info.lastImportTimestamp = syncStamp
         info.lastSuccessfulImportTimestamp = if (succeeded) syncStamp else -1
         ProjectDataManagerImpl.getInstance().updateExternalProjectData(project, info)
         project.messageBus.syncPublisher(ProjectDataImportListener.TOPIC).onImportFinished(rootPath)
+        // So that whatever a test writes next is plainly newer than the sync.
+        Thread.sleep(20)
     }
 }
 

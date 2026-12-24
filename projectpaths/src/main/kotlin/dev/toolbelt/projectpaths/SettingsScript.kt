@@ -6,11 +6,11 @@ import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
-import org.jetbrains.plugins.groovy.lang.psi.api.statements.arguments.GrArgumentList
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrAssignmentExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrMethodCall
@@ -27,6 +27,8 @@ internal data class SettingsScript(
     val buildFileNames: Map<String, String>,
     /** A `projectDir` is set for some project we can't name, so any directory might be anywhere. */
     val movesUnknownProjects: Boolean,
+    /** Projects may be included by code we can't read, such as a loop, a helper or an applied script. */
+    val hidesIncludes: Boolean,
 ) {
     companion object {
         fun parse(file: PsiFile): SettingsScript {
@@ -34,6 +36,19 @@ internal data class SettingsScript(
             val projectDirs = HashMap<String, String?>()
             val buildFileNames = HashMap<String, String>()
             var movesUnknownProjects = false
+            var hidesIncludes = false
+
+            fun isRead(argument: PsiElement?) =
+                argument != null && pathLiteral(argument, inSettings = true)?.kind == CallKind.INCLUDE
+
+            fun call(name: String?, arguments: List<PsiElement?>, argumentNames: List<String?>) {
+                when (name) {
+                    "include" -> if (!arguments.all(::isRead)) hidesIncludes = true
+                    "includeFlat" -> hidesIncludes = true
+                    "apply" -> if ("from" in argumentNames) hidesIncludes = true
+                    "setProjectDir" -> movesUnknownProjects = true
+                }
+            }
 
             fun assign(property: String, target: String?, value: () -> String?) {
                 if (property == "buildFileName") {
@@ -72,15 +87,29 @@ internal data class SettingsScript(
                             assign(property!!, target) { element.rValue?.let { groovyFile(it, property) } }
                         }
                     }
-                    is KtCallExpression -> if (element.calleeName() == "setProjectDir") movesUnknownProjects = true
-                    is GrMethodCall ->
-                        if ((element.invokedExpression as? GrReferenceExpression)?.referenceName == "setProjectDir") {
-                            movesUnknownProjects = true
-                        }
+                    is KtCallExpression -> call(
+                        element.calleeName(),
+                        element.valueArguments.map { it.getArgumentExpression() },
+                        element.valueArguments.map { it.getArgumentName()?.asName?.asString() },
+                    )
+                    // `forEach(::include)`
+                    is KtCallableReferenceExpression ->
+                        if (element.callableReference.getReferencedName() == "include") hidesIncludes = true
+                    is GrMethodCall -> call(
+                        (element.invokedExpression as? GrReferenceExpression)?.referenceName,
+                        element.expressionArguments.toList(),
+                        element.namedArguments.map { it.labelName },
+                    )
+                    // `each(this.&include)`
+                    is GrReferenceExpression -> if (element.referenceName == "include" &&
+                        (element.parent as? GrMethodCall)?.invokedExpression != element
+                    ) {
+                        hidesIncludes = true
+                    }
                 }
                 true
             }
-            return SettingsScript(includes, projectDirs, buildFileNames, movesUnknownProjects)
+            return SettingsScript(includes, projectDirs, buildFileNames, movesUnknownProjects, hidesIncludes)
         }
 
         private val ASSIGNED_PROPERTIES = setOf("projectDir", "buildFileName")
@@ -124,7 +153,7 @@ internal data class SettingsScript(
                     ?.takeIf { (value.invokedExpression as? GrReferenceExpression)?.referenceName == "file" }
                     ?.string()
                 is GrNewExpression -> {
-                    val arguments = (value.argumentList as? GrArgumentList)?.expressionArguments
+                    val arguments = value.argumentList?.expressionArguments
                     arguments?.takeIf {
                         value.referenceElement?.referenceName == "File" && it.size == 2 && it[0].text in SETTINGS_DIRS
                     }?.get(1)?.string()

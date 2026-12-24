@@ -6,8 +6,6 @@ import com.intellij.codeInsight.completion.CompletionParameters
 import com.intellij.codeInsight.completion.CompletionResultSet
 import com.intellij.codeInsight.completion.CompletionType
 import com.intellij.codeInsight.completion.InsertHandler
-import com.intellij.codeInsight.completion.PrefixMatcher
-import com.intellij.codeInsight.completion.impl.CamelHumpMatcher
 import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.icons.AllIcons
@@ -45,10 +43,12 @@ class ProjectPathCompletionContributor : CompletionContributor(), DumbAware {
         }
         if (items.isEmpty()) return
 
-        result.withPrefixMatcher(SegmentPrefixMatcher(typed)).addAllElements(items)
+        // The IDE's own matcher finds any segment, so `log` offers `:feature:login`.
+        result.withPrefixMatcher(typed).addAllElements(items)
         // Nothing else belongs inside a project path. Without this the Android plugin adds hundreds of
         // Maven coordinates, and the Groovy plugin offers the same paths again a segment at a time.
-        result.stopHere()
+        // But someone else's `project("...")` keeps whatever else is on offer there.
+        if (literal.isCertain) result.stopHere()
     }
 
     /** What could be included: module directories that aren't yet, and known paths this script lacks. */
@@ -94,16 +94,6 @@ private val REPLACE_REST_OF_STRING = InsertHandler<LookupElement> { context, _ -
     if (end > context.tailOffset) context.document.deleteString(context.tailOffset, end)
 }
 
-/** Matches what was typed against the start of any segment, so `log` finds `:feature:login`. */
-private class SegmentPrefixMatcher(prefix: String) : PrefixMatcher(prefix) {
-    private val camelHumps = CamelHumpMatcher(prefix.removePrefix(":"), false)
-
-    override fun prefixMatches(name: String): Boolean =
-        name.indices.any { (it == 0 || name[it - 1] == ':') && camelHumps.prefixMatches(name.substring(it)) }
-
-    override fun cloneWithPrefix(prefix: String): PrefixMatcher = SegmentPrefixMatcher(prefix)
-}
-
 /** Directories with a build script, leaving out other builds and anything generated. */
 private fun moduleDirectories(root: VirtualFile, depth: Int = 4): Sequence<VirtualFile> = sequence {
     if (depth == 0) return@sequence
@@ -122,7 +112,8 @@ private val SKIPPED_DIRECTORIES = setOf("build", "src", "buildSrc", "node_module
 /** Lets the list open as you type. String literals don't get one by default. */
 class ProjectPathCompletionConfidence : CompletionConfidence() {
     override fun shouldSkipAutopopup(editor: Editor, contextElement: PsiElement, psiFile: PsiFile, offset: Int): ThreeState {
-        literalAtCaret(contextElement, offset, psiFile) ?: return ThreeState.UNSURE
+        val (literal) = literalAtCaret(contextElement, offset, psiFile) ?: return ThreeState.UNSURE
+        if (!literal.isCertain) return ThreeState.UNSURE
         return if (scriptContext(psiFile) != null) ThreeState.NO else ThreeState.UNSURE
     }
 }
