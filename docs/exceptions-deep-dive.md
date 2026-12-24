@@ -12,7 +12,7 @@ The Analysis API gives us both facts for library code, so most of the list goes.
 4. **Overrides may throw what the base method declares.**
 5. **It also finds more.** Csense misses compiled Kotlin such as OkHttp's `Call.execute()`, and Java getters used as properties such as `connection.inputStream`.
 
-**Evidence.** Findings about Csense come from reading its code, not running it. I ran the API calls marked "tested" in a throwaway fixture project against build 262.10968.63.
+**Evidence.** Findings about Csense come from reading its code, not running it. The design was corrected after the module was built against 262.10968.63, and everything from Design on describes what is there.
 
 ## How Csense works
 
@@ -113,11 +113,11 @@ KDoc `@throws` is not a source. It is prose, needs its own name resolution, and 
 |---|---|
 | Call, constructor, operator, index, `for`, destructuring, delegate, `super(...)` | Declared by the resolved function, plus inferred ones if it is private or local |
 | Property read or write | The getter's or setter's, including Java's |
-| `throw x` | Static type of `x` |
-| `throw e` where `e` is the catch parameter | What the `try` block can throw into that clause, as Java does. `catch (t: Throwable) { close(); throw t }` then adds nothing new |
+| `throw x` | Static type of `x`. For `a ?: b`, `if` and `when`, that of each branch. Quiet if it is only known as `Exception` or `Throwable`, unless it is constructed right there |
+| `throw e` where `e` is the catch parameter | What the `try` block can throw into that clause, as Java does. `catch (t: Throwable) { close(); throw t }` then adds nothing new, and `if (e is CancellationException) throw e` adds nothing at all |
 | `::io` passed as an argument | As if the argument were `{ io() }`. A stored reference throws nothing |
 
-"Declared" is the function's own `@Throws`, plus the Java `throws` clause, plus the `expect` declaration's for an `actual`. For a generic `throws X`, substitute the call's type argument, and ignore it if that is unknown.
+"Declared" is the function's own `@Throws`, plus the Java `throws` clause, plus the `expect` declaration's for an `actual`. For a generic `throws X`, substitute the call's type argument, and ignore it if that is unknown. Multi-file facades such as `kotlin.io.path` and Okio's `File.source()` have no light methods, so their `throws` is read from the class file.
 
 ### Where they go
 
@@ -135,35 +135,38 @@ Resolve types first, because most calls throw nothing. Classify a lambda only wh
 
 | Rule | Result |
 |---|---|
+| Callee doesn't resolve (half-written code, unsynced project) | Silent |
 | Dotfile entry or Csense annotation | As stated |
 | Bundled list, below | As stated |
+| Passed to a non-inline `@Composable` | Detached |
+| Project function with source | Read its body, below. Carry on down this table if that gives unknown |
 | `callsInPlace` contract | In place |
 | `inline` function, parameter neither `noinline` nor `crossinline` | In place |
 | Functional interface, or its constructor such as `Callable { }` | Handled if the method declares it. Otherwise unknown |
-| Non-inline lambda passed to a `@Composable` | Detached |
-| Project function with source | Read its body, below |
 | Anything else, including lambdas stored in a variable | Unknown |
+
+The source comes before the contract and `inline`, because an inline function can still catch what its lambda throws.
 
 - **In place**: carry on from the call.
 - **Catches**: handled if the caught types cover it, else in place.
 - **Detached**: nothing outside can catch it. Report.
 - **Unknown**: carry on. If something outside handles it, stay quiet. Otherwise report at the lambda. This is the main trade: we miss a real problem rather than invent one. A private function around it counts as not handling it, and the type isn't added to its inferred set.
 
-**Reading a project function.** Find every use of the parameter in the body. If each is a direct call (`b()`, `b.invoke()`) or is passed on in place (follow at most 3 functions), the lambda is in place, and it catches whatever the `try` blocks around *all* the calls have in common. Any other use means unknown. This fixes #2 and #33 without annotations.
+**Reading a project function.** Skip functions that can be overridden. Find every use of the parameter in the body, and follow it outwards through `try` blocks and other lambdas, for at most 3 functions. An exception is handled if *every* use catches it. The rest go wherever all the uses agree: in place, detached (`fun task(b) = scope.launch { b() }`) or unknown. A function that passes the lambda back to itself, such as a retry, adds nothing new. A lambda that is never used never throws. This fixes #2 and #33 without annotations.
 
 **Bundled list.** Kept only for behaviour no signature shows:
 
 | Functions | Result |
 |---|---|
 | `kotlin.runCatching` (both), `Result.mapCatching`, `Result.recoverCatching`, `kotlin.test.assertFails`, `assertFailsWith`, JUnit `assertThrows` | Catches everything |
-| `kotlinx.coroutines.suspendCancellableCoroutine`, `runInterruptible`, `withTimeoutOrNull` | In place |
-| `kotlinx.coroutines.launch` | Structured |
+| `kotlinx.coroutines.suspendCancellableCoroutine`, `runInterruptible`, `withTimeoutOrNull`, array constructors | In place |
+| `kotlinx.coroutines.launch` | Structured. On a scope of its own, silent if its context has a `CoroutineExceptionHandler` |
 | `kotlinx.coroutines.async` | Structured, but silent in `supervisorScope` or on a stored scope, because `await()` rethrows it |
 | `kotlin.concurrent.thread`, `java.lang.Thread` constructor, `Executor.execute` | Detached |
 | Functions in `kotlinx.coroutines.flow` that return a `Flow` (`flow`, `map`, `onEach`) | Silent. The collector gets it, often through `.catch` |
 | Other functions in that package (`collect`, `first`, `fold`) | In place |
 
-**Structured**: if the builder's receiver is the implicit receiver of an enclosing `coroutineScope`, `withContext`, `withTimeout` or `runBlocking` lambda, jump to that lambda and carry on from there. A `try` directly around `launch` is skipped, because it really doesn't catch. On `supervisorScope` or a stored scope such as `viewModelScope`, `launch` is detached.
+**Structured**: if the builder's receiver is the implicit receiver of an enclosing `coroutineScope`, `withContext`, `withTimeout`, `withTimeoutOrNull`, `runBlocking`, `launch`, `async`, `channelFlow` or `callbackFlow` lambda, jump to that lambda and carry on from there. A `try` directly around `launch` is skipped, because it really doesn't catch. On `supervisorScope` or a stored scope such as `viewModelScope`, `launch` is detached.
 
 ### Inference
 
@@ -173,22 +176,30 @@ Public, internal and protected functions are not inferred. They get the warning 
 
 ### Caching
 
-The inspection run is the unit of work, so there is no result cache. In my test, resolving all 2,400 calls in a 2,101-line file and reading their exceptions took 16 ms once the IDE had resolved the bodies, and 1.7 s on the first pass in a cold IDE. That first pass includes resolving the bodies, which highlighting has to do anyway.
+The inspection run is the unit of work, so there is no result cache. Times for the finished inspection on 300 generated functions in about 2,100 to 2,400 lines, in the test IDE:
+
+| File | Cold | Warm | After an edit |
+|---|---|---|---|
+| Everything declared, first file in a cold IDE | 5.5 s | 90 to 120 ms | 250 to 310 ms |
+| Nothing declared, 1,500 warnings with fixes | 1.8 s | 100 to 210 ms | 200 to 230 ms |
+| 300 private functions in a chain | 1.3 s | 40 ms | 110 to 160 ms |
+
+Cold includes resolving the bodies, which highlighting has to do anyway, and the first row also includes loading the analysis classes and the jars.
 
 | Cached | On | Invalidated by |
 |---|---|---|
 | Exceptions of a compiled Kotlin function, as `ClassId`s (2 to 48 ms on first use) | The decompiled declaration | `ProjectRootModificationTracker` |
-| How a project function uses a lambda parameter | The `KtNamedFunction` | `PsiModificationTracker`, since it depends on bodies |
+| How a project function uses a lambda parameter | The `KtParameter` | `PsiModificationTracker`, since it depends on bodies, and the dotfiles |
 | Parsed dotfiles | The project | The files, plus `VFS_STRUCTURE_MODIFICATIONS` |
 
-Use `CachedValuesManager`. Never cache a `KaType`, `KaSymbol` or `KaSession`. Override `runForWholeFile()` to return `true`, because an edit in a private helper changes warnings at its callers.
+Use `CachedValuesManager`. Never cache a `KaType`, `KaSymbol` or `KaSession`. Override `runForWholeFile()` to return `true`, because an edit in a private helper changes warnings at its callers. Neither dotfile is source code, so a file listener rechecks the open editors when one changes.
 
 ### Special cases
 
-- **Suppression**: the platform's `@Suppress` and `//noinspection`, with ID `ToolbeltCheckedExceptions` and alternative ID `CheckedExceptionsKotlin`. Suppressing a function's body doesn't change what callers see.
+- **Suppression**: the platform's `@Suppress` and `@file:Suppress`, with ID `ToolbeltCheckedExceptions` and alternative ID `CheckedExceptionsKotlin`. `//noinspection` has no effect on this inspection in Kotlin files. Suppressing a function's body doesn't change what callers see.
 - **Test sources**: skipped by default, using `TestSourcesFilter`. `.kts` files are always skipped.
 - **`main` and lifecycle methods**: reported. `main` can take `@Throws`. `onCreate` can't usefully, so it only gets the try/catch fix.
-- **Overrides where the base declares nothing**: no `@Throws` fix. Callers through the base type wouldn't see it, and Kotlin/Native rejects it.
+- **Overrides**: no `@Throws` fix. Callers through the base type wouldn't see it, and Kotlin/Native rejects it.
 - **Compose**: the compiler forbids `try` around composable calls, so don't offer the fix if the statement contains one outside a nested lambda. Never offer `@Throws` on a composable.
 - **Android**: types come from the module's own classpath, so platform classes with `throws` clauses need no special handling.
 - **KMP**: `kotlin.Throws` is an alias of `kotlin.jvm.Throws` on the JVM and a real annotation elsewhere, so accept both IDs. Common code has no Java clauses, so only `@Throws` counts there. Insert plain `@Throws`, which needs no import.
@@ -196,7 +207,7 @@ Use `CachedValuesManager`. Never cache a `KaType`, `KaSymbol` or `KaSession`. Ov
 
 ### Inspection and fixes
 
-One `LocalInspectionTool`, level Warning, on by default, not dumb-aware. It also runs from Inspect Code, which covers #39. Highlight the callee's name or the `throw` expression, not the whole call. One problem per expression, listing every type. Text: `Unhandled IOException`, or `Unhandled IOException from read() in header()` when inferred. No gutter icons. When the feature is off, `buildVisitor` returns an empty visitor.
+One `LocalInspectionTool`, level Warning, on by default, not dumb-aware. It also runs from Inspect Code, which covers #39. Highlight the callee's name or the `throw` expression, not the whole call. One problem per expression, listing every type. Text: `Unhandled IOException`, or when inferred, `Unhandled IOException from read() in header()` for a call and `Unhandled IOException thrown in header()` for a `throw`. No gutter icons. When the feature is off, `buildVisitor` returns an empty visitor.
 
 | Fix | Effect |
 |---|---|
@@ -206,27 +217,27 @@ One `LocalInspectionTool`, level Warning, on by default, not dumb-aware. It also
 | **Lambda of `g` runs in place / handles exceptions** | Appends a line to the matching dotfile. Offered for detached and unknown lambdas |
 | **Ignore X** | Adds the type to the ignore list |
 
-The first three are `KotlinModCommandQuickFix`, so they get previews. Write fully qualified names, then shorten.
+The first three are `PsiUpdateModCommandQuickFix`, so they get previews. Write fully qualified names, then shorten. The last two sort below the others.
 
 ### Settings page
 
-Tools, Toolbelt, Checked exceptions:
+Tools, Toolbelt, Checked Exceptions:
 
 - Unchecked exceptions: never / when declared / when declared or thrown
 - Check test sources (off)
 - Ignored exceptions, one per line, stored per project in `.idea` so a team can share it. `a.b.C` covers C and its subtypes, except that `java.lang.Exception` and `java.lang.Throwable` match only themselves. `a.b.*` is one package, `a.b.**` includes sub-packages. Empty by default
 
-`InterruptedException` stays reported. It is a true positive, and one click ignores it.
+`InterruptedException` stays reported. It is a true positive, and one click ignores it. `runBlocking` declares it, so every `runBlocking` gets a warning.
 
 ## Analysis API
 
-Everything runs inside `analyze(file) { }`, off the EDT: calling it on the EDT throws (tested). Many `analysis.api.components.*Kt` extensions are deprecated here in favour of `symbols`, `types`, `resolution`, `expressions` and `javaInterop`, so import from those. Items marked E need `@OptIn(KaExperimentalApi::class)`.
+Everything runs inside `analyze(file) { }`, off the EDT: calling it on the EDT throws (tested). Many `analysis.api.components.*Kt` extensions are deprecated here in favour of `symbols`, `types`, `resolution`, `expressions` and `javaInterop`, so import from those. `resolveToCall` is the exception and still comes from `components`. Items marked E need `@OptIn(KaExperimentalApi::class)`.
 
 | Need | Call | Tested |
 |---|---|---|
 | Resolve a call, operator or index | `KtElement.resolveToCall()?.successfulFunctionCallOrNull()` | yes |
 | Property access | `successfulVariableAccessCall()`, with `.kind` for read or write. `x += 1` is a `KaCompoundAccessCall` | yes |
-| Java property | `KaSyntheticJavaPropertySymbol.javaGetterSymbol`, `javaSetterSymbol` | getter |
+| Java property | `KaSyntheticJavaPropertySymbol.javaGetterSymbol`, `javaSetterSymbol` | yes |
 | `for`, delegate | `KtForExpression.resolveCall()`, `KtPropertyDelegate.resolveCall()` (E) | yes |
 | Super call, reference, destructuring entry | `resolveSymbol()` (E) | yes |
 | Argument to parameter | `KaFunctionCall.valueArgumentMapping`. Includes trailing lambdas and `::refs` | yes |
@@ -238,17 +249,17 @@ Everything runs inside `analyze(file) { }`, off the EDT: calling it on the EDT t
 | Java `throws` | `(symbol.psi as? PsiMethod)?.throwsList` | yes |
 | Compiled Kotlin `throws` | `symbol.psi?.toLightMethods()` (`org.jetbrains.kotlin.asJava`), then `throwsList`. Needs indexes | yes |
 | Java type to Kotlin | `PsiType.asKaType(element)?.lowerBoundIfFlexible()?.fullyExpandedType` (E). Null for a type parameter. Without `lowerBoundIfFlexible()` the class symbol is null | yes |
-| Generic `throws X` | `KaSingleCall.typeArgumentsMapping`, matched by name (E) | no |
+| Generic `throws X` | `KaSingleCall.typeArgumentsMapping`, matched by name (E) | yes |
 | Subtype | `KaType.isSubtypeOf(ClassId)` or `(KaType)` | yes |
 | Catch-parameter rethrow | Resolved variable's `psi as? KtParameter`, `isCatchParameter` | yes |
-| Overrides, `expect` | `allOverriddenSymbols`, `getExpectsForActual()` (E) | overrides |
-| Edit code | `addAnnotation` in `org.jetbrains.kotlin.idea.util`, `ShortenReferencesFacility.getInstance().shorten(element)` | no |
+| Overrides, `expect` | `allOverriddenSymbols`, `getExpectsForActual()` (E) | yes |
+| Edit code | `addAnnotation` in `org.jetbrains.kotlin.idea.util`, `ShortenReferencesFacility.getInstance().shorten(element)` | yes |
 
-`exceptions/build.gradle.kts` also needs the bundled plugin `com.intellij.java`, and the module XML needs `<depends>com.intellij.java</depends>`.
+`exceptions/build.gradle.kts` uses the bundled plugin `com.intellij.java`, and the module XML has `<depends>com.intellij.java</depends>`.
 
 ## Tests
 
-Use a light fixture with a real JDK and the `kotlin-stdlib`, `kotlinx-coroutines-core`, `okhttp` and `okio` jars, `checkHighlighting`, and `<warning>` markers. The mock JDK is too small. Tests that read another project file must allow syntax tree access to it.
+A light fixture with a real JDK and the `kotlin-stdlib`, `kotlinx-coroutines-core`, `okhttp`, `okio`, `kotlin-test` and `junit` jars from Gradle. `<w>` marks the expected warnings, and a sample that doesn't compile fails. The mock JDK is too small. KMP uses a common module (JVM and Native) and a JVM module that depends on it, with the stdlib's common metadata. Tests that read another project file must allow syntax tree access to it.
 
 `io()` is `@Throws(IOException::class)`. "In a declaring function" means one annotated the same way. Unless stated, code is in a plain public function.
 
@@ -297,9 +308,17 @@ Fix tests, comparing before and after: `Files.createDirectories(p)` keeps its re
 
 Accepted misses: flows, `async` awaited elsewhere, unknown lambdas inside a handling function, and calls to a Kotlin override that throws but relies on its base method's declaration. Libraries that declare nothing, such as Retrofit suspend interfaces, can't be detected.
 
-Check while building:
+**Real code.** Run headlessly over the main source of two open source projects:
 
-1. **KMP common code** is untested. The fixture was JVM only, so test expect/actual against a real KMP project.
-2. **How much this reports on a real codebase.** N1, N2 and N5 add true warnings Csense never showed. Run Inspect Code on one of our apps before settling the defaults.
-3. **Experimental API.** Contracts, `asKaType` and `resolveCall` may change with an IDE update. Keep them in one file.
-4. **`Throwable` from Java.** `throw result.exceptionOrNull()!!` is reported, as Java would. If it proves noisy, ignore `java.lang.Throwable`.
+| Project | Files | Warnings | Notes |
+|---|---|---|---|
+| OkHttp 4.12.0 | 122 | 43 | All undeclared checked exceptions |
+| AnkiDroid `a3e1431a` | 909 (157,000 lines) | 178 | 100 are `JSONException`, which Android's `org.json` declares on most calls. 8 are `InterruptedException` from `runBlocking` |
+
+No warning left looked wrong. That comes from reading the 78 others, OkHttp's 43 and a sample of 16 of the `JSONException` ones. AnkiDroid ran without all its dependencies, and code that doesn't resolve stays quiet, so a synced project will show more.
+
+Still open:
+
+1. **Real KMP projects.** Expect and actual are tested in a fixture, not in a Gradle project with a real Native source set.
+2. **Experimental API.** Contracts, `asKaType` and `resolveCall` may change with an IDE update. They are all in `ThrowsAnalysisApi.kt`.
+3. **Noise.** Whether to ignore `InterruptedException` by default, and whether Android projects want `org.json.JSONException` ignored.
