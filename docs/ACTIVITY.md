@@ -21,7 +21,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: mismatch | Branch `worktree-agent-aa047ba24b1f4f0c3`, 65 tests pass, images checked by main | needs review, then merge |
 | 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | open |
 | 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | needs review, then merge |
-| 2026-12-25 | agent: exceptions-dive | Building `exceptions` in worktree `exceptions`, branch `worktree-exceptions` | running |
+| 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | needs review, then merge |
+| 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality | running |
 
 ## Order of work
 
