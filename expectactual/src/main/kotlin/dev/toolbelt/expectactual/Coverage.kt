@@ -47,9 +47,9 @@ sealed interface Cell {
     data object Optional : Cell
 }
 
-/** [cells] has one entry per target below the declaration's source set, in the graph's order. */
+/** [cells] has one entry per target below the declaration's source set, in the project's module order. */
 class Coverage(val declaration: KtNamedDeclaration, val sourceSet: SourceSet, val cells: Map<SourceSet, Cell>) {
-    val missing: List<SourceSet> get() = cells.filterValues { it == Cell.Missing }.keys.toList()
+    val missing: List<SourceSet> get() = cells.filterValues { it == Cell.Missing }.keys.sortedBy { it.targetName }
 }
 
 internal fun KtDeclaration.isExpect(): Boolean = hasModifier(KtTokens.EXPECT_KEYWORD)

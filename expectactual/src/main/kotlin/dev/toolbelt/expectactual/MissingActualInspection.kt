@@ -51,12 +51,15 @@ class MissingActualInspection : LocalInspectionTool() {
             val keyword = coverage.declaration.modifierList?.getModifier(KtTokens.EXPECT_KEYWORD) ?: continue
             val sourceSets = placement.sourceSetsFor(coverage).map { it.name }
             val fixes = if (sourceSets.isEmpty()) emptyArray() else arrayOf<LocalQuickFix>(CreateMissingActualsFix(sourceSets))
-            holder.registerProblem(
-                keyword,
-                "No actual for ${coverage.missing.joinToString(", ") { it.targetName }}",
-                if (reportedByIde) ProblemHighlightType.INFORMATION else ProblemHighlightType.GENERIC_ERROR_OR_WARNING,
-                *fixes,
-            )
+            val message = "No actual for ${coverage.missing.joinToString(", ") { it.targetName }}"
+            if (reportedByIde) {
+                // The editor drops anything milder that an error covers, fixes included, so reach on to the name.
+                val end = coverage.declaration.nameIdentifier ?: keyword
+                val range = keyword.textRange.union(end.textRange).shiftLeft(coverage.declaration.textRange.startOffset)
+                holder.registerProblem(coverage.declaration, message, ProblemHighlightType.INFORMATION, range, *fixes)
+            } else {
+                holder.registerProblem(keyword, message, ProblemHighlightType.GENERIC_ERROR_OR_WARNING, *fixes)
+            }
         }
     }
 

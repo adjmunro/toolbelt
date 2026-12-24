@@ -69,7 +69,8 @@ internal class ActualStubWriter(private val forJvm: Boolean) {
 
     private fun secondaryConstructor(constructor: KtSecondaryConstructor): String {
         val primary = constructor.containingClassOrObject?.primaryConstructor
-        val delegation = primary?.let { " : this(${it.valueParameters.joinToString { TODO }})" }.orEmpty()
+        // Named, or the call could mean this same constructor.
+        val delegation = primary?.let { " : this(${it.valueParameters.joinToString { parameter -> "${parameter.name} = $TODO" }})" }.orEmpty()
         return modifiers(constructor) + "constructor" + text(constructor.valueParameterList) + "$delegation {\n$TODO\n}"
     }
 

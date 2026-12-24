@@ -1,12 +1,12 @@
 package dev.toolbelt.expectactual
 
-import com.intellij.facet.FacetManager
 import com.intellij.ide.highlighter.ModuleFileType
 import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.module.Module
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.project.Project
@@ -23,10 +23,10 @@ import com.intellij.testFramework.VfsTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
 import com.intellij.testFramework.runInEdtAndWait
+import dev.toolbelt.core.ToolbeltSettings
 import dev.toolbelt.core.testing.JvmProjectDescriptor
 import org.jetbrains.jps.model.java.JavaSourceRootType
 import org.jetbrains.kotlin.config.KotlinModuleKind
-import org.jetbrains.kotlin.idea.facet.KotlinFacetType
 import org.jetbrains.kotlin.idea.facet.getOrCreateFacet
 import org.jetbrains.kotlin.idea.facet.initializeIfNeeded
 import org.jetbrains.kotlin.konan.target.KonanTarget
@@ -144,6 +144,8 @@ abstract class KmpTestCase : BasePlatformTestCase() {
 
     override fun tearDown() {
         try {
+            ExpectActualSettings.getInstance().loadState(ExpectActualSettings.Data())
+            ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
             runInEdtAndWait {
                 WriteAction.run<Throwable> {
                     val root = TempFileSystem.getInstance().findFileByPath("/")!!
@@ -162,13 +164,13 @@ abstract class KmpTestCase : BasePlatformTestCase() {
     }
 
     /** `shared/iosMain/a/Platform.kt` */
-    protected fun addFile(path: String, text: String): VirtualFile {
+    protected fun addFile(path: String, text: String, wait: Boolean = true): VirtualFile {
         lateinit var file: VirtualFile
         runInEdtAndWait {
             file = VfsTestUtil.createFile(TempFileSystem.getInstance().findFileByPath("/")!!, fullPath(path), text)
             PsiDocumentManager.getInstance(project).commitAllDocuments()
         }
-        IndexingTestUtil.waitUntilIndexesAreReady(project)
+        if (wait) IndexingTestUtil.waitUntilIndexesAreReady(project)
         return file
     }
 
@@ -182,17 +184,29 @@ abstract class KmpTestCase : BasePlatformTestCase() {
     protected fun psi(file: VirtualFile): KtFile = PsiManager.getInstance(project).findFile(file) as KtFile
 
     protected fun edit(file: VirtualFile, change: (String) -> String) = runInEdtAndWait {
-        val document = com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getDocument(file)!!
+        val document = FileDocumentManager.getInstance().getDocument(file)!!
         WriteCommandAction.runWriteCommandAction(project) {
             document.setText(change(document.text))
             PsiDocumentManager.getInstance(project).commitDocument(document)
         }
     }
 
-    protected fun hasKotlinFacet(module: Module) = FacetManager.getInstance(module).getFacetByType(KotlinFacetType.TYPE_ID) != null
+    protected fun withSettings(change: ExpectActualSettings.() -> Unit, action: () -> Unit) {
+        val settings = ExpectActualSettings.getInstance()
+        val before = settings.state
+        settings.change()
+        try {
+            action()
+        } finally {
+            settings.loadState(before)
+        }
+    }
 
     private fun fullPath(path: String): String {
         val (gradleProject, sourceSet, rest) = path.split("/", limit = 3)
         return "$gradleProject/src/$sourceSet/kotlin/$rest"
     }
 }
+
+/** `android=PRESENT, jvm=MISSING` */
+internal fun ExpectRow.summary(): String = cells.entries.sortedBy { it.key }.joinToString { "${it.key}=${it.value.state}" }

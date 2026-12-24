@@ -18,7 +18,7 @@ import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.ScrollPaneFactory
 import com.intellij.ui.SearchTextField
-import com.intellij.ui.SimpleListCellRenderer
+import com.intellij.ui.dsl.listCellRenderer.textListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
@@ -71,7 +71,7 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
         nameField.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) = applyFilter()
         })
-        moduleBox.renderer = SimpleListCellRenderer.create("All modules") { it }
+        moduleBox.renderer = textListCellRenderer("All modules") { it }
         moduleBox.addActionListener { applyFilter() }
         missingOnlyBox.addActionListener { applyFilter() }
 

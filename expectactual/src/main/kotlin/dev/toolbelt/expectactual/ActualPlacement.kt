@@ -72,18 +72,24 @@ internal class ActualPlacement(private val project: Project) {
     /** `%s.android`, `%s`, `Android%s`: how this source set names its actual files, else how its siblings do. */
     private fun template(expectSourceSet: SourceSet, target: SourceSet, own: List<Pair>): String {
         own.mapNotNull { it.template() }.mostCommon()?.let { return it }
-        val siblings = expectSourceSet.below.filter { it != target }.flatMap { sibling ->
-            pairsIn(expectSourceSet, sibling).mapNotNull { it.template()?.rename(sibling.shortName, target.shortName) }
+        val siblings = expectSourceSet.below.filter { it != target }.associateWith { sibling ->
+            pairsIn(expectSourceSet, sibling).mapNotNull { it.template() }.toSet()
         }
-        return siblings.mostCommon() ?: "%s.${target.shortName}"
+        siblings.flatMap { (sibling, templates) -> templates.mapNotNull { it.rename(sibling.shortName, target.shortName) } }
+            .mostCommon()?.let { return it }
+        // A name that doesn't mention its source set, such as PlatformImpl.kt, is a convention once two use it.
+        return siblings.values.flatten().groupingBy { it }.eachCount().filterValues { it > 1 }.maxByOrNull { it.value }?.key
+            ?: "%s.${target.shortName}"
     }
 
-    private fun String.rename(from: String, to: String): String? = when {
-        this == "%s" -> this
-        contains(from) -> replace(from, to)
-        contains(from.replaceFirstChar(Char::uppercase)) -> replace(from.replaceFirstChar(Char::uppercase), to.replaceFirstChar(Char::uppercase))
-        // A suffix that doesn't name the source set, such as PlatformImpl.kt or Platform.actual.kt.
-        else -> this
+    private fun String.rename(from: String, to: String): String? {
+        val capital = from.replaceFirstChar(Char::uppercase)
+        return when {
+            this == "%s" -> this
+            contains(from) -> replace(from, to)
+            contains(capital) -> replace(capital, to.replaceFirstChar(Char::uppercase))
+            else -> null
+        }
     }
 
     private class Pair(val expectFile: VirtualFile, val actualFile: VirtualFile) {

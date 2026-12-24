@@ -18,7 +18,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
-import org.jetbrains.kotlin.renderer.render
+import org.jetbrains.kotlin.name.render
 
 /** Creates every missing actual of some expects in one undoable step. */
 internal class ActualCreator(private val project: Project) {

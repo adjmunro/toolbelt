@@ -62,7 +62,8 @@ internal fun signatureOf(declaration: KtDeclaration): String {
 
 /** `greet(name: String): String` or `Platform`: what tells overloads apart in a list. */
 internal fun labelOf(declaration: KtDeclaration): String {
-    if (declaration !is KtCallableDeclaration || declaration is KtConstructor<*>) {
+    if (declaration is KtConstructor<*>) return "constructor" + OneLine().add(declaration.valueParameterList)
+    if (declaration !is KtCallableDeclaration) {
         return (declaration as? KtNamedDeclaration)?.name ?: signatureOf(declaration)
     }
     val receiver = declaration.receiverTypeReference?.let { "${OneLine().add(it)}." }.orEmpty()
