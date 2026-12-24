@@ -28,6 +28,16 @@ class MissingActualInspectionTest : KmpTestCase() {
         assertEquals(1, fixes().size)
     }
 
+    fun `test the preview shows the first new file and writes nothing`() {
+        myFixture.enableInspections(KotlinNoActualForExpectInspection(), MissingActualInspection())
+        addFile("shared/jvmMain/a/A.jvm.kt", "package a\nactual fun a() {}")
+        addFile("shared/androidMain/a/A.android.kt", "package a\nactual fun a() {}")
+        open(addFile("shared/commonMain/a/A.kt", "package a\n<caret>expect fun a()"))
+
+        assertEquals("actual fun a() {\n    TODO(\"Not yet implemented\")\n}", myFixture.getIntentionPreviewText(fixes().single())?.trim())
+        assertNull(findFile("shared/iosMain/a/A.ios.kt"))
+    }
+
     fun `test nothing to say about a covered or optional expect`() {
         myFixture.enableInspections(MissingActualInspection())
         open(addFile("shared/iosMain/a/A.kt", "package a\n<caret>expect fun a()\n@OptionalExpectation expect annotation class B()"))

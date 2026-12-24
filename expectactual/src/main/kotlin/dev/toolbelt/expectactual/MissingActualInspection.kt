@@ -15,12 +15,14 @@ import com.intellij.profile.codeInspection.InspectionProjectProfileManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementVisitor
 import com.intellij.psi.PsiFile
+import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.createSmartPointer
 import com.intellij.psi.util.parentOfType
 import org.jetbrains.kotlin.idea.KotlinFileType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtPsiFactory
 
 /**
  * Offers to create every missing actual at once.
@@ -94,7 +96,10 @@ private class CreateMissingActualsFix(private val sourceSets: List<String>) : Lo
         val original = copy.containingFile.originalFile.findElementAt(copy.textOffset)?.let(::expectOf) ?: return IntentionPreviewInfo.EMPTY
         val plans = ActualCreator(project).plan(listOf(original))
         val first = plans.firstOrNull() ?: return IntentionPreviewInfo.EMPTY
-        return IntentionPreviewInfo.CustomDiff(KotlinFileType.INSTANCE, first.file.name, "", first.stub.text, true)
+        // The stub is only indented once it is in a file.
+        val formatted = KtPsiFactory(project).createFile(first.stub.text)
+        CodeStyleManager.getInstance(project).reformat(formatted)
+        return IntentionPreviewInfo.CustomDiff(KotlinFileType.INSTANCE, first.file.name, "", formatted.text, true)
     }
 
     private fun expectOf(element: PsiElement?): KtNamedDeclaration? =
