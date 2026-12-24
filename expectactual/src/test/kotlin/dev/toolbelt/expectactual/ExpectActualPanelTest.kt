@@ -4,12 +4,18 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUiKind
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
+import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import java.awt.datatransfer.DataFlavor
+import java.awt.event.MouseEvent
 
 /** The window's filters, columns and export, filled by a real scan. */
 class ExpectActualPanelTest : KmpTestCase() {
@@ -85,6 +91,45 @@ class ExpectActualPanelTest : KmpTestCase() {
             """.trimIndent(),
             CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor),
         )
+    }
+
+    fun `test a click on a target opens its actual, and a double click elsewhere the expect`() {
+        val scope = CoroutineScope(Dispatchers.Default)
+        panel.uiScope = scope
+        try {
+            filter(RowFilter(name = "platformName"))
+            click(column = columns().indexOf("iosArm64"), clicks = 1)
+            assertOpens("Platform.ios.kt")
+            click(column = columns().indexOf("jvm"), clicks = 1)
+            assertOpens("Platform.jvm.kt")
+            click(column = 0, clicks = 1)
+            click(column = 0, clicks = 2)
+            assertOpens("Platform.kt")
+
+            // A missing member opens the class it belongs in, and a missing actual has nowhere to go but the expect.
+            filter(RowFilter(name = "now"))
+            click(column = columns().indexOf("iosArm64"), clicks = 1)
+            assertOpens("Platform.ios.kt")
+            filter(RowFilter(name = "log"))
+            click(column = columns().indexOf("android"), clicks = 2)
+            assertOpens("Log.kt")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun click(column: Int, clicks: Int) = runInEdtAndWait {
+        val table = panel.table
+        table.size = table.preferredSize
+        table.doLayout()
+        val cell = table.getCellRect(0, column, true)
+        table.dispatchEvent(MouseEvent(table, MouseEvent.MOUSE_CLICKED, 0, 0, cell.x + 5, cell.y + 5, clicks, false, MouseEvent.BUTTON1))
+    }
+
+    private fun assertOpens(name: String) = runInEdtAndWait {
+        PlatformTestUtil.waitWithEventsDispatching("$name should open", {
+            FileEditorManager.getInstance(project).selectedFiles.singleOrNull()?.name == name
+        }, 10)
     }
 
     private fun filter(filter: RowFilter) = runInEdtAndWait { panel.setFilter(filter) }

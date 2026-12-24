@@ -129,7 +129,7 @@ class ExpectActualModelTest : KmpTestCase() {
         val one = measureTime { update() }
 
         assertEquals(listOf("f7_1(x: Int = 1): String"), model.state.value.rows.filter { it.isMissing }.map { it.label })
-        println("XX ${files * perFile} expects, 3 actuals each: first load $full, after an edit $one")
+        println("${files * perFile} expects, 3 actuals each: first load $full, after an edit $one")
         assertTrue("first load took $full", full < 60.seconds)
         assertTrue("an edit took $one, the first load $full", one < full / 4)
     }

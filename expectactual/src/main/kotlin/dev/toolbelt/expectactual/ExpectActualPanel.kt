@@ -11,6 +11,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.ComboBox
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.ui.ColoredTableCellRenderer
 import com.intellij.ui.CollectionComboBoxModel
@@ -33,7 +34,9 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import java.awt.BorderLayout
+import java.awt.Component
 import java.awt.FlowLayout
+import java.awt.event.ActionEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
@@ -52,7 +55,7 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
 
     private val nameField = SearchTextField(false)
     private val modules = CollectionComboBoxModel<String?>(mutableListOf(null), null)
-    private val moduleBox = com.intellij.openapi.ui.ComboBox(modules)
+    private val moduleBox = ComboBox(modules)
     private val missingOnlyBox = JBCheckBox("Missing only")
     private val status = JBLabel()
     private val tableModel = ExpectTableModel()
@@ -60,7 +63,8 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
 
     private var state = ExpectActualState(ExpectActualState.Phase.SCANNING)
     private var updatingFilters = false
-    private var uiScope: CoroutineScope? = null
+    /** Set while the panel is on screen. Tests have no screen, so they set their own. */
+    internal var uiScope: CoroutineScope? = null
 
     val filter: RowFilter get() = RowFilter(nameField.text, modules.selected, missingOnlyBox.isSelected)
     val selectedRows: List<ExpectRow> get() = table.selectedRows.toList().mapNotNull(tableModel.rows::getOrNull)
@@ -208,7 +212,7 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
         PopupHandler.installPopupMenu(table, "dev.toolbelt.expectactual.Popup", "ToolbeltExpectActualPopup")
         table.getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "openExpect")
         table.actionMap.put("openExpect", object : AbstractAction() {
-            override fun actionPerformed(e: java.awt.event.ActionEvent) = openSelected()
+            override fun actionPerformed(e: ActionEvent) = openSelected()
         })
     }
 
@@ -238,7 +242,7 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
             column.preferredWidth = when (index) {
                 0 -> JBUI.scale(380)
                 1 -> JBUI.scale(170)
-                else -> maxOf(JBUI.scale(48), header.stringWidth(tableModel.getColumnName(index)) + JBUI.scale(18))
+                else -> maxOf(JBUI.scale(64), header.stringWidth(tableModel.getColumnName(index)) + JBUI.scale(18))
             }
         }
     }
@@ -270,7 +274,7 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
             horizontalAlignment = SwingConstants.CENTER
         }
 
-        override fun getTableCellRendererComponent(table: JTable, value: Any?, selected: Boolean, focus: Boolean, row: Int, column: Int): java.awt.Component {
+        override fun getTableCellRendererComponent(table: JTable, value: Any?, selected: Boolean, focus: Boolean, row: Int, column: Int): Component {
             super.getTableCellRendererComponent(table, null, selected, false, row, column)
             val cell = value as? RowCell
             val target = table.getColumnName(column)
