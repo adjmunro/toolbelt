@@ -1,0 +1,12 @@
+<?xml version='1.0'?>
+<list>
+  <option name="TOOLBELT_MISMATCH_CONTEXT">
+    <value><option name="FOREGROUND" value="7a7e85"/></value>
+  </option>
+  <option name="TOOLBELT_MISMATCH_EXPECTED">
+    <value><option name="FOREGROUND" value="2e7d32"/><option name="FONT_TYPE" value="1"/></value>
+  </option>
+  <option name="TOOLBELT_MISMATCH_ACTUAL">
+    <value><option name="FOREGROUND" value="c62828"/><option name="FONT_TYPE" value="1"/></value>
+  </option>
+</list>
