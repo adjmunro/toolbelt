@@ -88,6 +88,8 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
     }
 
     override fun tearDown() {
+        // The platform clears the fields of a test during its own tear-down.
+        val temp = if (::repo.isInitialized) repo.parent else null
         try {
             runInEdtAndWait { editors.closeAllFiles()
                 Disposer.dispose(editors)
@@ -100,7 +102,7 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
             addSuppressedException(e)
         } finally {
             runInEdtAndWait { super.tearDown() }
-            if (::repo.isInitialized) repo.parent.toFile().deleteRecursively()
+            temp?.toFile()?.deleteRecursively()
         }
     }
 
