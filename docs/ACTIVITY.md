@@ -15,7 +15,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | agent: review 1 | `brackets` and `projectpaths`, with test-quality | running |
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
-| 2026-12-24 | agent: catalogs | Own worktree | running |
+| 2026-12-25 | agent: catalogs | Branch `worktree-agent-aaaaef530e32545be` (also carries brackets), 76 tests pass, images checked by main | needs review, then merge |
+| 2026-12-25 | agent: mismatch | Own worktree | running |
 
 ## Order of work
 
