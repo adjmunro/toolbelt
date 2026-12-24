@@ -1,0 +1,10 @@
+<idea-plugin>
+  <depends>org.jetbrains.kotlin</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="expectactual"
+        displayName="Expect and actual"
+        description="Tracks expect declarations and their missing actuals."/>
+  </extensions>
+</idea-plugin>

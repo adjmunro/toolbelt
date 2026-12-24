@@ -1,0 +1,10 @@
+<idea-plugin>
+  <depends>org.jetbrains.kotlin</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="mismatch"
+        displayName="Type mismatch hints"
+        description="Shows which part of a Kotlin type does not match."/>
+  </extensions>
+</idea-plugin>

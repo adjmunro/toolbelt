@@ -1,0 +1,51 @@
+# Working on a module
+
+Read [DESIGN.md](DESIGN.md) for what each feature does. This page is how to build one.
+
+## Ground rules
+
+- Edit only your own module's folder. If `core` or the build needs a change, make the smallest one that works, in its own commit, and say so in your report.
+- Work in your own git worktree. Two Gradle builds in one checkout corrupt each other.
+- Commit to your worktree's branch. Never push, never touch `main`, never switch branches in another checkout.
+- Don't start, stop or configure the installed Android Studio, and don't write to `~/Library`, `~/.android` or `~/.gradle` config. `runIde` opens a window on Adam's screen, so leave it to the main session.
+- Never run `./gradlew --stop`. It kills other agents' daemons.
+- `git clone` from GitHub over HTTPS gets rewritten to SSH and fails. Use `GIT_CONFIG_GLOBAL=/dev/null git clone …` for public repos, into the scratchpad.
+- Build 262 is newer than most documentation. Check an API with `javap` against the jars in `~/Applications/Android Studio.app/Contents` before relying on it.
+
+## Snippets
+
+Each module already has a `<feature>` entry, a `Feature` object, and its bundled plugins.
+
+Toggle:
+
+```kotlin
+if (!BlameFeature.isEnabled) return // any thread, don't cache it
+BlameFeature.onToggle(parentDisposable) { enabled -> }
+```
+
+Child settings page, in `toolbelt-<module>.xml`:
+
+```xml
+<extensions defaultExtensionNs="com.intellij">
+  <applicationConfigurable parentId="dev.toolbelt.settings" id="dev.toolbelt.settings.blame"
+      displayName="Git Blame" instance="dev.toolbelt.blame.BlameConfigurable"/>
+</extensions>
+```
+
+Another bundled plugin needs `bundledPlugins("Git4Idea")` in the module's `build.gradle.kts` and `<depends>Git4Idea</depends>` in its XML.
+
+Tests that need types use `JvmProjectDescriptor` from `core`, and `runInDispatchThread() = false` because the Analysis API refuses the EDT. `mismatch/src/test/kotlin/dev/toolbelt/mismatch/AnalysisApiTest.kt` is a working example.
+
+## Tests
+
+- Test behaviour a user would notice, through the real extension point where you can. A test should fail if the feature breaks and survive a refactor.
+- For each bug you find while building, add the test that would have caught it.
+- Don't assert on mocks of the platform. Don't weaken or skip a test to get a pass.
+- Test the feature switched off, and switched off and on again.
+- Tests use one flat classpath and the real IDE doesn't, so a green test doesn't prove a class loads. Run `./gradlew verifyPlugin` before you finish.
+
+## Done
+
+`./gradlew :<module>:check` and `./gradlew buildPlugin verifyPlugin` pass in your worktree, with no "internal API" or "deprecated API" finding from the verifier that you can't justify in a comment. Work is committed. The report lists what you built against each feature number, what you left out, what you're unsure of, and what only a person looking at the IDE can confirm.
+
+Code comments and docs: short, plain, British spelling, no em dashes. Comment the reason, not the mechanics.

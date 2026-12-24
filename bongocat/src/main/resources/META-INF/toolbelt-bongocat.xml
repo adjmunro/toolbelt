@@ -1,0 +1,8 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="bongocat"
+        displayName="Bongo cat"
+        description="A cat that drums along as you type."/>
+  </extensions>
+</idea-plugin>

@@ -1,0 +1,10 @@
+<idea-plugin>
+  <depends>Git4Idea</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="blame"
+        displayName="Git blame"
+        description="Shows who last changed the caret's line, in the editor and the status bar."/>
+  </extensions>
+</idea-plugin>

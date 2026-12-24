@@ -1,0 +1,15 @@
+<idea-plugin>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>com.intellij.java</depends>
+  <depends>org.intellij.groovy</depends>
+  <depends>org.toml.lang</depends>
+  <depends>org.jetbrains.plugins.yaml</depends>
+  <depends>com.intellij.modules.json</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="brackets"
+        displayName="Rainbow brackets and indent guides"
+        description="Colours brackets, tags and indent guides by nesting depth."/>
+  </extensions>
+</idea-plugin>

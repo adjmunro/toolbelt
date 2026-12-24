@@ -1,0 +1,14 @@
+<idea-plugin>
+  <depends>org.toml.lang</depends>
+  <depends>com.intellij.gradle</depends>
+  <depends>org.jetbrains.plugins.gradle</depends>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>org.intellij.groovy</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="catalogs"
+        displayName="Version catalogues"
+        description="Links, versions, hints and completion for Gradle version catalogues."/>
+  </extensions>
+</idea-plugin>

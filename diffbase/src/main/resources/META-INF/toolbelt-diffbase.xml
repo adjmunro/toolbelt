@@ -1,0 +1,10 @@
+<idea-plugin>
+  <depends>Git4Idea</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="diffbase"
+        displayName="Diff base"
+        description="Shows how the working tree differs from a commit or branch you pick."/>
+  </extensions>
+</idea-plugin>

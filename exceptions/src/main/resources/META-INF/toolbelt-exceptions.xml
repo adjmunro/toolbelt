@@ -1,0 +1,10 @@
+<idea-plugin>
+  <depends>org.jetbrains.kotlin</depends>
+
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="exceptions"
+        displayName="Checked exceptions"
+        description="Tracks exceptions that Kotlin code can throw."/>
+  </extensions>
+</idea-plugin>
