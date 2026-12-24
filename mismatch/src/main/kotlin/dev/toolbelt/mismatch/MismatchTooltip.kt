@@ -7,8 +7,10 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.event.EditorMouseEvent
+import com.intellij.openapi.editor.event.EditorMouseListener
 import com.intellij.openapi.editor.event.EditorMouseMotionListener
 import java.awt.Point
+import java.lang.ref.WeakReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,9 +19,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Shows both types in full while the mouse rests on a hint. */
-class MismatchMouseListener : EditorMouseMotionListener {
-    override fun mouseMoved(e: EditorMouseEvent) {
-        val inlay = e.inlay?.takeIf { it.renderer is MismatchRenderer }
+class MismatchMouseListener : EditorMouseMotionListener, EditorMouseListener {
+    override fun mouseMoved(e: EditorMouseEvent) = hover(e.inlay?.takeIf { it.renderer is MismatchRenderer }, e)
+
+    override fun mouseExited(e: EditorMouseEvent) = hover(null, e)
+
+    private fun hover(inlay: Inlay<*>?, e: EditorMouseEvent) {
         // This runs for every mouse move in every editor, so don't create the service for nothing.
         if (inlay == null && !MismatchTooltip.active) return
         service<MismatchTooltip>().hover(inlay, e)
@@ -28,14 +33,15 @@ class MismatchMouseListener : EditorMouseMotionListener {
 
 @Service
 class MismatchTooltip(private val scope: CoroutineScope) {
-    private var hovered: Inlay<*>? = null
+    // Weak, because closing the editor under the mouse sends no event.
+    private var hovered = WeakReference<Inlay<*>>(null)
     private var pending: Job? = null
 
     fun hover(inlay: Inlay<*>?, event: EditorMouseEvent) {
-        if (inlay === hovered) return
+        if (inlay != null && inlay === hovered.get()) return
         pending?.cancel()
-        if (hovered != null) TooltipController.getInstance().cancelTooltip(GROUP, event.mouseEvent, true)
-        hovered = inlay
+        if (active) TooltipController.getInstance().cancelTooltip(GROUP, event.mouseEvent, true)
+        hovered = WeakReference(inlay)
         active = inlay != null
         if (inlay == null) return
         pending = scope.launch(Dispatchers.EDT) {
@@ -45,6 +51,7 @@ class MismatchTooltip(private val scope: CoroutineScope) {
     }
 
     private fun show(inlay: Inlay<*>) {
+        if (!inlay.isValid) return
         val bounds = inlay.bounds ?: return
         val hint = (inlay.renderer as MismatchRenderer).hint
         TooltipController.getInstance()

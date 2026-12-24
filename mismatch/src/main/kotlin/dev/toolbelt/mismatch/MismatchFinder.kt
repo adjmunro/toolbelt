@@ -22,6 +22,7 @@ import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPrefixExpression
@@ -221,6 +222,8 @@ object MismatchFinder {
         is KtQualifiedExpression -> place.selectorExpression?.let(::anchor) ?: place
         is KtCallExpression -> place.calleeExpression ?: place
         is KtBinaryExpression -> place.operationReference
+        // The text of a declaration starts with its comment and annotations.
+        is KtNamedDeclaration -> place.nameIdentifier ?: place
         else -> place
     }
 
@@ -229,7 +232,7 @@ object MismatchFinder {
             is KtQualifiedExpression -> place.selectorExpression as? KtCallExpression
             else -> place as? KtCallExpression
         }
-        val text = place.text.replace(WHITESPACE, " ")
+        val text = (if (place is KtNamedDeclaration) anchor(place) else place).text.replace(WHITESPACE, " ")
         return when {
             text.length <= MAX_LABEL -> text
             call != null -> "${call.calleeExpression?.text.orEmpty().take(MAX_LABEL)}(…)"

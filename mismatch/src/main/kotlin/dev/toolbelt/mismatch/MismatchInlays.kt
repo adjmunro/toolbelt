@@ -26,9 +26,9 @@ object MismatchInlays {
         if (current == null && hints.isEmpty()) return
         val shown = current ?: EditorHints(editor).also { created ->
             editor.putUserData(KEY, created)
-            // Goes with the editor, or with the plugin if that is unloaded first.
-            Disposer.register(service<MismatchHintsOwner>(), created)
             EditorUtil.disposeWithEditor(editor, created)
+            // Creates the service, so that there is something to dispose if the plugin goes before the editor.
+            service<MismatchHintsOwner>()
             Disposer.register(created) { editor.putUserData(KEY, null) }
         }
         shown.update(hints)
@@ -42,14 +42,17 @@ object MismatchInlays {
         editor.inlayModel.getAfterLineEndElementsInRange(0, editor.document.textLength, MismatchRenderer::class.java)
 }
 
-/** Its only job is to be disposed when the plugin unloads. */
+/** Takes the hints out of every editor when the plugin unloads. */
 @Service
-class MismatchHintsOwner : Disposable.Default
+class MismatchHintsOwner : Disposable {
+    override fun dispose() = MismatchInlays.clearAll()
+}
 
 private class EditorHints(private val editor: Editor) : Disposable, DocumentListener {
     private class Shown(val inlay: Inlay<MismatchRenderer>, val markers: List<RangeMarker>)
 
     private var shown: List<Shown> = emptyList()
+    private val noWrap: Boolean get() = editor.settings.isUseSoftWraps
 
     init {
         editor.document.addDocumentListener(this, this)
@@ -58,7 +61,7 @@ private class EditorHints(private val editor: Editor) : Disposable, DocumentList
     fun update(hints: List<LineHint>) {
         val document = editor.document
         // By line, not by offset: typing at the end of a line leaves the inlay a few characters behind.
-        val old = shown.filter { it.inlay.isValid }.groupByTo(HashMap()) { document.getLineNumber(it.inlay.offset) }
+        val old = shown.filter { it.inlay.isValid && it.inlay.properties.isSoftWrappingDisabled == noWrap }.groupByTo(HashMap()) { document.getLineNumber(it.inlay.offset) }
         val new = hints.map { hint ->
             val same = old[document.getLineNumber(hint.offset)]?.removeFirstOrNull()
             val markers = hint.ranges.map { document.createRangeMarker(it) }
@@ -69,9 +72,13 @@ private class EditorHints(private val editor: Editor) : Disposable, DocumentList
                 Shown(add(hint) ?: return@map null, markers)
             }
         }
-        shown.forEach { it.markers.forEach(RangeMarker::dispose) }
-        old.values.flatten().forEach { Disposer.dispose(it.inlay) }
-        shown = new.filterNotNull()
+        val kept = new.filterNotNull()
+        val inlays = kept.mapTo(HashSet()) { it.inlay }
+        for (hint in shown) {
+            hint.markers.forEach(RangeMarker::dispose)
+            if (hint.inlay !in inlays) Disposer.dispose(hint.inlay)
+        }
+        shown = kept
     }
 
     private fun add(hint: LineHint): Inlay<MismatchRenderer>? {
@@ -81,7 +88,7 @@ private class EditorHints(private val editor: Editor) : Disposable, DocumentList
             .priority(PRIORITY)
             // Otherwise a long hint drops onto a visual line of its own. Only set it when it matters, as Git blame
             // does: the editor sorts by this flag before it looks at the priority.
-            .disableSoftWrapping(editor.settings.isUseSoftWraps)
+            .disableSoftWrapping(noWrap)
         return editor.inlayModel.addAfterLineEndElement(hint.offset, properties, MismatchRenderer(hint))
     }
 

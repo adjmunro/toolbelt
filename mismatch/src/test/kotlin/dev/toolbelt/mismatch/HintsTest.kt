@@ -58,6 +58,11 @@ class HintsTest : MismatchTestCase() {
             override val all: List<String> = listOf() ⟹ List<needs Int got String>
             override var count: String = "" ⟹ needs Int, got String
         }
+        class Untyped : Base<Int>() {
+            /** A comment. */
+            @Suppress("unused")
+            override fun load() = "" ⟹ needs Int, got String
+        }
         """,
     )
 
@@ -285,6 +290,7 @@ class HintsTest : MismatchTestCase() {
                 public static String text() { return null; }
                 public static List<String> list() { return null; }
                 @org.jetbrains.annotations.Nullable public static String maybe() { return null; }
+                @io.reactivex.rxjava3.annotations.Nullable public static String onlyWarns() { return null; }
                 public static void take(List<Integer> x) {}
             }
             """.trimIndent(),
@@ -295,6 +301,7 @@ class HintsTest : MismatchTestCase() {
             val a: Int = J.text() ⟹ needs Int, got String
             val b: List<Int> = J.list() ⟹ List<needs Int got String>
             val c: String = J.maybe() ⟹ needs non-null String
+            val w: String = J.onlyWarns() ⟹ needs non-null String
             fun d() = J.take(listOf("a")) ⟹ List<needs Int got String>
             fun e() = J.take(1) ⟹ needs List<Int>, got Int
             """,

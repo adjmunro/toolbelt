@@ -11,6 +11,8 @@ import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.InlayProperties
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.util.DocumentUtil
+import com.intellij.openapi.components.service
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
 import dev.toolbelt.core.ToolbeltSettings
@@ -48,6 +50,12 @@ class EditingTest : MismatchTestCase() {
         assertEquals("val a: Int = 1\nval c: Int = null ⟹ needs non-null Int\n", annotated())
     }
 
+    fun `test deleting code in a bulk change`() {
+        open("val a: Int = 1\nval b: Int = \"b\"\nval c: Int = null\n")
+        edit { DocumentUtil.executeInBulk(this) { deleteString(text.indexOf("val b"), text.indexOf("val c")) } }
+        assertEquals("val a: Int = 1\nval c: Int = null ⟹ needs non-null Int\n", annotated())
+    }
+
     fun `test joining the line above does not bring the hint along`() {
         open("val a: Int = 1\nval b: Int = \"b\"")
         edit { deleteString(text.indexOf("\nval b"), textLength) }
@@ -80,6 +88,12 @@ class EditingTest : MismatchTestCase() {
         switch(true)
         highlight()
         assertEquals(listOf("needs Int, got String"), hints())
+    }
+
+    fun `test unloading the plugin removes the hints`() {
+        open("val a: Int = \"a\"")
+        runInEdtAndWait { service<MismatchHintsOwner>().dispose() }
+        assertEmpty(hints())
     }
 
     fun `test switching the file's highlighting off`() {
