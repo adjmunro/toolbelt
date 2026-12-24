@@ -14,13 +14,13 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: diffbase | Branch `worktree-agent-ad10e4205e824f123` (also carries brackets), 108 tests, images checked by main. Ask for `diff.autoRefreshIndex=false` or `git diff-index` so it never takes the index lock | needs review, then merge |
 | 2026-12-24 | agent: review 1 | `brackets` and `projectpaths`, with test-quality. Neither ready: brackets loses colours after a quick undo, projectpaths gives false warnings in five cases. Probes in worktree `agent-a209015a66c265eda` | done |
 | 2026-12-25 | agent: brackets | Fixing review findings B1 to B6 and test gaps | running |
-| 2026-12-25 | agent: projectpaths | Fix review findings P1 to P6 and test gaps | queued |
+| 2026-12-25 | agent: projectpaths | Fixing review findings P1 to P6 and test gaps | running |
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
 | 2026-12-25 | agent: catalogs | Branch `worktree-agent-aaaaef530e32545be` (also carries brackets), 76 tests pass, images checked by main | needs review, then merge |
 | 2026-12-25 | agent: mismatch | Branch `worktree-agent-aa047ba24b1f4f0c3`, 65 tests pass, images checked by main | needs review, then merge |
 | 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | open |
-| 2026-12-25 | agent: expectactual | Worktree `agent-a3a874dafe5d1f0b9`. Stopped by the usage limit at 01:15, resumed 08:15 | running |
+| 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | needs review, then merge |
 | 2026-12-25 | agent: exceptions-dive | Building `exceptions` in worktree `exceptions`, branch `worktree-exceptions` | running |
 
 ## Order of work
