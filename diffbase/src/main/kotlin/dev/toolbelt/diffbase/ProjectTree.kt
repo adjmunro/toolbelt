@@ -57,7 +57,12 @@ object ProjectTree {
     }
 }
 
-/** Colours files and folders in every view whose nodes stand for one of them. */
+/**
+ * Colours files and folders in every view whose nodes stand for one of them.
+ *
+ * The plugin verifier reports a deprecated `decorate` here. The compiler generates that one for the
+ * interface's default method, and nothing in this class calls it.
+ */
 class DiffBaseNodeDecorator : ProjectViewNodeDecorator, DumbAware {
     override fun decorate(node: ProjectViewNode<*>, data: PresentationData) {
         val project = node.project ?: return
