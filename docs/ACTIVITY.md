@@ -7,8 +7,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-11-18 | Adam + Claude | Inventory and feature picks, see `PLUGINS.md` | done |
 | 2026-12-24 | main | `git init`, `docs/DESIGN.md` with the open decisions settled | done |
 | 2026-12-24 | agent: scaffold | Gradle build, `core`, empty feature modules | running |
-| 2026-12-24 | agent: bongo-vet | Vet Typing Bongo Cat, then port it | running |
-| 2026-12-24 | agent: exceptions-dive | How Csense works, false positives, K2 design | running |
+| 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
+| 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
 
 ## Order of work
 

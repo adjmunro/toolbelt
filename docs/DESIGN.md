@@ -134,7 +134,7 @@ Local and remote branches are both listed. Never fetch. Re-resolve moving refs w
 
 ## Checked exceptions
 
-Deferred to a deep dive on 2026-11-18. The dive goes in `docs/exceptions-deep-dive.md` and decides the shape: how Csense finds exceptions, where its false positives come from, and what a K2 version does instead. Then build it (8.1 to 8.4).
+Follow [exceptions-deep-dive.md](exceptions-deep-dive.md), sections Design to Tests. Deferred by Adam on 2026-11-18, brought into this build on 2026-12-24 once the dive showed the false positives share one fixable cause. **decided 2026-12-24**
 
 ## Definition of done
 
