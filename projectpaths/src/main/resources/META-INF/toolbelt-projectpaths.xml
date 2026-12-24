@@ -11,4 +11,41 @@
         displayName="Gradle project paths"
         description="Completes, checks and links project paths in Gradle scripts."/>
   </extensions>
+
+  <applicationListeners>
+    <listener class="dev.toolbelt.projectpaths.ProjectPathsToggle" topic="dev.toolbelt.core.FeatureToggleListener"/>
+  </applicationListeners>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <!-- First, so it can stop the others inside a project path. -->
+    <completion.contributor
+        id="toolbeltProjectPathsKotlin" language="kotlin"
+        order="first, before KotlinGradleCleanupCompletionContributor, before KotlinCompletionContributor"
+        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionContributor"/>
+    <completion.contributor
+        id="toolbeltProjectPathsGroovy" language="Groovy" order="first"
+        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionContributor"/>
+    <completion.confidence
+        language="kotlin" order="first"
+        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionConfidence"/>
+    <completion.confidence
+        language="Groovy" order="first"
+        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionConfidence"/>
+
+    <gotoDeclarationHandler
+        order="first" implementation="dev.toolbelt.projectpaths.ProjectPathGotoDeclarationHandler"/>
+    <codeInsight.lineMarkerProvider
+        language="kotlin" implementationClass="dev.toolbelt.projectpaths.ProjectPathLineMarkerProvider"/>
+    <codeInsight.lineMarkerProvider
+        language="Groovy" implementationClass="dev.toolbelt.projectpaths.ProjectPathLineMarkerProvider"/>
+
+    <!-- No language: one inspection covers Kotlin and Groovy scripts. -->
+    <localInspection
+        shortName="ToolbeltUnknownProjectPath"
+        displayName="Unknown Gradle project path"
+        groupName="Gradle"
+        enabledByDefault="true"
+        level="WARNING"
+        implementationClass="dev.toolbelt.projectpaths.UnknownProjectPathInspection"/>
+  </extensions>
 </idea-plugin>
