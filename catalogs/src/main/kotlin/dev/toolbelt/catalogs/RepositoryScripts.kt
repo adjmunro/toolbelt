@@ -123,9 +123,12 @@ internal object RepositoryScripts {
                 .ifEmpty { listOf(Repository.UNKNOWN) }
                 .map { Repository(it.url, filter, exclusive = true, folder = it.folder) }
         }
-        // A condition, a helper function, or anything else that may declare one.
-        else -> listOf(Repository.UNKNOWN)
+        // A condition, a helper function, or anything else that may declare one. If it may claim groups for itself,
+        // not even the repositories before it can be asked.
+        else -> listOf(if (statement.mentions("exclusiveContent")) Repository(null, ContentFilter(isUnclear = true), exclusive = true) else Repository.UNKNOWN)
     }
+
+    private fun Statement.mentions(name: String): Boolean = name in path || name in words || block.any { it.mentions(name) }
 
     /** `google { url = ... }` is allowed, and is some other repository. */
     private fun known(url: String, statement: Statement): Repository =

@@ -14,7 +14,7 @@ import javax.imageio.ImageIO
 
 /**
  * Paints real editors to `catalogs/build/shots`, so the look can be checked without opening an IDE. The
- * assertions only prove that the hints were there to paint. Whether they look good needs eyes.
+ * assertions prove that the right hints were there to paint. Whether they look good needs eyes.
  */
 class RenderTest : NetworkTestCase() {
     private val catalog = """
@@ -71,13 +71,22 @@ class RenderTest : NetworkTestCase() {
     fun `test Kotlin script`() {
         catalog(catalog)
         openScript(kotlinScript)
-        shoot("build-gradle-kts", 8)
+        shoot(
+            "build-gradle-kts",
+            "com.android.application:9.3.0", "org.jetbrains.kotlin.android:2.4.0",
+            "androidx.compose:compose-bom:2026.05.00", "androidx.compose.ui:ui", "3 libraries",
+            "com.squareup.okhttp3:logging-interceptor:5.1.0", "com.squareup.okio:okio:3.9.0", "2.4.0",
+        )
     }
 
     fun `test Groovy script`() {
         catalog(catalog)
         openScript(groovyScript, "app/build.gradle")
-        shoot("build-gradle", 4)
+        shoot(
+            "build-gradle",
+            "com.android.application:9.3.0", "androidx.compose:compose-bom:2026.05.00", "3 libraries",
+            "com.squareup.okhttp3:logging-interceptor:5.1.0",
+        )
     }
 
     fun `test catalogue`() {
@@ -90,12 +99,15 @@ class RenderTest : NetworkTestCase() {
             mapOf(":app" to listOf("androidx.compose.ui:ui:1.11.2", "com.squareup.okio:okio:3.16.0", "com.squareup.okhttp3:okhttp:5.1.0")),
         )
         lookUp()
-        assertSize(2, myFixture.findAllGutters().filter { it.tooltipText?.startsWith("Version ") == true })
-        shoot("libs-versions-toml", 2)
+        assertSameElements(
+            myFixture.findAllGutters().mapNotNull { it.tooltipText }.filter { it.startsWith("Version ") },
+            "Version 5.3.2 is available, 5.1.0 is declared", "Version 3.16.4 is available, 3.9.0 is declared",
+        )
+        shoot("libs-versions-toml", "resolved 1.11.2", "resolved 3.16.0")
     }
 
-    private fun shoot(name: String, hints: Int) {
-        assertSize(hints, hints())
+    private fun shoot(name: String, vararg hints: String) {
+        assertEquals(hints.toList(), hints().sortedBy { it.offset }.map { it.text })
         val editor = myFixture.editor as EditorImpl
         val width = 900
         editor.settings.isLineNumbersShown = true

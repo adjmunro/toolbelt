@@ -194,6 +194,20 @@ class LookupTest : NetworkTestCase() {
         assertEquals(setOf(metadata("corp", "com.corp:lib"), metadata("central", "a:b")), server.paths.toSet())
     }
 
+    fun `test nothing is sent when a sync shows nothing of what a settings plugin adds`() {
+        settingsScript("plugins { id(\"com.corp.conventions\") version \"1\" }")
+        openCatalog(library)
+        sync(central)
+        assertEmpty(server.paths)
+    }
+
+    fun `test a private repository that a sync reveals is asked, and nobody else`() {
+        settingsScript("plugins { id(\"com.corp.conventions\") version \"1\" }")
+        openCatalog(library)
+        sync(private, central)
+        assertEquals(listOf(metadata("corp", "com.corp:lib")), server.paths)
+    }
+
     fun `test an ivy repository in the model keeps names from the public ones`() {
         settingsScript("")
         openCatalog(library)

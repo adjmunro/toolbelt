@@ -69,6 +69,8 @@ class ScriptHintsTest : CatalogTestCase() {
             "libs.bundles.net" to "3 libraries",
             "libs.versions.okhttp.get()" to "5.1.0",
             "libs.versions.kotlin.lang" to "2.4.0",
+            "libs.versions.okhttp.orNull" to "5.1.0",
+            "libs.shorthand.isPresent" to "com.google.code.gson:gson:2.11.0",
             "libs.okhttp.asProvider()" to "com.squareup.okhttp3:okhttp:5.1.0",
         )
         for ((accessor, text) in expected) {

@@ -49,6 +49,18 @@ class ResolvedVersionsTest : CatalogTestCase() {
         )
     }
 
+    fun `test a multiplatform library resolves to its platform's artefact`() {
+        openCatalog(catalog)
+        sync(mapOf(":app" to listOf("a:multi-android:1.4@aar"), ":lib" to listOf("a:multi-jvm:1.3", "a:multi-js:9.9")))
+        assertEquals(mapOf(7 to "resolved 1.4, 1.3"), lineHints())
+    }
+
+    fun `test the tooltip names a few modules and counts the rest`() {
+        openCatalog(catalog)
+        sync((1..9).associate { ":m$it" to listOf("a:same:1.1") })
+        assertEquals("Gradle resolved 1.1 in :m1, :m2, :m3, :m4, :m5 and 4 more. The catalogue declares 1.0.", hints().single().tooltip)
+    }
+
     fun `test an edited catalogue says nothing until the next sync`() {
         openCatalog(catalog)
         sync(usual)
@@ -109,6 +121,17 @@ class ResolvedVersionsTest : CatalogTestCase() {
         )
         assertEquals(myFixture.file.virtualFile.parent.parent.path, run.externalProjectPath)
         assertEquals(GradleConstants.SYSTEM_ID.id, run.externalSystemIdString)
+    }
+
+    fun `test why works in a build with one project`() {
+        openCatalog(catalog)
+        sync(mapOf(":" to listOf("a:raised:1.2")))
+        configurations(":", "runtimeClasspath")
+        val runner = recordRuns()
+        myFixture.editor.caretModel.moveToOffset(myFixture.editor.document.text.indexOf("raised"))
+        myFixture.testAction(ActionManager.getInstance().getAction("dev.toolbelt.catalogs.why"))
+        PlatformTestUtil.waitWithEventsDispatching("Gradle was never asked", { runner.runs.isNotEmpty() }, 30)
+        assertEquals(":dependencyInsight", runner.runs.single().taskNames.first())
     }
 
     fun `test why is offered on libraries only`() {

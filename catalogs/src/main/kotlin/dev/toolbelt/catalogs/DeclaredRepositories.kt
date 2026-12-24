@@ -45,7 +45,9 @@ internal class DeclaredRepositories(val dependencies: List<Repository>, val plug
             // The model has no filters. The root script may, if it is where these come from.
             val projects = scripts.rootBuild?.let(RepositoryScripts::rootBuild)?.takeIf { it.sameAs(synced) } ?: synced
             return when {
-                projects.isEmpty() -> if (hidesSome) emptyList() else own
+                // Whatever is out of sight didn't turn up in the model either.
+                hidesSome && projects.all { it.isPublic } -> emptyList()
+                projects.isEmpty() -> own
                 own.isEmpty() -> projects
                 hidesSome -> emptyList()
                 own.sameAs(projects) -> own

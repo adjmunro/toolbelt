@@ -168,6 +168,13 @@ class RepositoriesTest : TestCase() {
         assertEquals(listOf(central), plan(hidden, "com.squareup.okio:okio"))
     }
 
+    fun `test exclusive content behind a condition may claim anything`() {
+        for (script in listOf("if (corp) { %s }", "corp?.let { %s }", "listOf(1).forEach { if (it) { %s } }")) {
+            val hidden = script.format("exclusiveContent { forRepository { maven(\"$corp\") }; filter { includeGroup(\"com.corp\") } }")
+            assertEquals(script, listOf(null), plan("mavenCentral(); $hidden", "com.corp:lib"))
+        }
+    }
+
     fun `test an unreadable filter ends the search`() {
         for (rule in listOf("groups.forEach { includeGroup(it) }", "excludeGroup(name)", "excludeVersion(\"com.corp\", \"lib\", \"1\")", "onlyForConfigurations(\"x\")")) {
             val filter = "content { $rule }"
