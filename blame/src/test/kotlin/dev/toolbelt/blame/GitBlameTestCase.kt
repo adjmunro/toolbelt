@@ -1,0 +1,230 @@
+package dev.toolbelt.blame
+
+import com.intellij.notification.Notification
+import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.Presentation
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorMouseHoverPopupManager
+import com.intellij.openapi.editor.Inlay
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.fileEditor.impl.FileEditorManagerImpl
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vcs.ProjectLevelVcsManager
+import com.intellij.openapi.vcs.VcsDirectoryMapping
+import com.intellij.openapi.vcs.changes.ChangeListManager
+import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
+import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
+import com.intellij.openapi.vcs.impl.ProjectLevelVcsManagerImpl
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
+import com.intellij.platform.util.coroutines.childScope
+import com.intellij.openapi.components.ComponentManagerEx
+import com.intellij.testFramework.HeavyPlatformTestCase
+import com.intellij.testFramework.TestActionEvent
+import com.intellij.testFramework.replaceService
+import com.intellij.testFramework.runInEdtAndGet
+import com.intellij.testFramework.runInEdtAndWait
+import dev.toolbelt.core.ToolbeltSettings
+import git4idea.config.GitVcsApplicationSettings
+import java.nio.file.Files
+import java.nio.file.Path
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import kotlin.io.path.readLines
+import kotlin.io.path.readText
+import kotlin.io.path.writeText
+
+/**
+ * A project whose root is a real Git repository in a temporary folder. The IDE is told to use a small wrapper
+ * around the real git that writes down each command, so tests can count them.
+ */
+abstract class GitBlameTestCase : HeavyPlatformTestCase() {
+    protected lateinit var repo: Path
+    private lateinit var gitLog: Path
+    private lateinit var wrapper: Path
+    private lateinit var editors: FileEditorManagerImpl
+    private val notifications = mutableListOf<Notification>()
+
+    override fun runInDispatchThread() = false
+
+    override fun setUp() {
+        super.setUp()
+        val temp = Files.createTempDirectory("toolbelt-blame").toRealPath()
+        VfsRootAccess.allowRootAccess(testRootDisposable, temp.toString())
+        repo = Files.createDirectory(temp.resolve("repo"))
+        gitLog = Files.createFile(temp.resolve("git.log"))
+        wrapper = temp.resolve("git")
+        wrapper.writeText("#!/bin/sh\necho \" \$* \" >> '$gitLog'\nexec git \"\$@\"\n")
+        wrapper.toFile().setExecutable(true)
+        GitVcsApplicationSettings.getInstance().setPathToGit(wrapper.toString())
+
+        project.messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
+            override fun notify(notification: Notification) {
+                notifications += notification
+            }
+        })
+        // Tests get a stand-in by default, whose editors are not main editors.
+        editors = FileEditorManagerImpl(project, (project as ComponentManagerEx).getCoroutineScope().childScope("editors"))
+        project.replaceService(FileEditorManager::class.java, editors, testRootDisposable)
+
+        project.service<BlameController>().start()
+        git("init", "-q", "-b", "main")
+    }
+
+    override fun initApplication() {
+        super.initApplication()
+        // The IDE creates this on demand, and the leak check then blames the test for its caret listener.
+        EditorMouseHoverPopupManager.getInstance()
+    }
+
+    override fun tearDown() {
+        try {
+            runInEdtAndWait { editors.closeAllFiles()
+                Disposer.dispose(editors)
+            }
+            ToolbeltSettings.getInstance().setEnabled(BlameFeature.id, true)
+            BlameSettings.getInstance().change { BlameSettings.Data() }
+            GitVcsApplicationSettings.getInstance().setPathToGit(null)
+            (ChangeListManager.getInstance(project) as ChangeListManagerImpl).waitEverythingDoneAndStopInTestMode()
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            runInEdtAndWait { super.tearDown() }
+            if (::repo.isInitialized) repo.parent.toFile().deleteRecursively()
+        }
+    }
+
+    // Git, outside the IDE.
+
+    protected fun git(vararg args: String, dir: Path = repo, author: String = "Ada", date: Instant = Instant.now()): String {
+        val process = ProcessBuilder("git", "-c", "protocol.file.allow=always", *args).directory(dir.toFile()).redirectErrorStream(true)
+        process.environment() += mapOf(
+            "GIT_CONFIG_GLOBAL" to "/dev/null",
+            "GIT_CONFIG_NOSYSTEM" to "1",
+            "GIT_AUTHOR_NAME" to author,
+            "GIT_AUTHOR_EMAIL" to "$author@example.com",
+            "GIT_COMMITTER_NAME" to author,
+            "GIT_COMMITTER_EMAIL" to "$author@example.com",
+            "GIT_AUTHOR_DATE" to date.toString(),
+            "GIT_COMMITTER_DATE" to date.toString(),
+        )
+        val started = process.start()
+        val output = started.inputStream.bufferedReader().readText()
+        check(started.waitFor() == 0) { "git ${args.joinToString(" ")} failed: $output" }
+        return output.trim()
+    }
+
+    protected fun write(name: String, text: String, dir: Path = repo) {
+        val path = dir.resolve(name)
+        Files.createDirectories(path.parent)
+        path.writeText(text)
+    }
+
+    /** Commits everything and returns the hash. */
+    protected fun commit(message: String, author: String = "Ada", daysAgo: Long = 0, dir: Path = repo): String {
+        val date = Instant.now().minus(daysAgo, ChronoUnit.DAYS)
+        git("add", "-A", dir = dir)
+        git("commit", "-q", "-m", message, dir = dir, author = author, date = date)
+        return git("rev-parse", "HEAD", dir = dir)
+    }
+
+    protected fun blameRuns(): Int = gitLog.readLines().count { " blame " in it }
+
+    // The IDE.
+
+    /** Maps the repositories and lets the IDE catch up with what is on disk. */
+    protected fun openProject(vararg roots: Path = arrayOf(repo)) {
+        val vcs = ProjectLevelVcsManager.getInstance(project) as ProjectLevelVcsManagerImpl
+        vcs.waitForInitialized()
+        roots.forEach { VfsUtil.markDirtyAndRefresh(false, true, true, file(it)) }
+        vcs.setDirectoryMappings(roots.map { VcsDirectoryMapping(it.toString(), "Git") })
+        syncWithDisk()
+    }
+
+    /** What the IDE does by itself when its file watcher reports a change. */
+    protected fun syncWithDisk() {
+        VfsUtil.markDirtyAndRefresh(false, true, true, file(repo))
+        VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+    }
+
+    protected fun file(path: Path): VirtualFile =
+        checkNotNull(LocalFileSystem.getInstance().refreshAndFindFileByNioFile(path)) { path }
+
+    protected fun open(name: String, line: Int = 0, dir: Path = repo): Editor = runInEdtAndGet {
+        val editor = FileEditorManager.getInstance(project).openTextEditor(OpenFileDescriptor(project, file(dir.resolve(name)), line, 0), true)
+        checkNotNull(editor) { "no editor for $name" }
+    }
+
+    protected fun Editor.moveTo(line: Int) = runInEdtAndWait { caretModel.moveToOffset(document.getLineStartOffset(line)) }
+
+    protected fun Editor.edit(change: (text: StringBuilder) -> Unit) = runInEdtAndWait {
+        val text = StringBuilder(document.text).also(change)
+        WriteCommandAction.runWriteCommandAction(project) { document.setText(text) }
+    }
+
+    protected fun Editor.type(offset: Int, text: String) = runInEdtAndWait {
+        WriteCommandAction.runWriteCommandAction(project) { document.insertString(offset, text) }
+    }
+
+    protected fun save() = runInEdtAndWait { FileDocumentManager.getInstance().saveAllDocuments() }
+
+    protected fun Editor.blameInlays(): List<Inlay<out BlameInlayRenderer>> = runInEdtAndGet {
+        inlayModel.getAfterLineEndElementsInRange(0, document.textLength, BlameInlayRenderer::class.java)
+    }
+
+    protected fun Editor.inlineBlame(): String? = blameInlays().also { assertTrue("more than one inlay", it.size <= 1) }.firstOrNull()?.renderer?.text
+
+    protected fun statusText(): String? = project.service<BlameController>().shown.value?.text
+
+    protected fun shownBlame(): LineBlame? = project.service<BlameController>().shown.value?.blame
+
+    protected fun presentation(actionId: String, editor: Editor): Presentation = runInEdtAndGet {
+        event(actionId, editor).also { ActionManager.getInstance().getAction(actionId).update(it) }.presentation
+    }
+
+    protected fun copyRefPresentation(editor: Editor) = presentation("dev.toolbelt.blame.CopyCommitRef", editor)
+
+    protected fun perform(actionId: String, editor: Editor) =
+        ActionManager.getInstance().getAction(actionId).actionPerformed(event(actionId, editor))
+
+    private fun event(actionId: String, editor: Editor): AnActionEvent {
+        val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.EDITOR, editor).build()
+        return TestActionEvent.createTestEvent(ActionManager.getInstance().getAction(actionId), context)
+    }
+
+    protected fun Editor.waitForText(expected: String) = waitFor("document", expected) { runInEdtAndGet { document.text } }
+
+    /** Makes `git blame` fail inside the IDE. Everything else still works. */
+    protected fun breakGitBlame() = onGitBlame("echo 'fatal: broken' >&2; exit 128")
+
+    protected fun slowGitBlameDown() = onGitBlame("sleep 2")
+
+    private fun onGitBlame(command: String) =
+        wrapper.writeText(wrapper.readText().replace("exec git", "case \" $* \" in *' blame '*) $command;; esac\nexec git"))
+
+    protected fun waitForBlame(editor: Editor, expected: String?) = waitFor("inline blame", expected) { editor.inlineBlame() }
+
+    protected fun <T> waitFor(what: String, expected: T, actual: () -> T) {
+        val deadline = System.nanoTime() + 15_000_000_000
+        while (actual() != expected && System.nanoTime() < deadline) Thread.sleep(20)
+        assertEquals(what, expected, actual())
+    }
+
+    /** Long enough for the caret pause, a Git process and the retries, so that a wrong text would have appeared. */
+    protected fun letEverythingSettle() {
+        Thread.sleep(1500)
+        runInEdtAndWait { }
+    }
+
+    protected fun assertNoNotifications() = assertEmpty(notifications.map { "${it.title}: ${it.content}" })
+}
