@@ -36,7 +36,11 @@ internal class Update(
     /** Notes for [version], from the first user. Libraries that share a version share a project. */
     fun releaseNotes(version: String): ReleaseNotesTarget {
         val user = users.first()
-        return ReleaseNotesTarget(user.coordinate, version, published.repository, WebPages.artefact(user))
+        val repository = published.repository
+        // A public site has no page for a private library, and shouldn't learn its name.
+        val fallback = if (PublicRepositories.isPublic(repository)) WebPages.artefact(user)
+        else MavenClient.getInstance().folderUrl(repository, user.coordinate)
+        return ReleaseNotesTarget(user.coordinate, version, repository, fallback)
     }
 
     companion object {

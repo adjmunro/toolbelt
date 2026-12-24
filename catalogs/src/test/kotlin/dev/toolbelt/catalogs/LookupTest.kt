@@ -224,6 +224,17 @@ class LookupTest : NetworkTestCase() {
 
     // Trust and secrets.
 
+    fun `test release notes of a private library don't lead to a public site`() {
+        declare("${corp()}; mavenCentral()")
+        server.publish("corp", "com.corp:lib", "1.0", "1.1")
+        openCatalog(library)
+        lookUp()
+        val file = myFixture.file as TomlFile
+        val target = Update.find(file, Catalog.of(file).libraries.single())!!.releaseNotes("1.1")
+        assertEquals(server.url("corp") + "com/corp/lib/", runBlocking { ReleaseNotes.getInstance(project).find(target) })
+        assertTrue("${server.paths}", server.paths.all { it.startsWith("/corp/") })
+    }
+
     fun `test an untrusted project sends nothing until it is trusted`() {
         declare("mavenCentral()")
         TrustedProjects.setProjectTrusted(project, false)

@@ -280,7 +280,7 @@ internal class MavenClient {
         }
     }
 
-    private fun folderUrl(repository: String, coordinate: Coordinate): String =
+    fun folderUrl(repository: String, coordinate: Coordinate): String =
         "$repository${path(coordinate.group.replace('.', '/'))}/${path(coordinate.name)}/"
 
     private fun metadataUrl(repository: String, coordinate: Coordinate) =
