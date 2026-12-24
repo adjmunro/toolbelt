@@ -26,6 +26,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.allOverriddenSymbols
 import org.jetbrains.kotlin.analysis.api.symbols.symbol
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.isSubtypeOf
+import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.ClassId
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -36,14 +37,12 @@ import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclarationWithBody
-import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
@@ -51,7 +50,6 @@ import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
-import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
@@ -233,11 +231,10 @@ internal class LambdaRules(project: Project) {
     /** Follows each use of [parameter] outwards, collecting what the `try` blocks around it catch. */
     private fun readBody(function: KtNamedFunction, parameter: KtParameter, depth: Int): LambdaRun = analyze(function) {
         val name = parameter.name ?: return@analyze LambdaRun.Unknown
-        val shadowed = function.collectDescendantsOfType<KtNamedDeclaration> { it != parameter && it.name == name }.isNotEmpty()
-        if (shadowed) return@analyze LambdaRun.Unknown
         val runs = ArrayList<Run>()
         for (use in function.collectDescendantsOfType<KtNameReferenceExpression> { it.getReferencedName() == name }) {
-            if (use.isOtherName() || use.isNullCheck()) continue
+            // A function that passes the lambda back to itself, such as a retry, adds nothing new.
+            if (!use.refersTo(parameter) || use.isNullCheck() || argument(use)?.parameter?.psi == parameter) continue
             val call = use.directCall()
             if (call != null) runs += follow(call, function, depth) else runs += leave(use, function, depth + 1, emptySet())
         }
@@ -362,12 +359,9 @@ private fun KtNameReferenceExpression.isNullCheck(): Boolean {
     return binary.operationToken in setOf(KtTokens.EQEQ, KtTokens.EXCLEQ, KtTokens.EQEQEQ, KtTokens.EXCLEQEQEQ)
 }
 
-/** `x.b` without a call is a member of x that happens to share the name. */
-private fun KtNameReferenceExpression.isOtherName(): Boolean {
-    val parent = parent
-    return parent is KtDotQualifiedExpression && parent.selectorExpression == this ||
-        parent is KtValueArgumentName || parent is KtUserType
-}
+/** Not `x.b`, a `b` declared further in, or the name in `f(b = 1)`. */
+private fun KtNameReferenceExpression.refersTo(parameter: KtParameter): Boolean =
+    parent !is KtValueArgumentName && mainReference.multiResolve(false).any { it.element == parameter }
 
 private fun KtNamedFunction.canBeOverridden(): Boolean {
     val owner = parent.parent as? KtClassOrObject ?: return false

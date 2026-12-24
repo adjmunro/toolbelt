@@ -280,7 +280,7 @@ private fun KaCallableSymbol.site(
     isReference: Boolean = false,
 ): ThrowSite? {
     val declared = declaredExceptions(this, element) { call?.typeArgument(it) }.filter { filter.reports(it, declared = true) }
-    val inferred = listOfNotNull(inferredSource(named)?.takeIf { it.containingFile == element.containingFile && it.isInferred() })
+    val inferred = listOfNotNull(inferredSource(named)?.takeIf { it.isInferred() })
     if (declared.isEmpty() && inferred.isEmpty()) return null
     return ThrowSite(element, anchor, label(named), declared, inferred, isReference = isReference)
 }

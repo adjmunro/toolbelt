@@ -135,6 +135,60 @@ class LambdaTest : CheckedExceptionsTestCase() {
         )
     }
 
+    fun `test other things with the same name as the lambda`() {
+        myFixture.addFileToProject(
+            "names.kt",
+            """
+            import java.io.*
+            class Box(val b: () -> Unit)
+            fun member(x: Box, b: () -> Unit) { println(x.b); try { b() } catch (e: IOException) {} }
+            fun shadowed(b: () -> Unit) {
+                try { b() } catch (e: IOException) {}
+                listOf({}).forEach { b -> b() }
+            }
+            """.trimIndent(),
+        )
+        check(
+            """
+            fun a(x: Box) { member(x) { io() } }
+            fun b() { shadowed { io() } }
+            fun c() { shadowed { <w>sql</w>() } }
+            """,
+        )
+    }
+
+    fun `test project functions that call themselves or each other`() {
+        myFixture.addFileToProject(
+            "circles.kt",
+            """
+            import java.io.*
+            fun retry(times: Int, b: () -> Unit) {
+                try { b() } catch (e: IOException) { if (times > 0) retry(times - 1, b) }
+            }
+            fun ping(b: () -> Unit) { pong(b) }
+            fun pong(b: () -> Unit) { ping(b) }
+            """.trimIndent(),
+        )
+        check(
+            """
+            fun a() { retry(3) { io() } }
+            fun b() { retry(3) { <w>sql</w>() } }
+            fun c() { ping { <w>io</w>() } }
+            """,
+        )
+    }
+
+    fun `test a try around an object does not cover its getters`() {
+        myFixture.addFileToProject(
+            "objects.kt",
+            """
+            import java.io.*
+            fun getter(b: () -> Int): Any = try { object { val x get() = b() } } catch (e: IOException) { 0 }
+            """.trimIndent(),
+        )
+        check("fun a() { getter { <w>io</w>() } }")
+    }
+
     fun `test a project function that starts a coroutine`() {
         myFixture.addFileToProject(
             "tasks.kt",

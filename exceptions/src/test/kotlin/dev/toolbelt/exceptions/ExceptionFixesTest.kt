@@ -204,6 +204,13 @@ class ExceptionFixesTest : CheckedExceptionsTestCase() {
         assertDoesntContain(fixNames(inside.replace("CALL", "e.execute { io() }")), "Add catch for IOException")
     }
 
+    fun `test add catch is not offered for a try around a lambda that may run later`() {
+        val later = "var saved: () -> Unit = {}\nfun later(b: () -> Unit) { saved = b }\n"
+        val names = fixNames("${later}fun a() { try { later { io() } } catch (e: IllegalStateException) {} }")
+        assertContainsElements(names, "Surround with try/catch")
+        assertEmpty(names.filter { it.startsWith("Add catch") })
+    }
+
     fun `test add Throws below the KDoc`() = applyFix(
         "Add @Throws(IOException::class) to 'f'",
         """
