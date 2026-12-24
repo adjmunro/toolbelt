@@ -27,7 +27,10 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: catalogs | Fixing review findings C1 to C10 and test gaps | running |
 | 2026-12-25 | agent: mismatch | Fix review findings M1 to M3 and test gaps | queued |
 | 2026-12-25 | agent: bongo-vet | Branch `worktree-bongocat`, 34 tests, images checked by main. Untracked `TmpPerf.kt` in that worktree is left for Adam: a safety check blocked its removal, so nobody should delete it on the agent's behalf. It isn't in the branch | needs review, then merge |
-| 2026-12-25 | agent: review 4 | `exceptions`, `expectactual` and `bongocat`, with test-quality | running |
+| 2026-12-25 | agent: review 4 | `exceptions`, `expectactual` and `bongocat`, with test-quality. Exceptions: 4 must-fix. Expectactual: 2 must-fix, 5 should-fix. Bongo Cat: 1 optional. Probes in worktree `agent-ae4f8d04559511526` | done |
+| 2026-12-25 | agent: exceptions | Fixing review findings E1 to E9, and InterruptedException ignored by default | running |
+| 2026-12-25 | agent: expectactual | Fix A1 to A7 and test gaps. Prefer a public way over `KotlinBuildSystemFacade` | queued |
+| 2026-12-25 | agent: bongocat | Rethrow cancellation in `BongoCats.guarded`, three stronger tests, then merge | queued |
 | 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | open |
 
 ## Order of work
