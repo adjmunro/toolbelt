@@ -1,7 +1,9 @@
 package dev.toolbelt.exceptions
 
-import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
 import com.intellij.codeInsight.intention.impl.preview.IntentionPreviewPopupUpdateProcessor
+import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
+import com.intellij.codeInspection.actions.CleanupInspectionUtil
+import com.intellij.psi.PsiDocumentManager
 
 class ExceptionFixesTest : CheckedExceptionsTestCase() {
     private val surround = "Surround with try/catch"
@@ -255,6 +257,148 @@ class ExceptionFixesTest : CheckedExceptionsTestCase() {
         appended("exceptionClasses = arrayOf(SQLException::class)", "exceptionClasses = arrayOf(SQLException::class, IOException::class)")
         appended("", "IOException::class")
     }
+
+    fun `test add Throws keeps the comments in the annotation`() {
+        val head = "import java.io.*\nimport java.sql.*\n"
+        for ((before, after) in listOf(
+            "(\n    // from the driver\n    SQLException::class, // rare\n)" to "(\n    // from the driver\n    SQLException::class, IOException::class, // rare\n)",
+            "(exceptionClasses = [\n    // rare\n    SQLException::class\n])" to "(exceptionClasses = [\n    // rare\n    SQLException::class, IOException::class\n])",
+        )) {
+            applyFix("Add @Throws(IOException::class) to 'f'", "$head@Throws$before\nfun f() = io()", "$head@Throws$after\nfun f() = io()")
+        }
+    }
+
+    fun `test add Throws finds the annotation under any name`() {
+        fun appended(label: String, before: String, after: String) {
+            applyFix("Add @Throws(IOException::class) to $label", before, after)
+            assertEmpty(warnings())
+        }
+        val getter = "import java.io.*\nimport java.sql.*\n@get:Throws(CLASSES)\nval x: Int get() = io()"
+        appended("the getter of 'x'", getter.replace("CLASSES", "SQLException::class"), getter.replace("CLASSES", "SQLException::class, IOException::class"))
+        val setter = "import java.io.*\nimport java.sql.*\n@set:Throws(CLASSES)\nvar x: Int\n    get() = 1\n    set(value) { io() }"
+        appended("the setter of 'x'", setter.replace("CLASSES", "SQLException::class"), setter.replace("CLASSES", "SQLException::class, IOException::class"))
+        val alias = "import java.io.*\nimport java.sql.*\nimport kotlin.Throws as Raises\n@Raises(CLASSES)\nfun f() = io()"
+        appended("'f'", alias.replace("CLASSES", "SQLException::class"), alias.replace("CLASSES", "SQLException::class, IOException::class"))
+    }
+
+    fun `test add Throws leaves another annotation called Throws alone`() {
+        myFixture.addFileToProject("other.kt", "package other\nannotation class Throws(val why: String)")
+        applyFix(
+            "Add @Throws(IOException::class) to the getter of 'x'",
+            "import java.io.IOException\n@set:Throws(IOException::class)\nvar x: Int\n    get() = io()\n    set(value) {}",
+            "import java.io.IOException\n@set:Throws(IOException::class)\nvar x: Int\n    @Throws(IOException::class)\n    get() = io()\n    set(value) {}",
+        )
+        applyFix(
+            "Add @Throws(IOException::class) to 'f'",
+            "import java.io.IOException\nimport other.Throws\n@Throws(\"x\")\nfun f() = io()",
+            "import java.io.IOException\nimport other.Throws\n@kotlin.Throws(IOException::class)\n@Throws(\"x\")\nfun f() = io()",
+        )
+    }
+
+    /** Applies the fix at every problem the way Inspect Code and "Fix all" do. */
+    private fun assertBatch(fix: String, code: String, expected: String) {
+        open(code)
+        val problems = runInspection()
+        val type = problems.first().fixes!!.single { it.name.startsWith(fix) }.javaClass
+        CleanupInspectionUtil.getInstance().applyFixes(project, fix, problems, type, false)
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        assertEquals(expected.trimIndent(), myFixture.editor.document.text)
+        assertEmpty(warnings())
+    }
+
+    fun `test add Throws to everything at once`() = assertBatch(
+        "Add @Throws",
+        """
+        import java.io.*
+        import java.sql.*
+        fun f(p: File) {
+            io()
+            FileInputStream(p)
+            sql()
+            io()
+        }
+        fun g(p: File) {
+            FileInputStream(p)
+            io()
+        }
+        """,
+        """
+        import java.io.*
+        import java.sql.*
+        @Throws(IOException::class, SQLException::class)
+        fun f(p: File) {
+            io()
+            FileInputStream(p)
+            sql()
+            io()
+        }
+        @Throws(IOException::class)
+        fun g(p: File) {
+            FileInputStream(p)
+            io()
+        }
+        """,
+    )
+
+    fun `test add catch to everything at once`() = assertBatch(
+        "Add catch",
+        """
+        import java.io.*
+        import java.sql.*
+        fun f(p: File) {
+            try {
+                io()
+                FileInputStream(p)
+                sql()
+                io()
+            } finally {
+            }
+        }
+        """,
+        """
+        import java.io.*
+        import java.sql.*
+        fun f(p: File) {
+            try {
+                io()
+                FileInputStream(p)
+                sql()
+                io()
+            } catch (e: IOException) {
+                TODO("Handle IOException")
+            } catch (e: SQLException) {
+                TODO("Handle SQLException")
+            } finally {
+            }
+        }
+        """,
+    )
+
+    fun `test surround everything at once`() = assertBatch(
+        "Surround",
+        """
+        import java.io.*
+        fun f() {
+            println(io() + io())
+            io()
+        }
+        """,
+        """
+        import java.io.*
+        fun f() {
+            try {
+                println(io() + io())
+            } catch (e: IOException) {
+                TODO("Handle IOException")
+            }
+            try {
+                io()
+            } catch (e: IOException) {
+                TODO("Handle IOException")
+            }
+        }
+        """,
+    )
 
     fun `test add Throws to a getter`() {
         applyFix(

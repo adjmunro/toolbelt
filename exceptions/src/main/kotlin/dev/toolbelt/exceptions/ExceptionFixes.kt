@@ -13,9 +13,17 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.createSmartPointer
 import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.components.resolveToCall
 import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
 import org.jetbrains.kotlin.analysis.api.resolution.symbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.findClass
+import org.jetbrains.kotlin.analysis.api.symbols.symbol
+import org.jetbrains.kotlin.analysis.api.types.defaultType
+import org.jetbrains.kotlin.analysis.api.types.expandedSymbol
+import org.jetbrains.kotlin.analysis.api.types.type
+import org.jetbrains.kotlin.descriptors.annotations.AnnotationUseSiteTarget
 import org.jetbrains.kotlin.idea.base.codeInsight.ShortenReferencesFacility
 import org.jetbrains.kotlin.idea.base.psi.getOrCreatePrimaryConstructor
 import org.jetbrains.kotlin.idea.util.addAnnotation
@@ -83,8 +91,18 @@ internal fun fixes(element: KtElement, problems: List<Unhandled>): List<LocalQui
 }
 
 /** An exception's names, which outlive the analysis. */
-internal data class CaughtName(val short: String, val qualified: String) {
-    constructor(exception: ExceptionType) : this(exception.shortName, exception.fqName)
+internal data class CaughtName(val short: String, val qualified: String, val classId: ClassId) {
+    constructor(exception: ExceptionType) : this(exception.shortName, exception.fqName, exception.classId)
+}
+
+/**
+ * Leaves out what is handled by now. Inspect Code collects every problem first and then applies one
+ * fix after another, so an earlier one may have done the job.
+ */
+context(_: KaSession)
+private fun List<CaughtName>.notCoveredBy(handled: List<ExceptionType>): List<CaughtName> = filterNot { name ->
+    val exception = findClass(name.classId)?.defaultType?.asException()
+    handled.any { it.classId == name.classId || exception?.isSubtypeOf(it) == true }
 }
 
 /** One `catch` for `IOException` also covers `FileNotFoundException`. */
@@ -147,7 +165,9 @@ private class AddCatchFix(
 
     override fun applyFix(project: Project, element: PsiElement, updater: ModPsiUpdater) {
         val expression = updater.getWritable(target.element ?: return)
-        val sample = tryExpression(project, "", exceptions)
+        val missing = analyze(expression) { exceptions.notCoveredBy(expression.catchClauses.mapNotNull { it.caughtException() }) }
+        if (missing.isEmpty()) return
+        val sample = tryExpression(project, "", missing)
         val factory = KtPsiFactory(project)
         val added = sample.catchClauses.map { clause ->
             val after = expression.catchClauses.lastOrNull() ?: expression.tryBlock
@@ -202,35 +222,57 @@ private class AddThrowsFix(
     }
 
     private fun declare(project: Project, declaration: KtDeclaration) {
-        val names = exceptions.map { it.qualified }
-        val existing = declaration.annotationEntries.firstOrNull { it.shortName?.asString() == "Throws" }
+        val (existing, missing) = analyze(declaration) {
+            val declared = (declaration.symbol as? KaCallableSymbol)?.let { declaredExceptions(it, declaration) }.orEmpty()
+            declaration.throwsEntry() to exceptions.notCoveredBy(declared).map { it.qualified }
+        }
+        if (missing.isEmpty()) return
         val entry = if (existing != null) {
-            existing.also { append(project, it, names) }
+            existing.also { append(project, it, missing) }
         } else {
-            val all = if (withCancellation) names + CANCELLATION.asSingleFqName().asString() else names
+            val all = if (withCancellation) missing + CANCELLATION.asSingleFqName().asString() else missing
             val space = if (declaration is KtConstructor<*> && declaration.getContainingClassOrObject().primaryConstructor == declaration) " " else "\n"
+            val before = declaration.annotationEntries
             declaration.addAnnotation(
                 ClassId.fromString("kotlin/Throws"),
                 all.joinToString { "$it::class" },
+                searchForExistingEntry = false,
                 whiteSpaceText = space,
             )
-            declaration.annotationEntries.first { it.shortName?.asString() == "Throws" }
+            declaration.annotationEntries.first { it !in before }
         }
         ShortenReferencesFacility.getInstance().shorten(entry)
+    }
+
+    /** `@Throws` under any name. An accessor's may also be `@get:Throws` on the property. */
+    context(_: KaSession)
+    private fun KtDeclaration.throwsEntry(): KtAnnotationEntry? {
+        val onProperty = (this as? KtPropertyAccessor)?.let { accessor ->
+            val target = if (accessor.isGetter) AnnotationUseSiteTarget.PROPERTY_GETTER else AnnotationUseSiteTarget.PROPERTY_SETTER
+            accessor.property.annotationEntries.filter { it.useSiteTarget?.getAnnotationUseSiteTarget() == target }
+        }
+        return (annotationEntries + onProperty.orEmpty()).firstOrNull { it.typeReference?.type?.expandedSymbol?.classId in THROWS }
     }
 
     /** Handles `@Throws(A::class)`, and `exceptionClasses =` with `[A::class]` or `arrayOf(A::class)`. */
     private fun append(project: Project, entry: KtAnnotationEntry, names: List<String>) {
         val factory = KtPsiFactory(project)
-        val classes = names.map { "$it::class" }
         val named = entry.valueArguments.singleOrNull { it.isNamed() }?.getArgumentExpression()
-        val list = (named as? KtCallElement)?.valueArgumentList ?: entry.valueArgumentList
+        val classes = names.map { factory.createExpression("$it::class") }
         if (named is KtCollectionLiteralExpression) {
-            val all = named.innerExpressions.map { it.text } + classes
-            named.replace(factory.createExpression(all.joinToString(prefix = "[", postfix = "]")))
+            named.insert(factory, named.innerExpressions.lastOrNull(), classes)
         } else {
-            val all = list?.arguments.orEmpty().map { it.text } + classes
-            list?.replace(factory.createCallArguments(all.joinToString(prefix = "(", postfix = ")")))
+            val list = (named as? KtCallElement)?.valueArgumentList ?: entry.valueArgumentList ?: return
+            list.insert(factory, list.arguments.lastOrNull(), classes.map(factory::createArgument))
+        }
+    }
+
+    /** Goes right after the [last] class, which leaves comments and a trailing comma alone. */
+    private fun KtElement.insert(factory: KtPsiFactory, last: PsiElement?, classes: List<PsiElement>) {
+        var at = last ?: firstChild
+        for (element in classes) {
+            if (at != firstChild) at = addAfter(factory.createWhiteSpace(" "), addAfter(factory.createComma(), at))
+            at = addAfter(element, at)
         }
     }
 }
