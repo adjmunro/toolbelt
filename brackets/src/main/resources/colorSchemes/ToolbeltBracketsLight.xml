@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<list>
+  <option name="TOOLBELT_BRACKET_DEPTH_1">
+    <value>
+      <option name="FOREGROUND" value="8F6400"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_BRACKET_DEPTH_2">
+    <value>
+      <option name="FOREGROUND" value="0B62D6"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_BRACKET_DEPTH_3">
+    <value>
+      <option name="FOREGROUND" value="1B7F37"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_BRACKET_DEPTH_4">
+    <value>
+      <option name="FOREGROUND" value="B0209E"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_BRACKET_DEPTH_5">
+    <value>
+      <option name="FOREGROUND" value="00798C"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_BRACKET_DEPTH_6">
+    <value>
+      <option name="FOREGROUND" value="BC4C00"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_BRACKET_DEPTH_7">
+    <value>
+      <option name="FOREGROUND" value="6B4FD8"/>
+    </value>
+  </option>
+</list>
