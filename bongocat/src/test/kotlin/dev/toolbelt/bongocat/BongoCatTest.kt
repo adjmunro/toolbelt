@@ -4,6 +4,8 @@ import com.intellij.openapi.application.WriteIntentReadAction
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.ScrollType
+import com.intellij.openapi.editor.impl.EditorImpl
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.util.ui.UIUtil
@@ -306,5 +308,32 @@ class BongoCatTest : BongoCatTestCase() {
         ToolbeltSettings.getInstance().setEnabled(BongoCatFeature.id, true)
         press("d")
         assertNotNull("switching it off and on is the way back", cat())
+    }
+
+    fun `test something being cancelled is not a bug and doesn't end the show`() {
+        open("")
+        press("a")
+
+        assertThrows(ProcessCanceledException::class.java) { cats.guarded { throw ProcessCanceledException() } }
+
+        press("b")
+        assertNotNull(cat())
+    }
+
+    fun `test closing one split in the middle of BAM leaves the other split's cat alone`() {
+        open("")
+        val split = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.MAIN_EDITOR) as EditorImpl
+        press("a".repeat(20), split)
+        press("a")
+        time += 500
+        val closing = cat(split)!!
+        closing.catchUp()
+        assertEquals(Frame.BAM, closing.frame)
+
+        EditorFactory.getInstance().releaseEditor(split)
+
+        assertFalse(closing.isTimerRunning)
+        assertNull(cats.catIn(split))
+        assertNotNull(cat())
     }
 }

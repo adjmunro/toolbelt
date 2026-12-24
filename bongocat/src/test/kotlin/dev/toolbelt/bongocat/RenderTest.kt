@@ -6,10 +6,12 @@ import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.editor.colors.impl.EditorColorsSchemeImpl
 import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.util.JDOMUtil
+import java.awt.Color
 import java.awt.image.BufferedImage
 import java.nio.file.Files
 import java.nio.file.Path
 import javax.imageio.ImageIO
+import kotlin.math.abs
 
 /** Paints the cat for real, at Retina scale. The pictures go to `bongocat/build/shots` to be looked at. */
 class RenderTest : BongoCatTestCase() {
@@ -52,6 +54,45 @@ class RenderTest : BongoCatTestCase() {
         BongoCatSettings.getInstance().change { it.copy(size = 150, opacity = 40) }
         press("a")
         shoot("large-and-faint")
+    }
+
+    fun `test each frame has its own picture`() {
+        val art = CatArt.load()
+        val pictures = Frame.entries.associateWith { frame ->
+            BufferedImage(200, 200, BufferedImage.TYPE_INT_ARGB).also { image ->
+                val g = image.createGraphics()
+                art.draw(g, frame, 0.0, 0.0, image.width, image.height, scale = 1f, largest = 1f)
+                g.dispose()
+            }
+        }
+        for (a in Frame.entries) for (b in Frame.entries) if (a < b) {
+            assertTrue("$a and $b differ", differences(pictures.getValue(a), pictures.getValue(b)) > 500)
+        }
+    }
+
+    fun `test a lower opacity makes the cat fainter`() {
+        open(CODE, WIDTH, HEIGHT)
+        editor.colorsScheme = loadScheme("dark")
+        editor.caretModel.moveToOffset(CODE.indexOf("cache.put") + 5)
+        press("a")
+        waitForArt()
+        val solid = contrast()
+
+        BongoCatSettings.getInstance().change { it.copy(opacity = 40) }
+
+        assertEquals(0.4, contrast() / solid, 0.05)
+    }
+
+    /** How far the cat's pixels are from the ones behind it, all together. */
+    private fun contrast(): Double {
+        val cat = cat()!!
+        val with = paint()
+        cat.isVisible = false
+        val without = paint()
+        cat.isVisible = true
+        return (0 until with.width).sumOf { x ->
+            (0 until with.height).sumOf { y -> abs(Color(with.getRGB(x, y)).green - Color(without.getRGB(x, y)).green) }
+        }.toDouble()
     }
 
     /** Takes the picture, and checks that the cat is what makes it differ from the bare editor. */
