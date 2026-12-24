@@ -23,7 +23,9 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | needs review, then merge |
 | 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | needs review, then merge |
 | 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality | running |
-| 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality | running |
+| 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
+| 2026-12-25 | agent: catalogs | Fixing review findings C1 to C10 and test gaps | running |
+| 2026-12-25 | agent: mismatch | Fix review findings M1 to M3 and test gaps | queued |
 | 2026-12-25 | agent: bongo-vet | Branch `worktree-bongocat`, 34 tests, images checked by main. Untracked `TmpPerf.kt` in that worktree is left for Adam: a safety check blocked its removal, so nobody should delete it on the agent's behalf. It isn't in the branch | needs review, then merge |
 | 2026-12-25 | agent: review 4 | `exceptions`, `expectactual` and `bongocat`, with test-quality | running |
 | 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | open |
