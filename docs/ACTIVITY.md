@@ -13,7 +13,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | agent: brackets | Branch `worktree-agent-a10dc6497a6276dbe`, 89 tests pass, images checked by main | needs review, then merge |
 | 2026-12-25 | agent: diffbase | Branch `worktree-agent-ad10e4205e824f123` (also carries brackets), 108 tests, images checked by main. Ask for `diff.autoRefreshIndex=false` or `git diff-index` so it never takes the index lock | needs review, then merge |
 | 2026-12-24 | agent: review 1 | `brackets` and `projectpaths`, with test-quality. Neither ready: brackets loses colours after a quick undo, projectpaths gives false warnings in five cases. Probes in worktree `agent-a209015a66c265eda` | done |
-| 2026-12-25 | agent: brackets | Fixing review findings B1 to B6 and test gaps | running |
+| 2026-12-25 | agent: brackets | Review findings B1 to B6 and test gaps fixed. Reviewer's probes re-run by main and pass | merged |
 | 2026-12-25 | agent: projectpaths | Fixing review findings P1 to P6 and test gaps | running |
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
@@ -23,6 +23,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | needs review, then merge |
 | 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | needs review, then merge |
 | 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality | running |
+| 2026-12-25 | agent: bongo-vet | Building `bongocat` in worktree `bongocat`, branch `worktree-bongocat` | running |
 
 ## Order of work
 
