@@ -1,5 +1,6 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
+import java.time.Duration
 
 // Shared by every module, the root included.
 
@@ -47,6 +48,8 @@ kotlin {
 }
 
 tasks.test {
+    // A test that waits for ever should fail the build, not block it.
+    timeout = Duration.ofMinutes(10)
     // The Android plugin keeps per-project files here. Without this, tests litter ~/.android.
     environment("ANDROID_USER_HOME", layout.buildDirectory.dir("android-user-home").get().asFile.path)
 }
