@@ -2,6 +2,7 @@ package dev.toolbelt.mismatch
 
 import com.intellij.codeInsight.daemon.impl.analysis.FileHighlightingSetting
 import com.intellij.codeInsight.daemon.impl.analysis.HighlightLevelUtil
+import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.EditorCustomElementRenderer
@@ -51,6 +52,19 @@ class EditingTest : MismatchTestCase() {
         open("val a: Int = 1\nval b: Int = \"b\"\nval c: Int = null\n")
         edit { deleteString(text.indexOf("val b"), text.indexOf("val c")) }
         assertEquals("val a: Int = 1\nval c: Int = null ⟹ needs non-null Int\n", annotated())
+    }
+
+    fun `test undoing a deletion brings the hint back`() {
+        open("val a: Int = 1\nval b: Int = \"b\"\nval c: Int = 2\n")
+        val before = annotated()
+        edit { deleteString(text.indexOf("val b"), text.indexOf("val c")) }
+        assertEmpty(hints())
+        runInEdtAndWait {
+            myFixture.performEditorAction(IdeActions.ACTION_UNDO)
+            PsiDocumentManager.getInstance(project).commitAllDocuments()
+        }
+        highlight()
+        assertEquals(before, annotated())
     }
 
     fun `test deleting code in a bulk change`() {

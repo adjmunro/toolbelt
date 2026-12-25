@@ -23,6 +23,11 @@ class HintsTest : MismatchTestCase() {
         fun loop(x: Int) { while (x) {} } ⟹ needs Boolean, got Int
         fun branch(x: Int) = when { x -> 1; else -> 2 } ⟹ needs Boolean, got Int
         fun thrown() { throw "a" } ⟹ needs Throwable, got String
+        class Setter { var a: Int = 1; set(value: String) {} } ⟹ needs Int, got String
+        enum class Entry(val x: Int) { A("a") } ⟹ needs Int, got String
+        open class Parent(x: Int); class Child : Parent("a") ⟹ needs Int, got String
+        class Delegating : Runnable by "" ⟹ needs Runnable, got String
+        annotation class Note(val x: Int); @Note("a") fun annotated() {} ⟹ needs Int, got String
         fun loopVariable() { for (i: String in listOf(1)) {} } ⟹ needs String, got Int
         fun index(list: List<Int>) = list["a"] ⟹ needs Int, got String
         fun store(map: MutableMap<String, Int>) { map["a"] = 1L } ⟹ needs Int, got Long
@@ -318,6 +323,47 @@ class HintsTest : MismatchTestCase() {
         fun e(x: Comparable<Int>) { val y: Comparable<String> = x } ⟹ Comparable<T: needs String got Int>
         fun f(x: MutableList<Int>) { val y: MutableList<Number> = x } ⟹ MutableList<needs Number got Int>
         fun g(x: MutableList<out Number>) { val y: Int = x.first() } ⟹ needs Int, got Number
+        """,
+    )
+
+    fun `test declared variance decides which way round to compare`() = check(
+        """
+        interface Sink<in T>; class Inv<T>; class Two<in A, out B>
+        fun a(x: Sink<String>) { val y: Sink<Any> = x } ⟹ Sink<T: needs Any got String>
+        fun b(x: Sink<Any>) { val y: Sink<String> = x }
+        fun c(x: Sink<Sink<Any>>) { val y: Sink<Sink<String>> = x } ⟹ Sink<T: Sink<T: needs String got Any>>
+        fun d(x: Two<String, Int>) { val y: Two<Any, Long> = x } ⟹ needs Two<Any, Long>, got Two<String, Int>
+        fun e(x: Inv<in Int>) { val y: Inv<in Number> = x } ⟹ Inv<T: needs Number got Int>
+        fun f(x: Inv<Number>) { val y: Inv<out Int> = x } ⟹ Inv<T: needs Int got Number>
+        fun g(x: Sink<Inv<Int>>) { val y: Sink<Inv<Any>> = x } ⟹ Sink<T: Inv<T: needs Any got Int>>
+        fun h(x: (Sink<Any>) -> Unit) { val y: (Sink<String>) -> Unit = x } ⟹ (Sink<T: needs String got Any>) -> …
+        fun i(x: Sink<String>) { val y: Sink<String?> = x } ⟹ Sink<T: needs nullable String>
+        fun j(x: Sink<Inv<String?>>) { val y: Sink<Inv<String>> = x } ⟹ Sink<T: Inv<T: needs non-null String>>
+        fun k(x: Inv<in String>) { val y: Inv<in String?> = x } ⟹ Inv<T: needs nullable String>
+        fun l(x: (String) -> String?) { val y: (String?) -> String = x } ⟹ needs (String?) -> String, got (String) -> String?
+        """,
+    )
+
+    fun `test references and classes used as functions`() = check(
+        """
+        fun named(i: Int): String = ""
+        val a: (Int) -> Int = ::named ⟹ (…) -> needs Int got String
+        val b: (String) -> String = ::named ⟹ (i: needs String got Int) -> …
+        val c: () -> String = ::named ⟹ needs () -> String, got (Int) -> String
+        class Call : (Int) -> String { override fun invoke(p: Int) = "" }
+        val d: (String) -> String = Call() ⟹ (needs String got Int) -> …
+        fun e(x: String.(Int) -> Unit) { val y: (String, String) -> Unit = x } ⟹ (…, needs String got Int) -> …
+        fun f(x: () -> Unit) { val y: Runnable = x } ⟹ needs Runnable, got () -> Unit
+        """,
+    )
+
+    fun `test inner classes and aliases that move arguments`() = check(
+        """
+        class Outer<T> { inner class Inner<U>; inner class Plain }
+        typealias Swap<A, B> = Map<B, A>
+        fun a(x: Outer<Int>.Inner<String>) { val y: Outer<String>.Inner<String> = x } ⟹ Outer.Inner<T: needs String got Int, …>
+        fun b(x: Outer<Int>.Plain) { val y: Outer<String>.Plain = x } ⟹ Outer.Plain<T: needs String got Int>
+        fun c(x: Swap<Int, String>) { val y: Swap<String, String> = x } ⟹ Map<…, needs String got Int>
         """,
     )
 
