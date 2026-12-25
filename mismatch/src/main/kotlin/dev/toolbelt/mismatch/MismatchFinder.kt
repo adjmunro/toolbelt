@@ -1,5 +1,7 @@
 package dev.toolbelt.mismatch
 
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
@@ -31,6 +33,8 @@ import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.lexer.KtTokens
+import java.util.concurrent.CancellationException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Reads the type errors the compiler found in a file.
@@ -39,12 +43,42 @@ import org.jetbrains.kotlin.lexer.KtTokens
  * them until the code changes, so after the highlighter has run this costs next to nothing.
  */
 object MismatchFinder {
-    fun find(file: KtFile): List<Mismatch> = analyze(file) {
+    /** [read] is only there for tests. */
+    fun find(
+        file: KtFile,
+        read: KaSession.(KaDiagnosticWithPsi<*>) -> List<Mismatch> = { mismatches(it) },
+    ): List<Mismatch> = analyze(file) {
         file.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS)
-            .mapNotNull { typeError(it) }
-            .flatMap { mismatches(it) }
+            .flatMap { guarded { read(it) } }
             .distinctBy { it.range to it.diff }
     }
+
+    /** One error that can't be read, say after an update to the Kotlin plugin, must not cost the file its other hints. */
+    private fun guarded(read: () -> List<Mismatch>): List<Mismatch> {
+        ProgressManager.checkCanceled()
+        return try {
+            read()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            report(e)
+            emptyList()
+        } catch (e: LinkageError) {
+            report(e)
+            emptyList()
+        }
+    }
+
+    /** This runs on every pass, so the same problem would fill the log. */
+    private fun report(problem: Throwable) {
+        if (reported.add("${problem.javaClass.name} ${problem.stackTrace.firstOrNull()}")) LOG.error("Can't read a type mismatch", problem)
+    }
+
+    private val reported: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val LOG = logger<MismatchFinder>()
+
+    private fun KaSession.mismatches(diagnostic: KaDiagnosticWithPsi<*>): List<Mismatch> =
+        typeError(diagnostic)?.let { mismatches(it) }.orEmpty()
 
     /**
      * [expected] and [actual] as the compiler gives them. A null [actual] stands for the `null` literal.

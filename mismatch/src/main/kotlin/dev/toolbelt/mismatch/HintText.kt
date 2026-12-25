@@ -275,7 +275,8 @@ class TypeText(
         is Projection -> projection(argument, 0, expandAliases)
     }
 
-    fun type(type: TypeNode): String = write(type, 0, expandAliases)
+    /** The type of a value, so a captured type is written as what the value can be used as. */
+    fun type(type: TypeNode): String = write((type as? CapturedNode)?.bound ?: type, 0, expandAliases)
 
     fun name(type: ClassNode): String = type.label ?: names.short(type)
 

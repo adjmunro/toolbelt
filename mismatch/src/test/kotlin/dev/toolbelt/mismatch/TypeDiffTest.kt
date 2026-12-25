@@ -47,6 +47,22 @@ class TypeDiffTest : TestCase() {
         assertEquals("needs String, got Int", text(platform, int))
     }
 
+    fun `test nested types from Java stay cheap to compare`() {
+        fun nested(depth: Int, inner: TypeNode): TypeNode {
+            val type = if (depth == 0) inner else list(nested(depth - 1, inner))
+            return FlexibleNode(type, nullable(type))
+        }
+        val comparisons = (1..6).map { depth ->
+            val differ = TypeDiffer()
+            val diff = differ.diffTypes(nested(depth, int), nested(depth, string), Position.PRODUCES)
+            assertEquals("List<".repeat(depth) + "needs Int got String" + ">".repeat(depth), HintText(80, true).write(diff!!).plainText)
+            differ.comparisons
+        }
+        val perLevel = comparisons.zipWithNext { a, b -> b - a }
+        assertEquals("$comparisons: each level should add the same few comparisons", 1, perLevel.toSet().size)
+        assertTrue("$comparisons", perLevel.first() <= 16)
+    }
+
     fun `test an unresolved part is not blamed`() {
         assertNull(diffTypes(int, UnknownNode))
         assertNull(diffTypes(list(int), list(UnknownNode)))

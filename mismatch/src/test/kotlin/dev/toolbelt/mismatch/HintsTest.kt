@@ -292,6 +292,19 @@ class HintsTest : MismatchTestCase() {
         """,
     )
 
+    fun `test a value behind a star is called what it can be used as`() = check(
+        """
+        class Shelf<T : List<String>> { fun top(): T = TODO() }
+        abstract class Node<T : Node<T>> { abstract fun next(): T }
+        fun a(x: Array<*>) { val y: Int = x[0] } ⟹ needs Int, got Any?
+        fun b(x: Array<*>) { val y: Any = x[0] } ⟹ needs non-null Any
+        fun c(x: Array<*>) { val y: Int = x[0] ?: 1 } ⟹ needs Int, got Any
+        fun d(x: MutableList<in Int>) { val y: Int = x.first() } ⟹ needs Int, got Any?
+        fun e(x: Shelf<*>) { val y: List<Int> = x.top() } ⟹ List<needs Int got String>
+        fun f(x: Node<*>) { val y: Int = x.next().next() } ⟹ needs Int, got Node<*>
+        """,
+    )
+
     fun `test intersections and anonymous objects`() = check(
         """
         interface A; interface B
@@ -306,10 +319,11 @@ class HintsTest : MismatchTestCase() {
             "p/J.java",
             """
             package p;
-            import java.util.List;
+            import java.util.*;
             public class J {
                 public static String text() { return null; }
                 public static List<String> list() { return null; }
+                public static List<List<Map<String, String>>> nested() { return null; }
                 @org.jetbrains.annotations.Nullable public static String maybe() { return null; }
                 @io.reactivex.rxjava3.annotations.Nullable public static String onlyWarns() { return null; }
                 public static void take(List<Integer> x) {}
@@ -321,6 +335,7 @@ class HintsTest : MismatchTestCase() {
             import p.J
             val a: Int = J.text() ⟹ needs Int, got String
             val b: List<Int> = J.list() ⟹ List<needs Int got String>
+            val n: List<List<Map<String, Int>>> = J.nested() ⟹ List<List<Map<…, needs Int got String>>>
             val c: String = J.maybe() ⟹ needs non-null String
             val w: String = J.onlyWarns() ⟹ needs non-null String
             fun d() = J.take(listOf("a")) ⟹ List<needs Int got String>

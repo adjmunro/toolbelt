@@ -40,7 +40,11 @@ fun KaSession.toNode(type: KaType): TypeNode = when (type) {
     }
     is KaFlexibleType -> FlexibleNode(toNode(type.lowerBound), toNode(type.upperBound))
     is KaIntersectionType -> IntersectionNode(type.conjuncts.map { toNode(it) })
-    is KaCapturedType -> CapturedNode(argument(type.projection))
+    is KaCapturedType -> CapturedNode(
+        argument(type.projection),
+        // Without captured types inside it, so this ends even for `Enum<*>`, whose bound mentions itself.
+        bound = type.approximateToDenotableSupertype(true)?.takeIf { it !is KaCapturedType }?.let { toNode(it) },
+    )
     // Error types, `dynamic`, and whatever a later version adds.
     else -> UnknownNode
 }

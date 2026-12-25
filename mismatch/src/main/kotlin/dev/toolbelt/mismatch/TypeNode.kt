@@ -89,7 +89,11 @@ data class FlexibleNode(val lower: TypeNode, val upper: TypeNode) : TypeNode {
 }
 
 /** What the compiler makes of `out Number` or `*` once it looks inside the value. */
-data class CapturedNode(val argument: Argument) : TypeNode {
+data class CapturedNode(
+    val argument: Argument,
+    /** What a value of this type can be used as: `Any?` for most kinds of `*`. */
+    val bound: TypeNode? = null,
+) : TypeNode {
     override val nullable: Boolean get() = false
 }
 
@@ -112,6 +116,7 @@ fun TypeNode.withNullable(value: Boolean): TypeNode = when (this) {
     is ClassNode -> if (nullable == value) this else copy(nullable = value, alias = alias?.copy(nullable = value))
     is FunctionNode -> if (nullable == value) this else copy(nullable = value, alias = alias?.copy(nullable = value))
     is TypeParameterNode -> if (nullable == value) this else copy(nullable = value)
+    is CapturedNode -> copy(bound = bound?.withNullable(value))
     else -> this
 }
 
