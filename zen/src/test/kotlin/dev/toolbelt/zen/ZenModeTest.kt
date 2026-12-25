@@ -13,6 +13,7 @@ import com.intellij.openapi.wm.ToolWindowAnchor.RIGHT
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
+import com.intellij.util.ui.UIUtil
 import dev.toolbelt.core.FeatureBean
 import dev.toolbelt.core.ToolbeltSettings
 import java.nio.file.Files
@@ -153,6 +154,28 @@ class ZenModeTest : ZenTestCase() {
         assertEquals(before, bars)
     }
 
+    fun `test clicking again while the record is being written`() {
+        val before = bars
+        zen.set(true)
+        while (!Files.exists(ZenFile.path)) {
+            UIUtil.dispatchAllInvocationEvents()
+            Thread.sleep(1)
+        }
+        assertFalse(zen.isOn)
+
+        zen.set(false)
+        zen.set(true)
+        waitFor("zen mode to start") { zen.isOn }
+        // Long enough for the second request to be dealt with too.
+        repeat(50) {
+            settle()
+            Thread.sleep(2)
+        }
+
+        leave()
+        assertEquals(before, bars)
+    }
+
     fun `test changing your mind straight away hides nothing`() {
         toolWindow("Project", LEFT)
         val before = bars
@@ -214,18 +237,18 @@ class ZenModeTest : ZenTestCase() {
         assertFalse("nobody is left to tidy up later", Files.exists(ZenFile.path))
     }
 
-    fun `test removing the plugin with a restart puts everything back before the settings are saved`() {
+    fun `test removing the plugin with a restart puts everything back`() {
         toolWindow("Project", LEFT)
         val before = bars
         enter()
         val plugin = PluginManagerCore.getPlugin(PluginId.getId("dev.toolbelt.ide")) as IdeaPluginDescriptorImpl
         val listener = ZenMode.ExitListener(zen)
 
-        listener.beforeAppWillBeClosed(true)
+        listener.appClosing()
         assertTrue("an ordinary restart comes back in zen mode", zen.isOn)
         plugin.isDeleted = true
         try {
-            listener.beforeAppWillBeClosed(true)
+            listener.appClosing()
         } finally {
             plugin.isDeleted = false
         }
@@ -277,6 +300,18 @@ class ZenModeTest : ZenTestCase() {
 
         leave()
         assertTrue(bars.statusBar)
+    }
+
+    fun `test tabs you move yourself stay there`() {
+        settings.change { it.copy(hideTabs = true) }
+        enter()
+        UISettings.getInstance().editorTabPlacement = SwingConstants.LEFT
+
+        doubleEscape()
+        settle()
+        leave()
+
+        assertEquals(SwingConstants.LEFT, bars.tabs)
     }
 
     fun `test the settings for tabs and bars apply at once`() {

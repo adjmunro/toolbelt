@@ -18,6 +18,7 @@ import com.intellij.openapi.wm.WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
 import com.intellij.openapi.wm.ex.ToolWindowManagerEx
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener.ToolWindowManagerEventType
+import com.intellij.openapi.wm.impl.WindowInfoImpl
 import com.intellij.util.xmlb.annotations.Attribute
 import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.XCollection
@@ -82,7 +83,7 @@ internal class ZenToolWindows(private val project: Project) :
         for (id in state.hidden) {
             if (manager.getToolWindow(id) != null) continue
             // The IDE shows it when it turns up, as it would have without zen mode.
-            manager.getLayout().getInfo(id)?.isVisible = true
+            info(manager, id)?.isVisible = true
         }
         updateState { Data() }
     }
@@ -93,7 +94,7 @@ internal class ZenToolWindows(private val project: Project) :
      */
     private fun restoreSizes(manager: ToolWindowManagerEx) {
         val changed = state.sizes.mapNotNull { before ->
-            val now = manager.getLayout().getInfo(before.id) ?: return@mapNotNull null
+            val now = info(manager, before.id) ?: return@mapNotNull null
             // More than rounding means that the user has moved a divider.
             fun restored(before: Float, now: Float) = if (abs(before - now) < 0.01f) before else now
             val weight = restored(before.weight, now.weight)
@@ -104,7 +105,7 @@ internal class ZenToolWindows(private val project: Project) :
         // The IDE only takes in a size when it shows the tool window.
         hide(manager, visible(manager).keys)
         for (size in changed) {
-            val info = manager.getLayout().getInfo(size.id) ?: continue
+            val info = info(manager, size.id) ?: continue
             info.weight = size.weight
             info.sideWeight = size.sideWeight
         }
@@ -120,7 +121,7 @@ internal class ZenToolWindows(private val project: Project) :
         val inOrder = ids.sortedByDescending { manager.getToolWindow(it)?.isSplitMode == true }
         remember(inOrder + (state.hidden - ids.toSet()))
         val known = state.sizes.mapTo(HashSet()) { it.id }
-        val new = (ids - known).mapNotNull { id -> manager.getLayout().getInfo(id)?.let { Size(id, it.weight, it.sideWeight) } }
+        val new = (ids - known).mapNotNull { id -> info(manager, id)?.let { Size(id, it.weight, it.sideWeight) } }
         if (new.isNotEmpty()) updateState { it.copy(sizes = it.sizes + new) }
         change {
             // Otherwise closing one tool window brings back an earlier one from the same place.
@@ -160,7 +161,7 @@ internal class ZenToolWindows(private val project: Project) :
         val manager = manager ?: return
         if (changing || !zen.isHiding || slot(manager, toolWindow) == null) return
         // The IDE sets this before it shows a tool window that gets the focus next.
-        if (manager.getLayout().getInfo(toolWindow.id)?.isActiveOnStart == true) return
+        if (info(manager, toolWindow.id)?.isActiveOnStart == true) return
         opened += toolWindow.id
         // While a project opens, tool windows appear without the event that stateChanged waits for.
         ApplicationManager.getApplication().invokeLater({ settle(manager) }, ModalityState.nonModal(), project.disposed)
@@ -200,10 +201,16 @@ internal class ZenToolWindows(private val project: Project) :
     /** Null for one that floats, has its own window, or sits in a window other than the main one. */
     private fun slot(manager: ToolWindowManagerEx, toolWindow: ToolWindow): Slot? {
         if (toolWindow.type != ToolWindowType.DOCKED && toolWindow.type != ToolWindowType.SLIDING) return null
-        val pane = manager.getLayout().getInfo(toolWindow.id)?.toolWindowPaneId ?: WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
+        val pane = info(manager, toolWindow.id)?.toolWindowPaneId ?: WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
         if (pane != WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID) return null
         return Slot(toolWindow.anchor, toolWindow.isSplitMode, toolWindow.type)
     }
+
+    /**
+     * Internal API: the IDE's own record of a tool window, which it goes by when it shows it. ToolWindow doesn't
+     * say which window it is in or whether it is about to get the focus, and has no way to set a size.
+     */
+    private fun info(manager: ToolWindowManagerEx, id: String): WindowInfoImpl? = manager.getLayout().getInfo(id)
 
     private fun remember(hidden: List<String>) {
         if (hidden != state.hidden) updateState { it.copy(hidden = hidden) }

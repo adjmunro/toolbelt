@@ -72,9 +72,10 @@ class DoubleEscapeTest : ZenTestCase() {
     }
 
     fun `test holding the key down`() {
-        repeat(9) { key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC) }
-        key(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE, ESC)
-        assertFalse(zen.isRevealed)
+        repeat(9) {
+            key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC)
+            assertFalse(zen.isRevealed)
+        }
     }
 
     fun `test shift Esc is another shortcut`() {
@@ -153,17 +154,20 @@ class DoubleEscapeTest : ZenTestCase() {
         focusInToolWindow { }
         zen.toggleRevealed()
 
-        repeat(4) { escape() }
-
-        assertTrue("so you can press it twice in vim", zen.isRevealed)
+        repeat(4) {
+            escape()
+            assertTrue("so you can press it twice in vim", zen.isRevealed)
+        }
     }
 
     fun `test one in a terminal in an editor tab`() {
         val terminal = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.CONSOLE)
         try {
             focusOwner = terminal.contentComponent
-            repeat(4) { escape() }
-            assertFalse(zen.isRevealed)
+            repeat(4) {
+                escape()
+                assertFalse(zen.isRevealed)
+            }
         } finally {
             EditorFactory.getInstance().releaseEditor(terminal)
         }

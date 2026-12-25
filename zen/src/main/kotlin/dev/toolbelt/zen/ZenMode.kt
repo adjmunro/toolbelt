@@ -5,6 +5,7 @@ import com.intellij.ide.AppLifecycleListener
 import com.intellij.ide.plugins.DynamicPluginListener
 import com.intellij.ide.plugins.IdeaPluginDescriptor
 import com.intellij.ide.plugins.IdeaPluginDescriptorImpl
+import com.intellij.ide.plugins.PluginManager
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
@@ -191,10 +192,14 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
         }
     }
 
-    /** The same, when it does need one. This is the last call before the IDE saves its settings. */
+    /**
+     * The same, when it does need one.
+     *
+     * Internal API: only the descriptor knows that a plugin will be deleted at the next start.
+     */
     class ExitListener(private val zen: ZenMode) : AppLifecycleListener {
-        override fun beforeAppWillBeClosed(isRestart: Boolean) {
-            val uninstalled = (PluginManagerCore.getPlugin(PLUGIN) as? IdeaPluginDescriptorImpl)?.isDeleted == true
+        override fun appClosing() {
+            val uninstalled = (PluginManager.getInstance().findEnabledPlugin(PLUGIN) as? IdeaPluginDescriptorImpl)?.isDeleted == true
             if (uninstalled || PluginManagerCore.isDisabled(PLUGIN)) zen.leaveForGood()
         }
     }
