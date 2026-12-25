@@ -33,7 +33,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: bongo-vet | Branch `worktree-bongocat`, 34 tests, images checked by main. | merged |
 | 2026-12-25 | agent: review 4 | `exceptions`, `expectactual` and `bongocat`, with test-quality. Exceptions: 4 must-fix. Expectactual: 2 must-fix, 5 should-fix. Bongo Cat: 1 optional. Probes in worktree `agent-ae4f8d04559511526` | done |
 | 2026-12-25 | agent: exceptions | Review findings E1 to E9 fixed, and InterruptedException ignored by default. 129 tests, plus the reviewer's 16 re-run by main. AnkiDroid went from 178 warnings to 170, all InterruptedException | merged |
-| 2026-12-25 | agent: expectactual | Fixing A1 to A7 and test gaps. Prefer a public way over `KotlinBuildSystemFacade` | running |
+| 2026-12-25 | agent: expectactual | Review findings A1 to A7 and test gaps fixed, internal API gone. 77 tests, plus the reviewer's 9 re-run by main | merged |
 | 2026-12-25 | main | Bongo Cat: cancellation rethrown, four tests added, each checked against a planted fault. 38 tests | merged |
 | 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | open |
 
