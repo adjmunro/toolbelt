@@ -4,7 +4,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 
 | When | Who | What | State |
 |---|---|---|---|
-| 2026-11-18 | Adam + Claude | Inventory and feature picks, see `PLUGINS.md` | done |
+| 2026-11-18 | Adam + Claude | Inventory of third-party plugins and feature picks | done |
 | 2026-12-24 | main | `git init`, `docs/DESIGN.md` with the open decisions settled | done |
 | 2026-12-24 | agent: scaffold | Gradle build, `core`, empty feature modules. Main re-ran the full build: 29 tests pass, verifier compatible | done |
 | 2026-12-24 | main | `docs/MODULES.md`, the working rules for feature agents | done |
@@ -47,6 +47,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Fixed in `diffbase`: on unload, clearing the editors asked for settings that were already gone, which logged an error. Found by the panel agent. The new test failed before the fix. 142 tests | done |
 | 2026-12-25 | main | Fixed in `brackets`: the same unload error as in `diffbase`, from its caret and scroll listeners. Found by the zen agent. The new test failed before the fix | done |
 | 2026-12-25 | main | Adam wants the repo under his personal account and the name `nz.adjmunro.toolbelt`. All commits already use the personal identity. To do once `zen` and `palette` are merged: `dev.toolbelt` becomes `nz.adjmunro.toolbelt` everywhere, and the plugin ID becomes `nz.adjmunro.toolbelt`. Settings files keep their names. The plugin isn't installed yet, so nothing has to migrate | open |
+| 2026-12-25 | main | Adam prefers copyleft: GPL-3.0-or-later with a permission for the IDEs, credits in `NOTICE.md`. Compared all our code with every source that was read: nothing copied. To do last, once every branch is merged: take the plugin inventory out of the history | open |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
