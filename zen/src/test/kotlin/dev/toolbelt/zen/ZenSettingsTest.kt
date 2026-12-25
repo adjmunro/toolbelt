@@ -13,7 +13,6 @@ import com.intellij.testFramework.TestActionEvent
 import com.intellij.util.ui.UIUtil
 import dev.toolbelt.core.ToolbeltSettings
 import javax.swing.JCheckBox
-import javax.swing.JRadioButton
 
 class ZenSettingsTest : ZenTestCase() {
     fun `test the page under Toolbelt changes every setting`() {
@@ -23,24 +22,20 @@ class ZenSettingsTest : ZenTestCase() {
         try {
             val panel = page.createComponent()!!
             page.reset()
-            val keys = UIUtil.findComponentsOfType(panel, JRadioButton::class.java)
             val boxes = UIUtil.findComponentsOfType(panel, JCheckBox::class.java)
-            assertEquals(listOf(true, false, false), keys.map { it.isSelected })
             assertEquals(listOf(true, false, false), boxes.map { it.isSelected })
 
             boxes.forEach { it.isSelected = !it.isSelected }
-            keys[1].isSelected = true
-            assertFalse("lower case only matters with caps lock", boxes[0].isEnabled)
             page.apply()
 
-            assertEquals(ZenSettings.Data(RevealKey.DOUBLE_ESCAPE, keepLowerCase = false, revealBars = true, hideTabs = true), settings.state)
+            assertEquals(ZenSettings.Data(doubleEscape = false, revealBars = true, hideTabs = true), settings.state)
         } finally {
             page.disposeUIResources()
         }
     }
 
     fun `test settings survive being saved`() {
-        val changed = ZenSettings.Data(RevealKey.NONE, keepLowerCase = false, revealBars = true, hideTabs = true)
+        val changed = ZenSettings.Data(doubleEscape = false, revealBars = true, hideTabs = true)
 
         assertEquals(changed, serialize(changed)!!.deserialize(ZenSettings.Data::class.java))
     }

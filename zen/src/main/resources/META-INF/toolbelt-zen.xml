@@ -3,7 +3,7 @@
     <feature
         id="zen"
         displayName="Zen mode"
-        description="Only your open files. Caps lock brings the tool windows back."/>
+        description="Only your open files. Double Esc brings the tool windows back."/>
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
@@ -27,7 +27,7 @@
         id="dev.toolbelt.zen.Toggle"
         class="dev.toolbelt.zen.ToggleZenModeAction"
         text="Toolbelt Zen Mode"
-        description="Show only your open files, and bring the tool windows back with caps lock">
+        description="Show only your open files, and bring the tool windows back with double Esc">
       <add-to-group group-id="ToggleFullScreenGroup" anchor="after" relative-to-action="ToggleZenMode"/>
     </action>
     <action

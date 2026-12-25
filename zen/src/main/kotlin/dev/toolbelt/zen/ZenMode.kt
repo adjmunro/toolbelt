@@ -1,8 +1,11 @@
 package dev.toolbelt.zen
 
 import com.intellij.configurationStore.saveSettings
+import com.intellij.ide.AppLifecycleListener
 import com.intellij.ide.plugins.DynamicPluginListener
 import com.intellij.ide.plugins.IdeaPluginDescriptor
+import com.intellij.ide.plugins.IdeaPluginDescriptorImpl
+import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
@@ -11,6 +14,7 @@ import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.util.concurrency.annotations.RequiresEdt
@@ -34,7 +38,7 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     private var before: Bars? = null
     val isOn: Boolean get() = before != null
 
-    /** Whether the reveal key or the action has brought the tool windows back. */
+    /** Whether double Esc or the action has brought the tool windows back. */
     var isRevealed = false
         private set
     val isHiding: Boolean get() = isOn && !isRevealed
@@ -43,7 +47,6 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     private var wanted = false
     private var applied: Bars? = null
     private var keys: Disposable? = null
-    private var capsLockWasOn = false
     private var updateQueued = false
     private val settings get() = ZenSettings.getInstance().state
 
@@ -54,8 +57,9 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     init {
         ZenFeature.onToggle(this) { enabled -> if (!enabled) UIUtil.invokeLaterIfNeeded { set(false) } }
         val bus = ApplicationManager.getApplication().messageBus.connect(this)
-        bus.subscribe(ZenSettings.CHANGED, Runnable { UIUtil.invokeLaterIfNeeded(::settingsChanged) })
+        bus.subscribe(ZenSettings.CHANGED, Runnable { UIUtil.invokeLaterIfNeeded(::update) })
         bus.subscribe(DynamicPluginListener.TOPIC, UnloadListener(this))
+        bus.subscribe(AppLifecycleListener.TOPIC, ExitListener(this))
         scope.launch {
             resumed.join()
             for (request in requests) guarded("switch") {
@@ -79,20 +83,6 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     fun toggleRevealed() {
         if (!isOn) return
         isRevealed = !isRevealed
-        updateSoon()
-    }
-
-    /**
-     * Follows caps lock if it is the reveal key. Only a change counts, so coming back to the window doesn't undo
-     * what the action did in the meantime.
-     */
-    @RequiresEdt
-    fun checkCapsLock() {
-        if (!isOn || settings.revealKey != RevealKey.CAPS_LOCK) return
-        val on = CapsLock.isOn()
-        if (on == capsLockWasOn) return
-        capsLockWasOn = on
-        isRevealed = on
         updateSoon()
     }
 
@@ -123,9 +113,7 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
 
     private fun turnOn(before: Bars) {
         this.before = before
-        capsLockWasOn = settings.revealKey == RevealKey.CAPS_LOCK && CapsLock.isOn()
-        // The light says which state you are in, so it has to be true from the start.
-        isRevealed = capsLockWasOn
+        isRevealed = false
         keys = Disposer.newDisposable(this, "zen mode keys").also { ZenKeys(this).listen(it) }
         update()
     }
@@ -148,15 +136,7 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
         ZenFile.delete()
     }
 
-    private fun settingsChanged() {
-        if (!isOn) return
-        val on = settings.revealKey == RevealKey.CAPS_LOCK && CapsLock.isOn()
-        if (on != capsLockWasOn) isRevealed = on
-        capsLockWasOn = on
-        update()
-    }
-
-    /** Once the current event is dealt with, so that Esc does its normal job first and quick presses add up to one change. */
+    /** Once the current event is dealt with, so that quick presses add up to one change. */
     private fun updateSoon() {
         if (updateQueued) return
         updateQueued = true
@@ -198,13 +178,24 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     // Quitting the IDE is not leaving zen mode, so there is nothing to put back here.
     override fun dispose() = Unit
 
+    /** Switched off or uninstalled on the Plugins page, when that needs no restart. */
     class UnloadListener(private val zen: ZenMode) : DynamicPluginListener {
         override fun beforePluginUnload(pluginDescriptor: IdeaPluginDescriptor, isUpdate: Boolean) {
-            if (pluginDescriptor.pluginId.idString == "dev.toolbelt.ide") zen.leaveForGood()
+            if (pluginDescriptor.pluginId == PLUGIN) zen.leaveForGood()
+        }
+    }
+
+    /** The same, when it does need one. This is the last call before the IDE saves its settings. */
+    class ExitListener(private val zen: ZenMode) : AppLifecycleListener {
+        override fun beforeAppWillBeClosed(isRestart: Boolean) {
+            val uninstalled = (PluginManagerCore.getPlugin(PLUGIN) as? IdeaPluginDescriptorImpl)?.isDeleted == true
+            if (uninstalled || PluginManagerCore.isDisabled(PLUGIN)) zen.leaveForGood()
         }
     }
 
     companion object {
+        private val PLUGIN = PluginId.getId("dev.toolbelt.ide")
+
         fun getInstance(): ZenMode = service()
     }
 }

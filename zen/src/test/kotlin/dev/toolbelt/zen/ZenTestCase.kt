@@ -25,7 +25,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.awt.AWTEvent
 import java.awt.event.KeyEvent
-import java.awt.event.WindowEvent
 import java.nio.file.Files
 import javax.swing.JFrame
 import javax.swing.JPanel
@@ -33,7 +32,7 @@ import javax.swing.SwingConstants
 
 /**
  * Runs against the IDE's real tool window manager, not the stand-in that tests get by default, in a frame that
- * is never shown. Caps lock is a variable here: a test must not touch the real key.
+ * is never shown.
  */
 abstract class ZenTestCase : BasePlatformTestCase() {
     private val shownAtFirst = Bars(toolbar = true, navigationBar = true, statusBar = true, buttonStrips = true, tabs = SwingConstants.TOP)
@@ -43,7 +42,7 @@ abstract class ZenTestCase : BasePlatformTestCase() {
     protected lateinit var frame: JFrame
     internal lateinit var zen: ZenMode
     protected lateinit var manager: ToolWindowManagerImpl
-    protected var capsLock = false
+    private var clock = 1_000_000L
 
     internal val bars get() = Bars.current()
     internal val everythingHidden = Bars(toolbar = false, navigationBar = false, statusBar = false, buttonStrips = false, tabs = SwingConstants.TOP)
@@ -53,7 +52,6 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         super.setUp()
         before = Bars.current()
         setBars(shownAtFirst)
-        CapsLock.replaceReader(testRootDisposable) { capsLock }
         project.getService(ZenToolWindows::class.java).loadState(ZenToolWindows.Data())
         startToolWindows()
         startIde()
@@ -138,15 +136,28 @@ abstract class ZenTestCase : BasePlatformTestCase() {
 
     protected fun send(event: AWTEvent) = IdeEventQueue.getInstance().dispatchEvent(event)
 
-    protected fun pressCapsLock() {
-        capsLock = !capsLock
-        key(if (capsLock) KeyEvent.KEY_PRESSED else KeyEvent.KEY_RELEASED, KeyEvent.VK_CAPS_LOCK)
+    /** Quickly one after the other, and well after anything before it. */
+    protected fun doubleEscape() {
+        pause()
+        escape()
+        escape()
     }
 
-    protected fun switchToTheIde() = send(WindowEvent(frame, WindowEvent.WINDOW_ACTIVATED))
+    protected fun escape(modifiers: Int = 0): KeyEvent {
+        val pressed = key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC, modifiers)
+        key(KeyEvent.KEY_TYPED, KeyEvent.VK_UNDEFINED, ESC, modifiers)
+        key(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE, ESC, modifiers)
+        return pressed
+    }
 
-    protected fun key(id: Int, code: Int, char: Char = KeyEvent.CHAR_UNDEFINED, modifiers: Int = 0, at: Long = System.currentTimeMillis()): KeyEvent =
-        KeyEvent(frame.rootPane, id, at, modifiers, code, char).also(::send)
+    protected fun pause() {
+        clock += 5000
+    }
+
+    protected fun key(id: Int, code: Int, char: Char = KeyEvent.CHAR_UNDEFINED, modifiers: Int = 0): KeyEvent {
+        clock += 50
+        return KeyEvent(frame.rootPane, id, clock, modifiers, code, char).also(::send)
+    }
 
     internal fun setBars(bars: Bars) {
         val ui = UISettings.getInstance()
@@ -158,11 +169,8 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         ui.fireUISettingsChanged()
         assertEquals(bars, Bars.current())
     }
-}
 
-internal fun CapsLock.Companion.replaceReader(parent: Disposable, read: () -> Boolean) {
-    val capsLock = ApplicationManager.getApplication().getService(CapsLock::class.java)
-    val old = capsLock.read
-    capsLock.read = read
-    Disposer.register(parent) { capsLock.read = old }
+    protected companion object {
+        const val ESC = '\u001b'
+    }
 }

@@ -1,5 +1,6 @@
 package dev.toolbelt.zen
 
+import com.intellij.ide.plugins.IdeaPluginDescriptorImpl
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.UISettingsListener
@@ -63,8 +64,9 @@ class ZenModeTest : ZenTestCase() {
         enter()
         assertEquals(setOf("In the panel", "Own window"), visible())
 
-        pressCapsLock()
-        pressCapsLock()
+        doubleEscape()
+        settle()
+        doubleEscape()
         settle()
         assertEquals(setOf("In the panel", "Own window"), visible())
     }
@@ -191,6 +193,27 @@ class ZenModeTest : ZenTestCase() {
         assertFalse("nobody is left to tidy up later", Files.exists(ZenFile.path))
     }
 
+    fun `test removing the plugin with a restart puts everything back before the settings are saved`() {
+        toolWindow("Project", LEFT)
+        val before = bars
+        enter()
+        val plugin = PluginManagerCore.getPlugin(PluginId.getId("dev.toolbelt.ide")) as IdeaPluginDescriptorImpl
+        val listener = ZenMode.ExitListener(zen)
+
+        listener.beforeAppWillBeClosed(true)
+        assertTrue("an ordinary restart comes back in zen mode", zen.isOn)
+        plugin.isDeleted = true
+        try {
+            listener.beforeAppWillBeClosed(true)
+        } finally {
+            plugin.isDeleted = false
+        }
+
+        assertEquals(before, bars)
+        assertEquals(setOf("Project"), visible())
+        assertFalse(Files.exists(ZenFile.path))
+    }
+
     fun `test a project that was closed when zen mode ended gets its tool windows back`() {
         val project = toolWindow("Project", LEFT)
         toolWindow("Terminal", BOTTOM)
@@ -225,8 +248,9 @@ class ZenModeTest : ZenTestCase() {
         UISettings.getInstance().showStatusBar = true
         UISettings.getInstance().fireUISettingsChanged()
 
-        pressCapsLock()
-        pressCapsLock()
+        doubleEscape()
+        settle()
+        doubleEscape()
         settle()
         assertTrue(bars.statusBar)
 
@@ -238,13 +262,13 @@ class ZenModeTest : ZenTestCase() {
         enter()
         settings.change { it.copy(hideTabs = true) }
         assertEquals(UISettings.TABS_NONE, bars.tabs)
-        pressCapsLock()
+        doubleEscape()
         settle()
         assertEquals("only the button strips so far", everythingHidden.copy(buttonStrips = true, tabs = UISettings.TABS_NONE), bars)
 
         settings.change { it.copy(revealBars = true) }
         assertEquals(Bars(toolbar = true, navigationBar = true, statusBar = true, buttonStrips = true, tabs = UISettings.TABS_NONE), bars)
-        pressCapsLock()
+        doubleEscape()
         settle()
         assertEquals(everythingHidden.copy(tabs = UISettings.TABS_NONE), bars)
 

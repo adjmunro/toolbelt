@@ -19,7 +19,7 @@ internal class ToggleZenModeAction : DumbAwareToggleAction() {
     override fun setSelected(e: AnActionEvent, state: Boolean) = ZenMode.getInstance().set(state)
 }
 
-/** Works whichever reveal key is chosen, so it can have a shortcut of its own. */
+/** What double Esc does, for anyone who would rather give it a shortcut in Keymap. */
 internal class RevealToolWindowsAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 

@@ -76,12 +76,15 @@ internal class ZenToolWindows(private val project: Project) :
     }
 
     private fun hide(manager: ToolWindowManagerEx, ids: Collection<String>) {
-        remember(ids + (state.hidden - ids.toSet()))
+        // Of two that share a side, the second one goes first and comes back last. The IDE then remembers where the
+        // divider was. The other way round it works it out again from rounded sizes, and it moves by a few pixels.
+        val inOrder = ids.sortedByDescending { manager.getToolWindow(it)?.isSplitMode == true }
+        remember(inOrder + (state.hidden - ids.toSet()))
         change {
             // Otherwise closing one tool window brings back an earlier one from the same place.
             manager.clearSideStack()
             // Takes the focus to the editor if it was in the tool window.
-            for (id in ids) manager.hideToolWindow(id, false)
+            for (id in inOrder) manager.hideToolWindow(id, false)
         }
         open = visible(manager)
     }
@@ -89,7 +92,7 @@ internal class ZenToolWindows(private val project: Project) :
     private fun reveal(manager: ToolWindowManagerEx) {
         val waiting = mutableListOf<String>()
         change {
-            for (id in state.hidden) {
+            for (id in state.hidden.sortedBy { manager.getToolWindow(it)?.isSplitMode == true }) {
                 val toolWindow = manager.getToolWindow(id)
                 if (toolWindow == null || !toolWindow.isAvailable) {
                     waiting += id
@@ -122,7 +125,7 @@ internal class ZenToolWindows(private val project: Project) :
         val manager = manager ?: return
         if (changing || !zen.isHiding || change == ToolWindowManagerEventType.MovedOrResized) return
         if (change == ToolWindowManagerEventType.SetLayout) {
-            // The user picked a whole new arrangement. That is what the reveal key should bring back now.
+            // The user picked a whole new arrangement. That is what double Esc should bring back now.
             remember(emptyList())
             open = emptyMap()
         }
