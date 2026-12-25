@@ -1,7 +1,11 @@
 package dev.toolbelt.zen
 
+import com.intellij.codeInsight.lookup.LookupManager
+import com.intellij.codeInsight.template.TemplateManager
+import com.intellij.find.EditorSearchSession
 import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.project.ProjectManager
@@ -17,15 +21,23 @@ import javax.swing.SwingUtilities
 /**
  * Watches for double Esc while zen mode is on. Consumes nothing, so each Esc still does its normal job.
  *
- * An Esc with a job to do doesn't count. Rather than list all those jobs, this looks at each event before and after
- * the IDE has dealt with it: if someone consumed it, it had one. The exception is an Esc that only moves the focus
- * from a tool window to the editor. That one counts, so double Esc also hides the tool window you are in.
+ * An Esc that closed something doesn't count. One that only moved the focus from a tool window to the editor does,
+ * so double Esc also hides the tool window you are in.
  *
  * In a terminal Esc belongs to the program that runs there, and the focus stays where it is. So it never counts,
  * and pressing it twice in vim does nothing here.
  */
 internal class ZenKeys(private val zen: ZenMode) {
-    private enum class Focus { TOOL_WINDOW, ELSEWHERE, BUSY }
+    private enum class Focus {
+        TOOL_WINDOW,
+        /** A code editor in which Esc has nothing to close. */
+        IDLE_EDITOR,
+        /** A code editor with a selection or the like. */
+        BUSY_EDITOR,
+        /** Behind a popup or a dialog, or in a terminal in an editor tab. */
+        TAKEN,
+        OTHER,
+    }
 
     /** Where the focus was at the first Esc, or null if there hasn't been one that counts. */
     private var first: Focus? = null
@@ -33,7 +45,7 @@ internal class ZenKeys(private val zen: ZenMode) {
     private var last = 0L
 
     /** Where the focus was before the event that is being dealt with now. */
-    private var focus = Focus.BUSY
+    private var focus = Focus.TAKEN
 
     fun listen(parent: Disposable) {
         val queue = IdeEventQueue.getInstance()
@@ -62,22 +74,26 @@ internal class ZenKeys(private val zen: ZenMode) {
         val held = first != null && !released
         this.first = null
         released = false
-        if (held || e.modifiersEx != 0 || focus == Focus.BUSY || !ZenSettings.getInstance().state.doubleEscape) return
-        when {
-            // It may have moved the focus, or closed something in the tool window. The next Esc shows which.
-            focus == Focus.TOOL_WINDOW -> this.first = focus
-            // Coming from a tool window it is the second one, even if it also clears a selection in the editor.
-            first == Focus.TOOL_WINDOW || first != null && !e.isConsumed -> zen.toggleRevealed()
-            !e.isConsumed -> this.first = focus
+        if (held || e.modifiersEx != 0 || !ZenSettings.getInstance().state.doubleEscape) return
+        val counts = when (focus) {
+            // It moved the focus, or it closed something in there. The next Esc shows which.
+            Focus.TOOL_WINDOW -> true
+            // Not whether the event was consumed. Hiding a light bulb consumes it, and there nearly always is one.
+            Focus.IDLE_EDITOR -> true
+            // Coming from a tool window this is the second one, whatever else it does.
+            Focus.BUSY_EDITOR -> first == Focus.TOOL_WINDOW
+            Focus.OTHER -> !e.isConsumed
+            Focus.TAKEN -> false
         }
+        if (!counts) return
+        if (first != null && focus != Focus.TOOL_WINDOW) zen.toggleRevealed() else this.first = focus
     }
 
     private fun focus(): Focus {
-        // A popup closes without consuming the event.
-        if (IdeEventQueue.getInstance().isPopupActive || MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()) return Focus.BUSY
+        if (IdeEventQueue.getInstance().isPopupActive || MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()) return Focus.TAKEN
         val keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        if ((keyboard.focusedWindow as? Dialog)?.isModal == true) return Focus.BUSY
-        val owner = keyboard.focusOwner ?: return Focus.ELSEWHERE
+        if ((keyboard.focusedWindow as? Dialog)?.isModal == true) return Focus.TAKEN
+        val owner = keyboard.focusOwner ?: return Focus.OTHER
         for (project in ProjectManager.getInstance().openProjects) {
             val manager = ToolWindowManager.getInstance(project)
             for (id in manager.toolWindowIdSet) {
@@ -85,10 +101,20 @@ internal class ZenKeys(private val zen: ZenMode) {
                 if (toolWindow.isVisible && SwingUtilities.isDescendingFrom(owner, toolWindow.component)) return Focus.TOOL_WINDOW
             }
         }
-        // A terminal can also sit in an editor tab.
-        val console = EditorFactory.getInstance().allEditors.any { it.contentComponent === owner && it.editorKind == EditorKind.CONSOLE }
-        return if (console) Focus.BUSY else Focus.ELSEWHERE
+        val editor = EditorFactory.getInstance().allEditors.firstOrNull { it.contentComponent === owner } ?: return Focus.OTHER
+        return when {
+            editor.editorKind == EditorKind.CONSOLE -> Focus.TAKEN
+            escapeCloses(editor) -> Focus.BUSY_EDITOR
+            else -> Focus.IDLE_EDITOR
+        }
     }
+
+    private fun escapeCloses(editor: Editor): Boolean =
+        editor.selectionModel.hasSelection() ||
+            editor.caretModel.caretCount > 1 ||
+            LookupManager.getActiveLookup(editor) != null ||
+            EditorSearchSession.get(editor) != null ||
+            editor.project?.let { TemplateManager.getInstance(it).getActiveTemplate(editor) } != null
 
     private companion object {
         /** Milliseconds between a press and its release, and up to the next press. The IDE allows the same for double ⇧. */

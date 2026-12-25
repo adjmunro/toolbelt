@@ -1,5 +1,6 @@
 package dev.toolbelt.zen
 
+import com.intellij.codeInsight.lookup.LookupManager
 import com.intellij.find.EditorSearchSession
 import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.editor.Editor
@@ -7,6 +8,7 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
+import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
 import java.awt.KeyboardFocusManager
@@ -92,6 +94,39 @@ class DoubleEscapeTest : ZenTestCase() {
         assertTrue("the two after it count", zen.isRevealed)
     }
 
+    fun `test one that goes back to a single caret`() {
+        editor.caretModel.addCaret(editor.offsetToVisualPosition(0), false)
+
+        escape()
+        assertEquals("Esc still does its job", 1, editor.caretModel.caretCount)
+        escape()
+        assertFalse(zen.isRevealed)
+        escape()
+        assertTrue("the two after it count", zen.isRevealed)
+    }
+
+    fun `test one while the completion list is open`() {
+        myFixture.completeBasic()
+        assertNotNull(myFixture.lookup)
+
+        escape()
+        // The list isn't on screen here, so Esc doesn't reach it.
+        LookupManager.getInstance(project).hideActiveLookup()
+        escape()
+        assertFalse(zen.isRevealed)
+        escape()
+        assertTrue("the two after it count", zen.isRevealed)
+    }
+
+    fun `test one that only hides a hint such as the light bulb counts`() {
+        IdeEventQueue.getInstance().addDispatcher(consumeEscape { }, testRootDisposable)
+
+        escape()
+        assertTrue(escape().isConsumed)
+
+        assertTrue(zen.isRevealed)
+    }
+
     fun `test one that closes the search bar`() {
         EditorSearchSession.start(editor, project)
 
@@ -154,14 +189,16 @@ class DoubleEscapeTest : ZenTestCase() {
         val inside = JPanel()
         toolWindow.component.add(inside)
         focusOwner = inside
-        IdeEventQueue.getInstance().addDispatcher(object : IdeEventQueue.NonLockedEventDispatcher {
-            override fun dispatch(e: java.awt.AWTEvent): Boolean {
-                if (e is KeyEvent && e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_ESCAPE && focusOwner === inside) {
-                    e.consume()
-                    onEscape()
-                }
-                return false
+        IdeEventQueue.getInstance().addDispatcher(consumeEscape { if (focusOwner === inside) onEscape() }, testRootDisposable)
+    }
+
+    private fun consumeEscape(then: () -> Unit) = object : IdeEventQueue.NonLockedEventDispatcher {
+        override fun dispatch(e: AWTEvent): Boolean {
+            if (e is KeyEvent && e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_ESCAPE) {
+                e.consume()
+                then()
             }
-        }, testRootDisposable)
+            return false
+        }
     }
 }
