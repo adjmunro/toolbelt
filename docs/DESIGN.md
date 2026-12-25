@@ -27,7 +27,7 @@ One Gradle repo, one module per feature, built into one plugin.
 | `bongocat` | Typing Bongo Cat | 10.1 |
 | `exceptions` | Csense checked exceptions | 8.1 to 8.4 |
 | `zen` | | asked for on 2026-12-25 |
-| `panel` | | asked for on 2026-12-25 |
+| `palette` | | asked for on 2026-12-25 |
 
 Rules that keep modules independent:
 
@@ -42,7 +42,7 @@ Rules that keep modules independent:
 - No network calls except the ones listed under a feature here. No telemetry.
 - Public platform API where it exists. If only an internal API works, say so in a comment that names the reason.
 - Respect dumb mode. Mark extensions `DumbAware` only if they really are.
-- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is the reveal key in zen mode, which only works while zen mode is on.
+- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is the reveal key in zen mode, double Esc, and it only works while zen mode is on.
 - Dispose listeners, highlighters and inlays with the editor or project. The plugin must load and unload without a restart where the platform allows it.
 
 ## Licences
@@ -146,43 +146,51 @@ Follow [exceptions-deep-dive.md](exceptions-deep-dive.md), sections Design to Te
 
 ## Zen mode
 
-Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reacts to the mouse. The details are **decided 2026-12-25**.
+Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reacts to the mouse. He first suggested caps lock, then chose double Esc as a toggle. The details are **decided 2026-12-25**.
 
 **What it hides**
 - The tool windows docked in the main window, the strips of tool window buttons, the main toolbar, the navigation bar and the status bar. What is left is the editors, splits included, and the macOS title bar.
 - Editor tabs stay, because they say which file you are in. A setting hides them too. Gutter and line numbers don't change.
-- Tool windows that float, have their own window or sit in the control panel stay where they are. That is the point of using the two together.
+- Tool windows that float, have their own window or sit in a palette stay where they are. That is the point of using the two together.
 
-**The reveal key**
-- Caps lock on shows the hidden tool windows and their button strips, exactly as they were. Caps lock off hides them. The light says which state you are in.
-- A setting swaps it for double Esc, which toggles, or for no key. "Show or Hide Tool Windows in Zen Mode" is also an action, so Keymap can give it any shortcut.
+**Double Esc**
+- Twice shows the hidden tool windows and their button strips, exactly as they were. Twice again hides them.
+- Each Esc still does its normal job. One that closed a popup, a completion list, a search bar or a selection doesn't count towards the pair.
+- A setting turns it off. "Show or Hide Tool Windows in Zen Mode" is also an action, so Keymap can give it any shortcut.
 - A second setting brings back the toolbar and status bar as well. Off by default.
-- Caps lock would also make everything you type into a revealed terminal or search box upper case. So while zen mode is on and caps lock is the reveal key, letters typed without ⇧ stay lower case. A setting turns that off.
-- Caps lock can change while another app has the focus, so read its real state again when an IDE window becomes active.
-- Hiding moves the focus back to the editor if it was in a tool window. Revealing leaves it alone.
+- Hiding moves the focus back to the editor if it was in a tool window. Showing leaves it alone.
 
 **Tool windows that open while hidden**
 - One that takes the focus shows, because you asked for it, as with ⌘1 or Find Usages.
-- One that opens without the focus, such as Run when you start the app, waits for the reveal key. If that can't be done without a visible flicker, let it show and say so in the README.
+- One that opens without the focus, such as Run when you start the app, waits for double Esc. If that can't be done without a visible flicker, let it show and say so in the README.
 
 **Getting in and out**
 - "Toolbelt Zen Mode" in View, Appearance and in Find Action. The IDE's own "Zen Mode" is a different thing, so the names must differ.
+- Entering always starts with the tool windows hidden.
 - Leaving puts back every setting and tool window that entering changed. That must also work after a restart, after a crash while zen mode was on, when the feature is switched off, and when the plugin is removed.
 
-## Control panel
+## Palettes
 
-Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets a window of its own and lining them up is a chore. The details are **decided 2026-12-25**.
+Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets a window of its own and lining them up is a chore. A palette is one separate window that holds several. First called the control panel, renamed the same day when he asked for more than one. The details are **decided 2026-12-25**.
 
-- One separate window per project that holds only tool windows, no editor. Tool windows sit side by side and share the space, with dividers between them. With one visible, it fills the window.
-- Get a tool window in by dragging its button or header there, as the IDE already allows between its windows, or with "Move to Control Panel" in the tool window's own menu. "Move Back to Main Window" does the reverse.
-- Tabs along the top. Each tab remembers which tool windows it shows, where they sit and their proportions. Add, rename, reorder and close tabs. Actions go to the next and previous tab.
-- The same tool window can be in several tabs. It moves when you switch, since the IDE only has one of each.
-- Opening a tool window that is only in another tab brings that tab to the front.
-- Dragging a tool window out to the main window takes it out of every tab.
-- Closing the panel sends its tool windows back to where they were in the main window, hidden, with their buttons. Opening it again restores the tabs.
-- The panel, its position and its tabs come back with the project. A project without a panel yet starts from the last one used anywhere.
+**A palette**
+- Holds only tool windows, no editor. They share the space, with dividers between them, in any arrangement of splits. With one visible, it fills the window.
+- Has tabs along the top. Each tab remembers which tool windows it shows, where they sit and their proportions. Add, rename, reorder and close tabs. Actions go to the next and previous tab.
+- There can be several in each project.
+- The same tool window can be in several tabs. It moves when you switch, since the IDE only has one of each. Opening a tool window that is only in another tab brings that tab to the front.
+
+**Snapping and splitting, with the mouse**
+- Drag any floating window onto or up against another and they become one. That covers palettes and tool windows the IDE itself floats. A preview shows where it will land: an edge puts them side by side, the middle or the tab strip adds a tab.
+- Drag a tool window out by its header, or a tab out by its label. Over nothing it becomes a palette of its own. Over another palette it joins that one. Over the main window it docks there.
+- Holding a modifier while dragging moves a window without snapping it.
+- The menu does the same things: "Move to Palette" and "Move Back to Main Window" in the tool window's own menu, and "New Palette" in the menu bar.
+
+**Nothing gets lost**
+- A tool window dragged back to the main window leaves every tab.
+- Closing a palette sends its tool windows back to where they were in the main window, hidden, with their buttons. Opening it again restores the tabs.
+- Palettes, their positions and their tabs come back with the project. A project without any starts from the last arrangement used anywhere.
 - An empty tab says how to fill it.
-- Switching the feature off or removing the plugin sends everything back to the main window. A tool window must never be lost.
+- Switching the feature off or removing the plugin sends everything back to the main window.
 
 ## Definition of done
 
@@ -190,3 +198,14 @@ Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets
 - The sandbox IDE starts with the plugin and logs no exceptions from it.
 - An independent review and a `test-quality` pass have run on each module, and real findings are fixed.
 - `README.md` says how to build, install and turn features off, and which old plugins to uninstall.
+
+## Next ideas
+
+Adam listed these on 2026-12-25, to come after zen mode and palettes. None is designed yet.
+
+- **Gradle files view.** A file browser for only the build files and `libs.versions.toml`. Each `build.gradle.kts` is labelled with its module, so you can tell them apart.
+- **Module map.** The Gradle modules and how they depend on each other, on a canvas. Clicking a module opens its build file.
+- **Vertical map.** Pick a class or function and see everything it connects to from network and storage up to the UI, on a canvas, with unrelated code left out. From a repository you'd see the screens, the network classes and the DI module. From a screen, its domain layer, data layer and DTOs.
+  - You can navigate through it, following connections from one node to the next.
+  - Opening a node goes to the exact line of that function, not just the file.
+  - To settle: how to find the connections. The IDE's own usage search knows calls and types, but dependency injection and API routes need rules for each library Adam uses.
