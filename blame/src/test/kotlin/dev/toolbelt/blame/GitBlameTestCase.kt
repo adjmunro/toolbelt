@@ -175,6 +175,8 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
             val head = runCatching { git("rev-parse", "--verify", "HEAD", dir = Path.of(repository.root.path)) }.getOrNull()
             waitFor("HEAD in the IDE", head) { repository.currentRevision }
         }
+        // Until this is done, a file that was added or changed still counts as unchanged.
+        (ChangeListManager.getInstance(project) as ChangeListManagerImpl).waitUntilRefreshed()
     }
 
     protected fun file(path: Path): VirtualFile =
