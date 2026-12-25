@@ -79,7 +79,14 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
     }
 
     override fun dispose() {
-        if (!editor.isDisposed) show(Decorations(emptyList(), emptyList()))
+        if (editor.isDisposed) return
+        // This doesn't go through show(), which needs the settings. They are gone when the plugin is unloaded.
+        EditorScrollingPositionKeeper.perform(editor, false) {
+            for (block in blocks) for (mark in block.marks) mark.highlighter.dispose()
+            editor.inlayModel.execute(blocks.size > BATCH_SIZE) { for (block in blocks) block.ghost?.let(Disposer::dispose) }
+            blocks = emptyList()
+            caretRow?.dispose()
+        }
     }
 
     /**

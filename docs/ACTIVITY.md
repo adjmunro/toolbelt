@@ -42,7 +42,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: zen | Build `zen` in its own worktree | running |
 | 2026-12-25 | agent: panel | First version, one window with six fixed slots, on `worktree-agent-af01cbecca2652672` at `83df8a6`. Worked in a real IDE. Adam then asked for several, snapped by mouse, so it is being rebuilt as `palette` with a free split tree | running |
 | 2026-12-25 | main | Adam chose double Esc over caps lock for zen mode, and asked for visual checks that don't take over his screen. `tools/offscreen/run.sh` does that: the IDE ran with no window on screen and his browser stayed in front | done |
-| 2026-12-25 | main | To fix in `diffbase`: on unload, `DiffBaseSession.dispose` asks for `DiffBaseSettings` while the class loader is closing, which logs an error. Found by the panel agent | open |
+| 2026-12-25 | main | Fixed in `diffbase`: on unload, clearing the editors asked for settings that were already gone, which logged an error. Found by the panel agent. The new test failed before the fix. 142 tests | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
