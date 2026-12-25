@@ -38,6 +38,9 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: expectactual | Review findings A1 to A7 and test gaps fixed, internal API gone. 77 tests, plus the reviewer's 9 re-run by main | merged |
 | 2026-12-25 | main | Bongo Cat: cancellation rethrown, four tests added, each checked against a planted fault. 38 tests | merged |
 | 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | done |
+| 2026-12-25 | main | Adam asked for a zen mode and a combined tool window panel. Checked that the platform allows both, wrote the design, added empty `zen` and `panel` modules | done |
+| 2026-12-25 | agent: zen | Build `zen` in its own worktree | running |
+| 2026-12-25 | agent: panel | Build `panel` in its own worktree | running |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 

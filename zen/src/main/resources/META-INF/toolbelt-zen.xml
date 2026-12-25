@@ -1,0 +1,8 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="zen"
+        displayName="Zen mode"
+        description="Only your open files. Caps lock brings the tool windows back."/>
+  </extensions>
+</idea-plugin>

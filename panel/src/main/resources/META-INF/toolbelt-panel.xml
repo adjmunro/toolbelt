@@ -1,0 +1,8 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="panel"
+        displayName="Control panel"
+        description="One separate window that holds several tool windows, with tabs for different sets."/>
+  </extensions>
+</idea-plugin>

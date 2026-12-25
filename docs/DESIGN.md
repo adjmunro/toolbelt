@@ -26,6 +26,8 @@ One Gradle repo, one module per feature, built into one plugin.
 | `mismatch` | Kotlin Mismatch Hints | 9.1 |
 | `bongocat` | Typing Bongo Cat | 10.1 |
 | `exceptions` | Csense checked exceptions | 8.1 to 8.4 |
+| `zen` | | asked for on 2026-12-25 |
+| `panel` | | asked for on 2026-12-25 |
 
 Rules that keep modules independent:
 
@@ -40,7 +42,7 @@ Rules that keep modules independent:
 - No network calls except the ones listed under a feature here. No telemetry.
 - Public platform API where it exists. If only an internal API works, say so in a comment that names the reason.
 - Respect dumb mode. Mark extensions `DumbAware` only if they really are.
-- No default keyboard shortcuts. Register actions so Keymap can assign them.
+- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is the reveal key in zen mode, which only works while zen mode is on.
 - Dispose listeners, highlighters and inlays with the editor or project. The plugin must load and unload without a restart where the platform allows it.
 
 ## Licences
@@ -141,6 +143,46 @@ Local and remote branches are both listed. Never fetch. Re-resolve moving refs w
 ## Checked exceptions
 
 Follow [exceptions-deep-dive.md](exceptions-deep-dive.md), sections Design to Tests. Deferred by Adam on 2026-11-18, brought into this build on 2026-12-24 once the dive showed the false positives share one fixable cause. **decided 2026-12-24**
+
+## Zen mode
+
+Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reacts to the mouse. The details are **decided 2026-12-25**.
+
+**What it hides**
+- The tool windows docked in the main window, the strips of tool window buttons, the main toolbar, the navigation bar and the status bar. What is left is the editors, splits included, and the macOS title bar.
+- Editor tabs stay, because they say which file you are in. A setting hides them too. Gutter and line numbers don't change.
+- Tool windows that float, have their own window or sit in the control panel stay where they are. That is the point of using the two together.
+
+**The reveal key**
+- Caps lock on shows the hidden tool windows and their button strips, exactly as they were. Caps lock off hides them. The light says which state you are in.
+- A setting swaps it for double Esc, which toggles, or for no key. "Show or Hide Tool Windows in Zen Mode" is also an action, so Keymap can give it any shortcut.
+- A second setting brings back the toolbar and status bar as well. Off by default.
+- Caps lock would also make everything you type into a revealed terminal or search box upper case. So while zen mode is on and caps lock is the reveal key, letters typed without ⇧ stay lower case. A setting turns that off.
+- Caps lock can change while another app has the focus, so read its real state again when an IDE window becomes active.
+- Hiding moves the focus back to the editor if it was in a tool window. Revealing leaves it alone.
+
+**Tool windows that open while hidden**
+- One that takes the focus shows, because you asked for it, as with ⌘1 or Find Usages.
+- One that opens without the focus, such as Run when you start the app, waits for the reveal key. If that can't be done without a visible flicker, let it show and say so in the README.
+
+**Getting in and out**
+- "Toolbelt Zen Mode" in View, Appearance and in Find Action. The IDE's own "Zen Mode" is a different thing, so the names must differ.
+- Leaving puts back every setting and tool window that entering changed. That must also work after a restart, after a crash while zen mode was on, when the feature is switched off, and when the plugin is removed.
+
+## Control panel
+
+Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets a window of its own and lining them up is a chore. The details are **decided 2026-12-25**.
+
+- One separate window per project that holds only tool windows, no editor. Tool windows sit side by side and share the space, with dividers between them. With one visible, it fills the window.
+- Get a tool window in by dragging its button or header there, as the IDE already allows between its windows, or with "Move to Control Panel" in the tool window's own menu. "Move Back to Main Window" does the reverse.
+- Tabs along the top. Each tab remembers which tool windows it shows, where they sit and their proportions. Add, rename, reorder and close tabs. Actions go to the next and previous tab.
+- The same tool window can be in several tabs. It moves when you switch, since the IDE only has one of each.
+- Opening a tool window that is only in another tab brings that tab to the front.
+- Dragging a tool window out to the main window takes it out of every tab.
+- Closing the panel sends its tool windows back to where they were in the main window, hidden, with their buttons. Opening it again restores the tabs.
+- The panel, its position and its tabs come back with the project. A project without a panel yet starts from the last one used anywhere.
+- An empty tab says how to fill it.
+- Switching the feature off or removing the plugin sends everything back to the main window. A tool window must never be lost.
 
 ## Definition of done
 

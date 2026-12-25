@@ -18,5 +18,7 @@ dependencies {
         pluginComposedModule(implementation(project(":mismatch")))
         pluginComposedModule(implementation(project(":bongocat")))
         pluginComposedModule(implementation(project(":exceptions")))
+        pluginComposedModule(implementation(project(":zen")))
+        pluginComposedModule(implementation(project(":panel")))
     }
 }
