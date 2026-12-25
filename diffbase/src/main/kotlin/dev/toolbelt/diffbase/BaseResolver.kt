@@ -11,8 +11,12 @@ sealed interface Resolution {
     data class Missing(val reason: String) : Resolution
 }
 
-/** Turns a [Base] into a commit, using only what is in the repository. It never fetches. */
-class BaseResolver(private val git: GitCli, commonDir: Path) {
+/**
+ * Turns a [Base] into a commit, using only what is in the repository. It never fetches.
+ *
+ * [tip] is where the current branch ends. During a rebase that is still the old branch, not `HEAD`.
+ */
+class BaseResolver(private val git: GitCli, commonDir: Path, private val tip: String = "HEAD") {
     private val records = StackRecords(git, commonDir)
 
     /** The branch below the current one. [reason] completes "… because …". */
@@ -23,11 +27,13 @@ class BaseResolver(private val git: GitCli, commonDir: Path) {
     /** [branch] is the current one, or null when `HEAD` is detached. */
     @RequiresBackgroundThread
     fun resolve(base: Base, branch: String?): Resolution {
-        val head = git.commit("HEAD")
+        val head = git.commit(tip)
         return when (base) {
-            Base.Uncommitted ->
-                if (head != null) Resolution.Found(head, "uncommitted", "Changes since the last commit.")
-                else Resolution.Found(GitCli.EMPTY_TREE, "uncommitted", "There are no commits yet, so everything is new.")
+            Base.Uncommitted -> {
+                val last = git.commit("HEAD")
+                if (last != null) Resolution.Found(last, "uncommitted", "Changes since the last commit.")
+                else Resolution.Found(git.emptyTree(), "uncommitted", "There are no commits yet, so everything is new.")
+            }
 
             is Base.Commit -> {
                 val commit = git.commit(base.hash) ?: return Resolution.Missing("Commit ${base.title} is not in this repository.")
@@ -54,7 +60,7 @@ class BaseResolver(private val git: GitCli, commonDir: Path) {
     }
 
     @RequiresBackgroundThread
-    fun parent(branch: String?): Parent? = git.commit("HEAD")?.let { parent(branch, it) }
+    fun parent(branch: String?): Parent? = git.commit(tip)?.let { parent(branch, it) }
 
     private fun parent(branch: String?, head: String): Parent? {
         val refs = refs()
@@ -100,7 +106,7 @@ class BaseResolver(private val git: GitCli, commonDir: Path) {
 
     /** True until the first commit on [branch]. Its log then only says where it was created. */
     private fun isUnchanged(branch: String): Boolean =
-        git.read(GitCommand.REF_LOG, "show", "--format=%H", Base.LOCAL_PREFIX + branch, "--")?.lines()?.count { it.isNotEmpty() } == 1
+        git.read(GitCommand.REF_LOG, "show", "--no-show-signature", "--format=%H", Base.LOCAL_PREFIX + branch, "--")?.lines()?.count { it.isNotEmpty() } == 1
 
     private fun distance(from: String, to: String): Int =
         git.read(GitCommand.REV_LIST, "--count", "$from..$to")?.trim()?.toIntOrNull() ?: Int.MAX_VALUE

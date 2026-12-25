@@ -20,6 +20,8 @@ class SqliteTable private constructor(private val file: ByteBuffer) {
         else -> Charsets.UTF_8
     }
 
+    private var unread = file.capacity().toLong()
+
     private fun read(table: String): List<Map<String, String?>> {
         val schema = rows(1).find { it.getOrNull(0) == "table" && it.getOrNull(1) == table } ?: return emptyList()
         val rootPage = schema[3]?.toIntOrNull() ?: return emptyList()
@@ -54,7 +56,12 @@ class SqliteTable private constructor(private val file: ByteBuffer) {
     /** A long record keeps its start in the page and the rest in a chain of overflow pages. */
     private fun payload(cell: Int): ByteBuffer {
         val input = file.duplicate().position(cell)
-        val size = varint(input).toInt()
+        val length = varint(input)
+        // Records don't share bytes, so together they are never larger than the file. A damaged length would
+        // otherwise ask for gigabytes, and running out of memory is not an exception anyone catches.
+        if (length < 0 || length > unread) throw IOException("A record of $length bytes doesn't fit in the file")
+        unread -= length
+        val size = length.toInt()
         varint(input) // the row ID
         val most = usable - 35
         val least = (usable - 12) * 32 / 255 - 23
@@ -76,18 +83,20 @@ class SqliteTable private constructor(private val file: ByteBuffer) {
     }
 
     private fun record(payload: ByteBuffer): List<String?> {
-        val headerEnd = varint(payload).toInt()
+        val headerEnd = varint(payload)
+        if (headerEnd !in 0..payload.capacity()) throw IOException("A header of $headerEnd bytes doesn't fit in its record")
         val types = ArrayList<Long>()
         while (payload.position() < headerEnd) types += varint(payload)
         return types.map { type ->
             val size = when {
-                type >= 12 -> ((type - 12) / 2).toInt()
+                type >= 12 -> (type - 12) / 2
                 type == 5L -> 6
                 type == 6L || type == 7L -> 8
-                type in 1..4 -> type.toInt()
+                type in 1..4 -> type
                 else -> 0
             }
-            val bytes = ByteArray(size).also(payload::get)
+            if (size > payload.remaining()) throw IOException("A value of $size bytes doesn't fit in its record")
+            val bytes = ByteArray(size.toInt()).also(payload::get)
             when {
                 type >= 13 && type % 2 == 1L -> String(bytes, charset)
                 type == 8L -> "0"

@@ -49,7 +49,9 @@ object ProjectTree {
     }
 
     /** The folders a node stands for, by path. Android's "java" and "res" nodes stand for several. */
-    fun folders(node: AbstractTreeNode<*>): List<String> = when (node) {
+    fun folders(node: AbstractTreeNode<*>): List<String> = foldersOnDisk(node).map { it.composed }
+
+    private fun foldersOnDisk(node: AbstractTreeNode<*>): List<String> = when (node) {
         is PsiDirectoryNode -> listOfNotNull(node.virtualFile?.path)
         is PsiFileNode, is FileGroupNode -> emptyList()
         is FolderGroupNode -> node.folders.filterNotNull().map { it.virtualFile.path }

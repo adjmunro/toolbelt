@@ -20,6 +20,10 @@ class StackRecords(private val git: GitCli, private val commonDir: Path) {
     fun graphite(branch: String): Record? = readQuietly {
         val database = commonDir.resolve(GRAPHITE_DATABASE)
         if (Files.isRegularFile(database)) {
+            // Recent changes are in the log next to it, which this reader doesn't know. An old parent is worse than none.
+            val log = commonDir.resolve("$GRAPHITE_DATABASE-wal")
+            if (Files.exists(log) && Files.size(log) > 0) throw IOException("$database has changes in a write-ahead log")
+            checkSize(database)
             val row = SqliteTable.read(Files.readAllBytes(database), "branch_metadata").find { it["branch_name"] == branch }
             record(row?.get("parent_branch_name"), row?.get("parent_branch_revision"))
         } else {
@@ -32,6 +36,7 @@ class StackRecords(private val git: GitCli, private val commonDir: Path) {
     fun ghStack(branch: String): Record? = readQuietly {
         val file = commonDir.resolve(GH_STACK_FILE)
         if (!Files.isRegularFile(file)) return@readQuietly null
+        checkSize(file)
         val stacks = parse(Files.readString(file))?.getAsJsonArray("stacks") ?: return@readQuietly null
         for (stack in stacks) {
             val branches = stack.asJsonObject.getAsJsonArray("branches").map { it.asJsonObject }
@@ -44,6 +49,11 @@ class StackRecords(private val git: GitCli, private val commonDir: Path) {
             return@readQuietly record(parent, branches[index].text("base").takeIf { below == branches.getOrNull(index - 1) })
         }
         null
+    }
+
+    /** A few hundred bytes per branch is normal. Anything this large is damaged or something else altogether. */
+    private fun checkSize(file: Path) {
+        if (Files.size(file) > MAX_SIZE) throw IOException("$file is too large")
     }
 
     private val JsonObject.isMerged: Boolean
@@ -72,5 +82,9 @@ class StackRecords(private val git: GitCli, private val commonDir: Path) {
 
         const val GRAPHITE_DATABASE: String = ".graphite_metadata.db"
         const val GH_STACK_FILE: String = "gh-stack"
+        private const val MAX_SIZE = 32L * 1024 * 1024
+
+        /** True for a file in the shared Git folder that can change what the records say. */
+        fun isRecord(name: String): Boolean = name.startsWith(GRAPHITE_DATABASE) || name == GH_STACK_FILE
     }
 }

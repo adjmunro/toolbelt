@@ -1,5 +1,6 @@
 package dev.toolbelt.diffbase
 
+import com.intellij.dvcs.repo.Repository
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ModalityState
@@ -119,7 +120,7 @@ class DiffBaseService(private val project: Project, val scope: CoroutineScope) :
     }
 
     suspend fun findParent(repository: GitRepository): BaseResolver.Parent? = withContext(Dispatchers.IO) {
-        BaseResolver(GitCli(project, repository.root), repository.commonDir).parent(repository.currentBranchName)
+        BaseResolver(GitCli(project, repository.root), repository.commonDir, repository.rebasedTip ?: "HEAD").parent(repository.currentBranchName)
     }
 
     /** Lets the tree and the widget catch up. */
@@ -144,6 +145,15 @@ class DiffBaseService(private val project: Project, val scope: CoroutineScope) :
 
 /** Where Git keeps what all worktrees of a repository share, such as branches. */
 val GitRepository.commonDir: Path get() = repositoryFiles.refsHeadsFile.toPath().parent.parent
+
+/** What is being rebased, as Git had it before the start, or null when nothing is. */
+val GitRepository.rebasedTip: String?
+    get() {
+        if (state != Repository.State.REBASING) return null
+        currentBranchName?.let { return Base.LOCAL_PREFIX + it }
+        val folders = listOf(repositoryFiles.rebaseMergeDir, repositoryFiles.rebaseApplyDir)
+        return folders.map { it.resolve("orig-head") }.find { it.isFile }?.readText()?.trim()
+    }
 
 /** Brings back the base that was in use when the project was closed. */
 class DiffBaseStartup : ProjectActivity {

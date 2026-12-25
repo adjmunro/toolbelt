@@ -16,6 +16,7 @@ import com.intellij.openapi.editor.markup.HighlighterTargetArea
 import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.Key
 import com.intellij.openapi.util.TextRange
 import java.awt.Color
 
@@ -31,11 +32,20 @@ class Decorations(val differences: List<Difference>, val ghosts: List<List<Ghost
 class EditorDecorations(private val editor: EditorEx) : Disposable {
     private data class Style(val background: Color?, val stripe: Color?, val layer: Int, val area: HighlighterTargetArea)
 
-    private data class Place(val offset: Int, val isAbove: Boolean)
+    private data class Place(val offset: Int, val isAbove: Boolean) {
+        constructor(inlay: Inlay<*>) : this(inlay.offset, inlay.placement == Inlay.Placement.ABOVE_LINE)
+    }
+
+    private class Mark(val style: Style, val highlighter: RangeHighlighter)
+
+    /** Everything that belongs to one difference. The editor moves it along with the text around it. */
+    private class Block(val marks: List<Mark>, val ghost: Inlay<GhostRenderer>?) {
+        /** Where it is now, or null for one with nothing to show. */
+        val offset: Int? get() = marks.firstOrNull()?.highlighter?.startOffset ?: ghost?.offset
+    }
 
     private var shown = Decorations(emptyList(), emptyList())
-    private var highlighters: Map<Pair<TextRange, Style>, RangeHighlighter> = emptyMap()
-    private var ghosts: List<Inlay<GhostRenderer>> = emptyList()
+    private var blocks: List<Block> = emptyList()
     private var caretRow: RangeHighlighter? = null
 
     init {
@@ -46,7 +56,7 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
             this,
         )
         editor.scrollingModel.addVisibleAreaListener(
-            VisibleAreaListener { if (it.oldRectangle?.width != it.newRectangle.width) ghosts.updateOutdated() },
+            VisibleAreaListener { if (it.oldRectangle?.width != it.newRectangle.width) updateOutdated() },
             this,
         )
     }
@@ -56,8 +66,7 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
         // Without this, ghost lines that come or go above the visible part push the code up or down.
         EditorScrollingPositionKeeper.perform(editor, false) {
             shown = decorations
-            showHighlighters()
-            showGhosts()
+            showBlocks()
             showCaretRow()
         }
     }
@@ -73,41 +82,117 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
         if (!editor.isDisposed) show(Decorations(emptyList(), emptyList()))
     }
 
-    private fun showHighlighters() {
-        val settings = DiffBaseSettings.getInstance().state
-        val newLine = style(DiffColors.NEW_LINE, LINE_LAYER, HighlighterTargetArea.LINES_IN_RANGE)
-        val changedLine = style(DiffColors.CHANGED_LINE, LINE_LAYER, HighlighterTargetArea.LINES_IN_RANGE)
-        val oldLine = style(DiffColors.OLD_LINE, LINE_LAYER, HighlighterTargetArea.EXACT_RANGE).copy(background = null)
+    /**
+     * An edit moves most blocks and changes one or two. The editor has already moved them, so each is looked
+     * up by where it is now, and only what differs is replaced. With thousands of differences, replacing all
+     * of them would block typing for most of a second.
+     */
+    private fun showBlocks() {
+        val look = Look()
+        val old = HashMap<Int, Block>()
+        val stale = ArrayList<Block>()
+        for (block in blocks) block.offset?.let { offset -> old.put(offset, block)?.let(stale::add) }
+
+        val plans = shown.differences.mapIndexed { i, difference -> plan(difference, shown.ghosts.getOrNull(i).orEmpty(), look) }
+        val next = arrayOfNulls<Block>(plans.size)
+        val missing = ArrayList<Int>()
+        plans.forEachIndexed { i, plan ->
+            val offset = plan.offset
+            val block = offset?.let(old::get)
+            if (block != null && plan.isShownBy(block)) {
+                next[i] = block
+                old -= offset
+            } else {
+                missing += i
+            }
+        }
+        stale += old.values
+        // A difference that only partly changed keeps the rest, most of all its old lines, whose height would jump.
+        val spareMarks = HashMap<Pair<TextRange, Style>, RangeHighlighter>()
+        val spareGhosts = HashMap<Place, Inlay<GhostRenderer>>()
+        for (block in stale) {
+            for (mark in block.marks) {
+                val isTaken = !mark.highlighter.isValid || spareMarks.putIfAbsent(mark.highlighter.textRange to mark.style, mark.highlighter) != null
+                if (isTaken) mark.highlighter.dispose()
+            }
+            val ghost = block.ghost ?: continue
+            if (!ghost.isValid || spareGhosts.putIfAbsent(Place(ghost), ghost) != null) Disposer.dispose(ghost)
+        }
+        editor.inlayModel.execute(missing.size > BATCH_SIZE || stale.size > BATCH_SIZE) {
+            val reused = missing.associateWith { i ->
+                val plan = plans[i]
+                spareGhosts[plan.place]?.takeIf { it.renderer.isLike(plan.ghost, look.showWords) }?.also { spareGhosts -= plan.place }
+            }
+            spareGhosts.values.forEach(Disposer::dispose)
+            for (i in missing) {
+                val plan = plans[i]
+                next[i] = Block(
+                    plan.marks.map { (range, style) -> Mark(style, spareMarks.remove(range to style) ?: add(range, style)) },
+                    reused[i] ?: if (plan.ghost.isEmpty()) null else add(plan.place, GhostRenderer(plan.ghost, look.showWords)),
+                )
+            }
+        }
+        spareMarks.values.forEach(RangeHighlighter::dispose)
+        blocks = next.map { it!! }
+        // A new font changes the measurements of the ones that stayed.
+        updateOutdated()
+    }
+
+    /** The colours and settings that apply to all blocks. */
+    private inner class Look {
+        private val settings = DiffBaseSettings.getInstance().state
+        val showWords = settings.wordHighlights
+        val newLine = lineStyle(DiffColors.NEW_LINE)
+        val changedLine = lineStyle(DiffColors.CHANGED_LINE)
         val word = style(DiffColors.CHANGED_WORD, WORD_LAYER, HighlighterTargetArea.EXACT_RANGE).copy(stripe = null)
+        val oldLine = style(DiffColors.OLD_LINE, LINE_LAYER, HighlighterTargetArea.EXACT_RANGE).copy(background = null)
+            .takeIf { settings.scrollbarMarks }
 
-        val wanted = LinkedHashSet<Pair<TextRange, Style>>()
-        for (difference in shown.differences) {
-            val lines = difference.lines
-            if (lines.isEmpty) {
-                if (settings.scrollbarMarks) wanted += editor.document.lines(lines.first, lines.first + 1) to oldLine
-                continue
+        private fun lineStyle(key: TextAttributesKey): Style =
+            style(key, LINE_LAYER, HighlighterTargetArea.LINES_IN_RANGE).let { if (settings.scrollbarMarks) it else it.copy(stripe = null) }
+    }
+
+    /** What a block should consist of. */
+    private class Plan(val marks: List<Pair<TextRange, Style>>, val ghost: List<GhostLine>, val place: Place, val showWords: Boolean) {
+        val offset: Int? = marks.firstOrNull()?.first?.startOffset ?: place.offset.takeIf { ghost.isNotEmpty() }
+
+        fun isShownBy(block: Block): Boolean {
+            if (block.marks.size != marks.size || (block.ghost == null) != ghost.isEmpty()) return false
+            for (i in marks.indices) {
+                val (range, style) = marks[i]
+                val mark = block.marks[i]
+                if (!mark.highlighter.isValid || mark.style != style || mark.highlighter.textRange != range) return false
             }
-            var start = 0
-            while (start < lines.count) {
-                val isNew = difference.styles[start].isNew
-                var end = start + 1
-                while (end < lines.count && difference.styles[end].isNew == isNew) end++
-                val range = editor.document.lines(lines.first + start, lines.first + end)
-                wanted += range to (if (isNew) newLine else changedLine).let { if (settings.scrollbarMarks) it else it.copy(stripe = null) }
-                start = end
-            }
-            if (settings.wordHighlights) difference.styles.flatMapTo(wanted) { style -> style.words.map { it to word } }
+            return block.ghost == null ||
+                block.ghost.isValid && Place(block.ghost) == place && block.ghost.renderer.isLike(ghost, showWords)
         }
+    }
 
+    private fun plan(difference: Difference, ghost: List<GhostLine>, look: Look): Plan {
+        val document = editor.document
+        val lines = difference.lines
+        val marks = ArrayList<Pair<TextRange, Style>>()
+        if (lines.isEmpty) look.oldLine?.let { marks += document.lines(lines.first, lines.first + 1) to it }
+        var start = 0
+        while (start < lines.count) {
+            val isNew = difference.styles[start].isNew
+            var end = start + 1
+            while (end < lines.count && difference.styles[end].isNew == isNew) end++
+            marks += document.lines(lines.first + start, lines.first + end) to (if (isNew) look.newLine else look.changedLine)
+            start = end
+        }
+        if (look.showWords) for (style in difference.styles) for (word in style.words) marks += word to look.word
         // A new split or colour scheme can come between an edit and its comparison.
-        wanted.removeIf { (range, _) -> range.endOffset > editor.document.textLength }
+        marks.removeIf { (range, _) -> range.endOffset > document.textLength }
+        // Lines deleted from the end of the file have no line to sit above.
+        val isAbove = lines.first < document.lineCount
+        val place = Place(if (isAbove) document.getLineStartOffset(lines.first) else document.textLength, isAbove)
+        return Plan(marks, ghost, place, look.showWords)
+    }
 
-        // An edit usually leaves most of them where they should be. Replacing those would make the editor flicker.
-        val kept = highlighters.filter { (key, highlighter) ->
-            key in wanted && highlighter.isValid && highlighter.textRange == key.first
-        }
-        for ((key, highlighter) in highlighters) if (key !in kept) highlighter.dispose()
-        highlighters = wanted.associateWith { kept[it] ?: add(it.first, it.second) }
+    private fun add(place: Place, renderer: GhostRenderer): Inlay<GhostRenderer>? {
+        val properties = InlayProperties().showAbove(place.isAbove).relatesToPrecedingText(!place.isAbove).priority(GHOST_PRIORITY)
+        return editor.inlayModel.addBlockElement(place.offset, properties, renderer)
     }
 
     private fun add(range: TextRange, style: Style): RangeHighlighter {
@@ -119,7 +204,10 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
             highlighter.isThinErrorStripeMark = true
         }
         // A line typed at the end of a new block belongs to it, even before the next comparison says so.
-        if (style.layer == LINE_LAYER) highlighter.isGreedyToRight = true
+        if (style.layer == LINE_LAYER) {
+            highlighter.isGreedyToRight = true
+            highlighter.putUserData(LINE_BACKGROUND, style.background)
+        }
         return highlighter
     }
 
@@ -128,36 +216,9 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
         return Style(attributes.backgroundColor, attributes.errorStripeColor, layer, area)
     }
 
-    private fun showGhosts() {
-        val showWords = DiffBaseSettings.getInstance().state.wordHighlights
-        val document = editor.document
-        val wanted = shown.differences.zip(shown.ghosts).filter { (_, lines) -> lines.isNotEmpty() }
-        val old = ghosts.filter { it.isValid }.groupBy { Place(it.offset, it.placement == Inlay.Placement.ABOVE_LINE) }
-        val next = ArrayList<Inlay<GhostRenderer>>()
-        val missing = ArrayList<Pair<Place, GhostRenderer>>()
-        for ((difference, lines) in wanted) {
-            // Lines deleted from the end of the file have no line to sit above.
-            val isAbove = difference.lines.first < document.lineCount
-            val place = Place(if (isAbove) document.getLineStartOffset(difference.lines.first) else document.textLength, isAbove)
-            val kept = old[place]?.find { it.renderer.lines == lines && it.renderer.showWords == showWords }
-            if (kept == null) missing += place to GhostRenderer(lines, showWords)
-            else next += kept
-        }
-        val stale = ghosts - next.toSet()
-        editor.inlayModel.execute(missing.size + stale.size > BATCH_SIZE) {
-            stale.forEach(Disposer::dispose)
-            for ((place, renderer) in missing) {
-                val properties = InlayProperties().showAbove(place.isAbove).relatesToPrecedingText(!place.isAbove).priority(GHOST_PRIORITY)
-                editor.inlayModel.addBlockElement(place.offset, properties, renderer)?.let { next += it }
-            }
-        }
-        ghosts = next
-        // A new font or scheme changes the measurements of the ones that stayed.
-        ghosts.updateOutdated()
-    }
-
-    private fun List<Inlay<GhostRenderer>>.updateOutdated() {
-        for (ghost in this) if (ghost.isValid && ghost.renderer.isOutdated(editor)) ghost.update()
+    private fun updateOutdated() {
+        val measures = GhostRenderer.measures(editor)
+        for (block in blocks) block.ghost?.let { if (it.isValid && it.renderer.isOutdated(measures)) it.update() }
     }
 
     /** The highlighted lines cover the caret's row, so this puts it back in a matching shade. */
@@ -166,11 +227,7 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
         val line = editor.caretModel.logicalPosition.line
         val range = if (line < document.lineCount) document.lines(line, line + 1) else null
         val scheme = editor.colorsScheme
-        // The highlighters have moved along with any edit since the last comparison. The differences have not.
-        val background = if (range == null || !editor.settings.isCaretRowShown) null else highlighters.entries.find { (key, highlighter) ->
-            key.second.layer == LINE_LAYER && highlighter.isValid &&
-                highlighter.startOffset <= range.startOffset && range.endOffset <= highlighter.endOffset
-        }?.key?.second?.background
+        val background = if (range == null || !editor.settings.isCaretRowShown) null else lineBackground(range)
         val color = background?.let { DiffColors.onCaretRow(it, scheme, scheme.getColor(EditorColors.CARET_ROW_COLOR)) }
         val current = caretRow
         if (current != null && current.isValid && color != null && current.textRange == range &&
@@ -181,6 +238,17 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
             range.startOffset, range.endOffset, CARET_ROW_LAYER, TextAttributes().apply { backgroundColor = color },
             HighlighterTargetArea.LINES_IN_RANGE,
         )
+    }
+
+    /** Asks the editor, which finds it at once. The differences may be from before the last edit. */
+    private fun lineBackground(line: TextRange): Color? {
+        var background: Color? = null
+        editor.markupModel.processRangeHighlightersOverlappingWith(line.startOffset, line.endOffset) { highlighter ->
+            val covers = highlighter.startOffset <= line.startOffset && line.endOffset <= highlighter.endOffset
+            if (covers) background = highlighter.getUserData(LINE_BACKGROUND)
+            background == null
+        }
+        return background
     }
 
     private fun Document.lines(first: Int, end: Int): TextRange {
@@ -198,5 +266,6 @@ class EditorDecorations(private val editor: EditorEx) : Disposable {
         /** Next to the code. Usage counts and author hints above the same line stay on top of old lines. */
         private const val GHOST_PRIORITY = 10_000
         private const val BATCH_SIZE = 50
+        private val LINE_BACKGROUND = Key.create<Color>("toolbelt.diffbase.line")
     }
 }

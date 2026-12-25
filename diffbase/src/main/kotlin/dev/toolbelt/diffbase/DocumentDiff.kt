@@ -42,15 +42,15 @@ class DocumentDiff(
     private val scope: CoroutineScope,
     private val file: VirtualFile,
     private val document: Document,
-    /** Told whether unsaved edits make the file differ from the base, or null when what is on disk decides. */
-    private val onLiveChange: (path: String, differs: Boolean?) -> Unit,
+    /** Told when [differs] changes. */
+    private val onLiveChange: () -> Unit,
 ) : Disposable {
     private sealed interface BaseText {
         data class Text(val text: String) : BaseText
 
         data object NoFile : BaseText
 
-        /** Binary or too large. */
+        /** Binary, too large or not on this machine. */
         data object Skipped : BaseText
     }
 
@@ -67,6 +67,11 @@ class DocumentDiff(
         private set
     private var decorations = Decorations(emptyList(), emptyList())
 
+    /** Whether unsaved edits make the file differ from the base, or null when what is on disk decides. */
+    var differs: Boolean? = null
+        private set
+
+    /** The file can move while it is open. */
     val path: String get() = file.path
 
     val isUnused: Boolean get() = editors.isEmpty()
@@ -127,8 +132,7 @@ class DocumentDiff(
         if (target.change == null && !isUnsaved || !settings.fits(text.length)) return nothing
         val base = when (val base = withContext(Dispatchers.IO) { base(target) }) {
             is BaseText.Text -> base.text
-            // Unknown to the base and not in the list of changes means that Git ignores the file.
-            BaseText.NoFile -> if (target.change == null) return nothing else null
+            BaseText.NoFile -> null
             BaseText.Skipped -> return nothing
         }
         val differences = coroutineToIndicator { LineDiff.compute(base, text, it) } ?: return nothing
@@ -148,10 +152,13 @@ class DocumentDiff(
     }
 
     private fun load(target: Target, path: String): BaseText {
-        val bytes = GitCli(project, target.root).content(target.commit, path) ?: return BaseText.NoFile
+        // Git ignores a file that isn't listed and that the base doesn't have. If it is listed, the base is
+        // there but a partial clone lacks it, and calling all of it new would be wrong.
+        val bytes = GitCli(project, target.root).content(target.commit, path) ?: return BaseText.Skipped
+        if (GitLfs.isPointer(bytes)) return BaseText.Skipped
         if (!DiffBaseSettings.getInstance().state.fits(bytes.size)) return BaseText.Skipped
         // With the file's own encoding, which is what the IDE's diffs and gutter markers do.
-        val text = ContentRevisionCache.getAsString(bytes, VcsUtil.getFilePath(file), null) ?: return BaseText.NoFile
+        val text = ContentRevisionCache.getAsString(bytes, VcsUtil.getFilePath(file), null) ?: return BaseText.Skipped
         if ('\u0000' in text) return BaseText.Skipped
         return BaseText.Text(StringUtilRt.convertLineSeparators(text))
     }
@@ -171,7 +178,9 @@ class DocumentDiff(
         differences = result.decorations.differences
         decorations = result.decorations
         for (view in editors.values) view.show(result.decorations)
-        onLiveChange(path, result.differs)
+        if (differs == result.differs) return
+        differs = result.differs
+        onLiveChange()
     }
 
     companion object {

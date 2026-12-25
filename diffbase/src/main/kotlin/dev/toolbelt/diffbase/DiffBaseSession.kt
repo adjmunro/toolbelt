@@ -1,6 +1,5 @@
 package dev.toolbelt.diffbase
 
-import com.intellij.dvcs.repo.Repository
 import com.intellij.dvcs.repo.VcsRepositoryManager
 import com.intellij.dvcs.repo.VcsRepositoryMappingListener
 import com.intellij.openapi.Disposable
@@ -23,15 +22,20 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.VcsException
+import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
+import com.intellij.openapi.vfs.newvfs.events.VFilePropertyChangeEvent
+import com.intellij.vcsUtil.VcsUtil
 import git4idea.commands.GitCommand
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryChangeListener
 import git4idea.repo.GitRepositoryManager
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.io.path.invariantSeparatorsPathString
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.measureTime
 import kotlinx.coroutines.CancellationException
@@ -60,9 +64,13 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         val resolution: Resolution,
         val files: List<ChangedFile>,
         val isPaused: Boolean,
+        /** Where stacking tools keep their records, for a base that depends on them. */
+        val recordFolder: String?,
     ) {
         val commit: String? get() = (resolution as? Resolution.Found)?.commit
-        val byPath: Map<String, ChangedFile> = files.associateBy { it.path }
+        private val byPath: Map<String, ChangedFile> = files.associateBy { it.path.composed }
+
+        operator fun get(path: String): ChangedFile? = byPath[path.composed]
     }
 
     private enum class Due { FILES, BASE }
@@ -70,6 +78,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
     private val store = DiffBaseStore.getInstance(project)
     private val due = ConcurrentHashMap<String, Due>()
     private val wakeUp = Channel<Unit>(Channel.CONFLATED)
+    private val indexCopy = GitIndexCopy()
     private val worker: Job
 
     @Volatile private var hurry = true
@@ -83,7 +92,6 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
 
     // EDT only.
     private val documents = HashMap<Document, DocumentDiff>()
-    private val liveChanges = HashMap<String, Boolean>()
 
     val isSettled: Boolean get() = due.isEmpty() && !isWorking && documents.values.all { it.isSettled }
 
@@ -112,7 +120,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
             },
             this,
         )
-        worker = scope.launch(Dispatchers.IO) { work() }
+        worker = scope.launch(Dispatchers.IO) { indexCopy.use { work() } }
         editors.allEditors.forEach(::editorOpened)
         requestAll()
     }
@@ -168,13 +176,43 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
     }
 
     private fun filesChanged(events: List<VFileEvent>) {
-        val waiting = roots.keys.filterTo(HashSet()) { !due.containsKey(it) }
+        val roots = roots
+        // Changing a parent with "gt track" touches nothing else in the repository.
+        val folders = roots.values.filter { it.recordFolder != null }
         for (event in events) {
+            if (folders.isEmpty()) break
+            if (!StackRecords.isRecord(event.path.substringAfterLast('/'))) continue
+            folders.filter { it.recordFolder == event.path.substringBeforeLast('/') }.forEach { request(it.root.path, Due.BASE) }
+        }
+
+        val waiting = roots.keys.filterTo(HashSet()) { !due.containsKey(it) }
+        val ignored = IgnoredFiles(project)
+        for (path in events.asSequence().flatMap(::paths)) {
             if (waiting.isEmpty()) return
-            val root = roots.keys.filter { event.path.startsWith("$it/") }.maxByOrNull { it.length } ?: continue
-            if (event.path.startsWith("$root/.git/") || !waiting.remove(root)) continue
+            val root = roots.keys.filter { path.startsWith("$it/") }.maxByOrNull { it.length } ?: continue
+            // A build writes thousands of files that Git ignores.
+            if (root !in waiting || path.startsWith("$root/.git/") || path in ignored) continue
+            waiting -= root
             request(root, Due.FILES)
         }
+    }
+
+    /** A move or a rename changes two places, which can be in different roots. */
+    private fun paths(event: VFileEvent): Sequence<String> = when {
+        event is VFileMoveEvent -> sequenceOf(event.oldPath, event.newPath)
+        event is VFilePropertyChangeEvent && event.isRename -> sequenceOf(event.oldPath, event.newPath)
+        else -> sequenceOf(event.path)
+    }
+
+    /** What the IDE knows about ignored files. It may lag behind, and then Git runs once more than needed. */
+    private class IgnoredFiles(project: Project) {
+        private val changes = ChangeListManager.getInstance(project)
+        private val folders = HashMap<String, Boolean>()
+
+        operator fun contains(path: String): Boolean =
+            folders.getOrPut(path.substringBeforeLast('/')) { isIgnored(path.substringBeforeLast('/'), true) } || isIgnored(path, false)
+
+        private fun isIgnored(path: String, isFolder: Boolean) = changes.isIgnoredFile(VcsUtil.getFilePath(path, isFolder))
     }
 
     // The background worker
@@ -223,22 +261,25 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         if (branch != null) followRename(repository, git, branch)
         val base = store.active(root.path, branch) ?: return null
         val isSameBase = previous != null && previous.base == base && previous.branch == branch
-        // Git moves HEAD for every commit it replays. A base that jumps along with it helps nobody, so the
-        // last good one stays until the rebase is over.
-        val isPaused = repository.state == Repository.State.REBASING && isSameBase && previous.commit != null
-        val resolution = if (isSameBase && (isPaused || what == Due.FILES)) previous.resolution
-        else BaseResolver(git, repository.commonDir).resolve(base, branch)
-        val files = when (resolution) {
-            is Resolution.Missing -> emptyList()
-            is Resolution.Found -> try {
-                ChangedFiles.load(git, resolution.commit)
-            } catch (e: VcsException) {
-                // Another Git command may hold a lock, and its end brings the next event.
-                LOG.info("Can't list the changes in ${root.path}", e)
-                previous?.takeIf { it.commit == resolution.commit }?.files.orEmpty()
-            }
+        // Git moves HEAD for every commit it replays. A base that jumps along with it helps nobody. The branch
+        // itself stays where it was until the rebase is over, and so does what is worked out from there.
+        val tip = repository.rebasedTip
+        val dependsOnTip = base == Base.StackParent || base is Base.Branch && base.mode == Base.Mode.FORK
+        val isPaused = tip != null && dependsOnTip
+        val canKeep = isSameBase && what == Due.FILES && previous.commit != null && previous.isPaused == isPaused
+        val resolution = if (canKeep) previous.resolution
+        else BaseResolver(git, repository.commonDir, tip ?: "HEAD").resolve(base, branch)
+        val recordFolder = if (base == Base.StackParent) repository.commonDir.invariantSeparatorsPathString else null
+        fun result(resolution: Resolution, files: List<ChangedFile>) = Root(root, branch, base, resolution, files, isPaused, recordFolder)
+        if (resolution !is Resolution.Found) return result(resolution, emptyList())
+        return try {
+            result(resolution, ChangedFiles.load(git, resolution.commit, indexCopy))
+        } catch (e: VcsException) {
+            LOG.info("Can't list the changes in ${root.path}", e)
+            // The last list is better than none. Without one, "0 files" would be a lie.
+            if (previous?.commit == resolution.commit) result(resolution, previous.files)
+            else result(Resolution.Missing("Git could not compare the files with ${resolution.label}."), emptyList())
         }
-        return Root(root, branch, base, resolution, files, isPaused)
     }
 
     /**
@@ -251,7 +292,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         if (branch in remembered) return
         val gone = remembered - repository.branches.localBranches.mapTo(HashSet()) { it.name } - ""
         if (gone.isEmpty()) return
-        val log = git.read(GitCommand.REF_LOG, "show", "--format=%gs", Base.LOCAL_PREFIX + branch, "--") ?: return
+        val log = git.read(GitCommand.REF_LOG, "show", "--no-show-signature", "--format=%gs", Base.LOCAL_PREFIX + branch, "--") ?: return
         val from = log.lineSequence().mapNotNull { RENAMED.find(it)?.groupValues?.get(1) }.find { it in gone } ?: return
         store.rename(root, from, branch)
     }
@@ -269,11 +310,13 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
 
     /** True if there was something new for the tree. */
     private fun showChanges(): Boolean {
+        val live = documents.values.mapNotNull { diff -> diff.differs?.let { diff.path to it } }.toMap()
         val entries = roots.values.flatMap { state ->
             val commit = state.commit ?: return@flatMap emptyList()
-            val listed = state.files.filter { liveChanges["${state.root.path}/${it.path}"] != false }
-            val edited = liveChanges.filterValues { it }.keys.filter { rootOf(it) == state }
-                .map { it.removePrefix("${state.root.path}/") }.filter { it !in state.byPath }
+            val reverted = live.filterValues { !it }.keys.mapTo(HashSet()) { it.composed }
+            val listed = if (reverted.isEmpty()) state.files else state.files.filter { "${state.root.path}/${it.path}".composed !in reverted }
+            val edited = live.filterValues { it }.keys.filter { rootOf(it) == state }
+                .map { it.removePrefix("${state.root.path}/") }.filter { state[it] == null }
                 .map { ChangedFile(it, FileState.CHANGED, it) }
             (listed + edited).map { TreeChanges.Entry(state.root.path, commit, it) }
         }
@@ -294,7 +337,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
     private fun target(file: VirtualFile): Target? {
         val state = rootOf(file.path) ?: return null
         val path = file.path.removePrefix("${state.root.path}/")
-        return Target(state.root, state.commit ?: return null, path, state.byPath[path])
+        return Target(state.root, state.commit ?: return null, path, state[path])
     }
 
     private fun editorOpened(editor: Editor) {
@@ -302,7 +345,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         val document = editor.document
         val file = FileDocumentManager.getInstance().getFile(document)?.takeIf { it.isInLocalFileSystem } ?: return
         val diff = documents.getOrPut(document) {
-            DocumentDiff(project, scope, file, document, ::liveChanged).also { it.compareWith(target(file)) }
+            DocumentDiff(project, scope, file, document, ::showChanges).also { it.compareWith(target(file)) }
         }
         diff.add(editor)
     }
@@ -313,13 +356,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         if (!diff.isUnused) return
         documents -= editor.document
         Disposer.dispose(diff)
-        liveChanged(diff.path, null)
-    }
-
-    private fun liveChanged(path: String, differs: Boolean?) {
-        if (liveChanges[path] == differs) return
-        if (differs == null) liveChanges -= path else liveChanges[path] = differs
-        showChanges()
+        if (diff.differs != null) showChanges()
     }
 
     companion object {

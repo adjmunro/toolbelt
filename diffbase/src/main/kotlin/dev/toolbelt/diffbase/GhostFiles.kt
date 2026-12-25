@@ -11,11 +11,13 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileTypes.FileType
 import com.intellij.openapi.fileTypes.FileTypeManager
+import com.intellij.openapi.fileTypes.PlainTextFileType
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtilRt
 import com.intellij.openapi.vcs.impl.ContentRevisionCache
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.StatusBar
 import com.intellij.testFramework.BinaryLightVirtualFile
 import com.intellij.testFramework.LightVirtualFile
 import com.intellij.vcsUtil.VcsUtil
@@ -110,8 +112,11 @@ object BaseVersion {
     /** Shows a file as the base has it, read-only. */
     fun open(project: Project, entry: TreeChanges.Entry, requestFocus: Boolean) {
         DiffBaseService.getInstance(project).scope.launch(Dispatchers.IO) {
-            val file = load(project, entry) ?: return@launch
-            withContext(Dispatchers.EDT) { FileEditorManager.getInstance(project).openFile(file, requestFocus) }
+            val file = load(project, entry)
+            withContext(Dispatchers.EDT) {
+                if (file != null) FileEditorManager.getInstance(project).openFile(file, requestFocus)
+                else StatusBar.Info.set("The old version of ${entry.path.substringAfterLast('/')} is not on this machine", project)
+            }
         }
     }
 
@@ -121,6 +126,8 @@ object BaseVersion {
         val bytes = GitCli(project, root).content(entry.commit, path) ?: return null
         val name = path.substringAfterLast('/')
         val type = FileTypeManager.getInstance().getFileTypeByFileName(name)
+        // The real file is on a server. The pointer at least says how large it is.
+        if (GitLfs.isPointer(bytes)) return BaseVersionFile(entry, name, PlainTextFileType.INSTANCE, bytes.decodeToString())
         if (type.isBinary) return BinaryLightVirtualFile(name, type, bytes).apply { isWritable = false }
         val text = ContentRevisionCache.getAsString(bytes, VcsUtil.getFilePath(entry.path, false), null).orEmpty()
         return BaseVersionFile(entry, name, type, StringUtilRt.convertLineSeparators(text))

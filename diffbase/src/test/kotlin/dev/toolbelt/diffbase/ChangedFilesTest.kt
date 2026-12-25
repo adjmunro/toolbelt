@@ -3,7 +3,7 @@ package dev.toolbelt.diffbase
 /** The list of changed files, from real Git output. */
 class ChangedFilesTest : GitTestCase() {
     private fun load(commit: String): List<String> = inBackground {
-        ChangedFiles.load(GitCli(project, file(repo.path)), commit)
+        GitIndexCopy().use { copies -> ChangedFiles.load(GitCli(project, file(repo.path)), commit, copies) }
     }.map { file -> "${file.state} ${file.path}" + (file.basePath?.takeIf { it != file.path }?.let { " from $it" } ?: "") }.sorted()
 
     fun `test every kind of change since a commit, committed or not`() {

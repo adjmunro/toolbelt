@@ -67,7 +67,9 @@ class GhostRenderer(val lines: List<GhostLine>, val showWords: Boolean) : Editor
     override fun calcHeightInPixels(inlay: Inlay<*>): Int = layout(inlay.editor).rows.size * inlay.editor.lineHeight
 
     /** True when a resized or zoomed editor needs these lines measured again. */
-    fun isOutdated(editor: Editor): Boolean = layout?.let { it.key != LayoutKey.of(editor) } ?: false
+    fun isOutdated(measures: Any): Boolean = layout?.let { it.key != measures } ?: false
+
+    fun isLike(lines: List<GhostLine>, showWords: Boolean): Boolean = this.showWords == showWords && this.lines == lines
 
     override fun paint(inlay: Inlay<*>, g: Graphics2D, targetRegion: Rectangle2D, textAttributes: TextAttributes) {
         val editor = inlay.editor
@@ -195,6 +197,9 @@ class GhostRenderer(val lines: List<GhostLine>, val showWords: Boolean) : Editor
     }
 
     companion object {
+        /** What the layout depends on in [editor] now, to ask many renderers whether they are outdated. */
+        fun measures(editor: Editor): Any = LayoutKey.of(editor)
+
         private fun font(text: String, attributes: TextAttributes?, scheme: EditorColorsScheme): Font =
             UIUtil.getFontWithFallbackIfNeeded(scheme.getFont(EditorFontType.forJavaStyle(attributes?.fontType ?: Font.PLAIN)), text)
 
