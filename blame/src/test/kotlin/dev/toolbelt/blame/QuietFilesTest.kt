@@ -1,9 +1,16 @@
 package dev.toolbelt.blame
 
+import com.intellij.openapi.application.Experiments
+import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.vcs.impl.LineStatusTrackerManager
+import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
 import java.nio.file.Files
 import java.nio.file.Path
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 /** Files that are awkward to blame. Either the right answer or silence, never an error. */
 class QuietFilesTest : GitBlameTestCase() {
@@ -171,17 +178,87 @@ class QuietFilesTest : GitBlameTestCase() {
         assertNoNotifications()
     }
 
-    fun `test a file too large to load fully is not blamed`() {
+    fun `test the preview of a file too large to load is not blamed`() {
         write("huge.txt", "0123456789abcde\n".repeat(1_600_000))
         commit("Add a huge file")
         openProject()
+        // With this on, such files open in a viewer that is not a text editor.
+        val viewer = "new.large.text.file.viewer"
+        val before = Experiments.getInstance().isFeatureEnabled(viewer)
+        Experiments.getInstance().setFeatureEnabled(viewer, false)
+        try {
+            val editor = open("huge.txt")
+            assertTrue(runInEdtAndGet { FileDocumentManager.getInstance().isPartialPreviewOfALargeFile(editor.document) })
+            letEverythingSettle()
 
-        runInEdtAndWait { FileEditorManager.getInstance(project).openFile(file(repo.resolve("huge.txt")), true) }
+            assertNull(editor.inlineBlame())
+            assertEquals(0, blameRuns())
+            assertNoNotifications()
+        } finally {
+            Experiments.getInstance().setFeatureEnabled(viewer, before)
+        }
+    }
+
+    fun `test a file added again after it was deleted is not blamed on the deletion`() {
+        write("a.txt", "one\n")
+        write("b.txt", "one\n")
+        commit("Add the files")
+        git("rm", "-q", "a.txt")
+        commit("Delete a")
+        write("a.txt", "again\n")
+        git("add", "a.txt")
+        openProject()
+
+        val editor = open("a.txt")
         letEverythingSettle()
 
+        assertNull(editor.inlineBlame())
+        assertEquals("git blame would only fail", 0, blameRuns())
+    }
+
+    fun `test old Mac line breaks, which git does not count, show nothing rather than the wrong commit`() {
+        // Four lines in the editor, two in git.
+        write("a.txt", "one\rtwo\nthree\n")
+        commit("Add the file")
+        write("a.txt", "one\rtwo\nTHREE\n")
+        commit("Change three", author = "Grace")
+        openProject()
+        val editor = open("a.txt", line = 1)
+        fun blame() = runInEdtAndGet { project.service<BlameAnnotations>().blame(editor.document, 1) }
+        waitFor("loaded", true) { blame() != LineBlame.NotLoaded }
+        assertEquals(LineBlame.NotReady, blame())
+
+        // An edit makes the IDE load HEAD's text, and the lines then go through the change tracker.
+        editor.type(runInEdtAndGet { editor.document.textLength }, "four")
+        waitFor("HEAD's text is loaded", true) {
+            runInEdtAndGet { LineStatusTrackerManager.getInstance(project).getLineStatusTracker(editor.document)?.isOperational() }
+        }
+        assertEquals(LineBlame.NotReady, blame())
+        refreshNow()
+        assertNull(editor.inlineBlame())
         assertNull(statusText())
-        assertEquals(0, blameRuns())
-        assertNoNotifications()
+    }
+
+    fun `test a failure is tried again after a minute`() {
+        write("a.txt", "one\ntwo\nthree\n")
+        commit("Add the file")
+        openProject()
+        val clock = TestTimeSource()
+        project.service<BlameAnnotations>().clock = clock
+        breakGitBlame()
+        val editor = open("a.txt")
+        letEverythingSettle()
+        assertEquals(1, blameRuns())
+        repairGitBlame()
+
+        clock += 59.seconds
+        editor.moveTo(1)
+        letEverythingSettle()
+        assertEquals("too soon", 1, blameRuns())
+
+        clock += 2.seconds
+        editor.moveTo(2)
+        waitForBlame(editor, "Ada, just now · Add the file")
     }
 
     fun `test git failing is quiet and not repeated on every caret move`() {
@@ -194,7 +271,7 @@ class QuietFilesTest : GitBlameTestCase() {
         letEverythingSettle()
         repeat(3) {
             editor.moveTo(it)
-            Thread.sleep(300)
+            letEverythingSettle()
         }
 
         assertNull(editor.inlineBlame())

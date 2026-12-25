@@ -1,14 +1,20 @@
 package dev.toolbelt.blame
 
 import com.intellij.ide.IdeEventQueue
+import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.testFramework.runInEdtAndWait
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.event.WindowEvent
+import java.util.Collections
 import javax.swing.JLabel
 import javax.swing.JWindow
 
@@ -16,6 +22,9 @@ import javax.swing.JWindow
 class OptionKeyTest : GitBlameTestCase() {
     private lateinit var editor: Editor
     private lateinit var absolute: String
+    private val recorder = CoroutineScope(Dispatchers.Unconfined)
+    /** Every value, even one that lasted no time at all, because an unconfined collector runs inside the change. */
+    private val held = Collections.synchronizedList(mutableListOf<Boolean>())
     private val relative = "Ada, 3 weeks ago · Add the file"
 
     override fun setUp() {
@@ -25,11 +34,13 @@ class OptionKeyTest : GitBlameTestCase() {
         openProject()
         editor = open("a.txt")
         waitForBlame(editor, relative)
+        recorder.launch { service<OptionKey>().held.collect { held += it } }
         absolute = "Ada, ${BlameText.absolute((shownBlame() as LineBlame.Committed).date)} · Add the file"
     }
 
     override fun tearDown() {
         try {
+            recorder.cancel()
             if (::editor.isInitialized) send(altUp())
         } finally {
             super.tearDown()
@@ -65,6 +76,7 @@ class OptionKeyTest : GitBlameTestCase() {
         assertStaysRelative()
         send(altUp())
         assertStaysRelative()
+        assertEquals(listOf(false), held)
     }
 
     fun `test a shortcut after a long hold swaps back`() {
@@ -126,12 +138,13 @@ class OptionKeyTest : GitBlameTestCase() {
         assertEquals(listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED), seen)
     }
 
+    /** Waits longer than the hold delay, after which a wrongly counted press would have shown. */
     private fun assertStaysRelative() {
-        val end = System.nanoTime() + 3 * OptionKey.HOLD_DELAY.inWholeNanoseconds
-        while (System.nanoTime() < end) {
-            assertEquals(relative, statusText())
-            Thread.sleep(10)
-        }
+        val before = held.size
+        Thread.sleep(2 * OptionKey.HOLD_DELAY.inWholeMilliseconds)
+        assertEquals(before, held.size)
+        assertFalse(held.last())
+        assertEquals(relative, statusText())
     }
 
     private fun send(event: (Component) -> AWTEvent) = runInEdtAndWait {

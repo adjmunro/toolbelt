@@ -1,5 +1,7 @@
 package dev.toolbelt.blame
 
+import com.intellij.configurationStore.deserialize
+import com.intellij.configurationStore.serialize
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.options.Configurable
@@ -105,6 +107,25 @@ class BlameSwitchesTest : GitBlameTestCase() {
                 page.disposeUIResources()
             }
         }
+    }
+
+    fun `test every setting survives being saved and loaded`() {
+        val changed = BlameSettings.Data(
+            inline = false,
+            relativeDates = false,
+            showAuthor = false,
+            showDate = false,
+            showMessage = false,
+            maxMessageLength = 20,
+        )
+        for (field in BlameSettings.Data::class.java.declaredFields) {
+            field.isAccessible = true
+            assertFalse("${field.name} needs a changed value here", field.get(changed) == field.get(BlameSettings.Data()))
+        }
+
+        val xml = checkNotNull(serialize(changed))
+
+        assertEquals(changed, xml.deserialize(BlameSettings.Data::class.java))
     }
 
     fun `test the settings page and the status bar menu share one switch`() {

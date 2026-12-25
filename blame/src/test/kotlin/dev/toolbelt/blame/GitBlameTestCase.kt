@@ -8,6 +8,7 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.ComponentManagerEx
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorMouseHoverPopupManager
@@ -22,20 +23,22 @@ import com.intellij.openapi.vcs.VcsDirectoryMapping
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.ChangeListManagerImpl
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
+import com.intellij.openapi.vcs.impl.LineStatusTrackerManager
 import com.intellij.openapi.vcs.impl.ProjectLevelVcsManagerImpl
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess
 import com.intellij.platform.util.coroutines.childScope
-import com.intellij.openapi.components.ComponentManagerEx
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.replaceService
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
+import com.intellij.vfs.AsyncVfsEventsPostProcessorImpl
 import dev.toolbelt.core.ToolbeltSettings
 import git4idea.config.GitVcsApplicationSettings
+import git4idea.repo.GitRepositoryManager
 import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
@@ -52,6 +55,7 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
     protected lateinit var repo: Path
     private lateinit var gitLog: Path
     private lateinit var wrapper: Path
+    private lateinit var gate: Path
     private lateinit var editors: FileEditorManagerImpl
     private val notifications = mutableListOf<Notification>()
 
@@ -64,7 +68,8 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
         repo = Files.createDirectory(temp.resolve("repo"))
         gitLog = Files.createFile(temp.resolve("git.log"))
         wrapper = temp.resolve("git")
-        wrapper.writeText("#!/bin/sh\necho \" \$* \" >> '$gitLog'\nexec git \"\$@\"\n")
+        gate = temp.resolve("gate")
+        repairGitBlame()
         wrapper.toFile().setExecutable(true)
         GitVcsApplicationSettings.getInstance().setPathToGit(wrapper.toString())
 
@@ -91,7 +96,9 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
         // The platform clears the fields of a test during its own tear-down.
         val temp = if (::repo.isInitialized) repo.parent else null
         try {
-            runInEdtAndWait { editors.closeAllFiles()
+            releaseGitBlame()
+            runInEdtAndWait {
+                editors.closeAllFiles()
                 Disposer.dispose(editors)
             }
             ToolbeltSettings.getInstance().setEnabled(BlameFeature.id, true)
@@ -157,6 +164,12 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
     protected fun syncWithDisk() {
         VfsUtil.markDirtyAndRefresh(false, true, true, file(repo))
         VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+        AsyncVfsEventsPostProcessorImpl.waitEventsProcessed()
+        for (repository in GitRepositoryManager.getInstance(project).repositories) {
+            // HEAD is not a revision before the first commit.
+            val head = runCatching { git("rev-parse", "--verify", "HEAD", dir = Path.of(repository.root.path)) }.getOrNull()
+            waitFor("HEAD in the IDE", head) { repository.currentRevision }
+        }
     }
 
     protected fun file(path: Path): VirtualFile =
@@ -209,7 +222,19 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
     /** Makes `git blame` fail inside the IDE. Everything else still works. */
     protected fun breakGitBlame() = onGitBlame("echo 'fatal: broken' >&2; exit 128")
 
-    protected fun slowGitBlameDown() = onGitBlame("sleep 2")
+    /** Makes `git blame` wait inside the IDE until [releaseGitBlame]. */
+    protected fun holdGitBlame() = onGitBlame("while [ ! -e '$gate' ]; do sleep 0.02; done")
+
+    protected fun releaseGitBlame() {
+        if (!Files.exists(gate)) Files.createFile(gate)
+    }
+
+    protected fun repairGitBlame() = wrapper.writeText(PLAIN_GIT.replace("LOG", gitLog.toString()))
+
+    /** Goes through the whole update now, on the EDT, instead of after the caret's pause. */
+    protected fun refreshNow() = runInEdtAndWait {
+        BlameSettings.getInstance().change { it.copy(maxMessageLength = it.maxMessageLength + 1) }
+    }
 
     private fun onGitBlame(command: String) =
         wrapper.writeText(wrapper.readText().replace("exec git", "case \" $* \" in *' blame '*) $command;; esac\nexec git"))
@@ -222,11 +247,21 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
         assertEquals(what, expected, actual())
     }
 
-    /** Long enough for the caret pause, a Git process and the retries, so that a wrong text would have appeared. */
+    /** Waits until no more changes can come, so that a wrong text would have appeared. */
     protected fun letEverythingSettle() {
-        Thread.sleep(1500)
-        runInEdtAndWait { }
+        // Twice, because each of these can set off one before it.
+        repeat(2) {
+            AsyncVfsEventsPostProcessorImpl.waitEventsProcessed()
+            (ChangeListManager.getInstance(project) as ChangeListManagerImpl).waitUntilRefreshed()
+            LineStatusTrackerManager.getInstanceImpl(project).waitUntilBaseContentsLoaded()
+            runInEdtAndWait { }
+            waitFor("blame still pending", false) { project.service<BlameController>().isPending }
+        }
     }
 
     protected fun assertNoNotifications() = assertEmpty(notifications.map { "${it.title}: ${it.content}" })
+
+    private companion object {
+        const val PLAIN_GIT = "#!/bin/sh\necho \" \$* \" >> 'LOG'\nexec git \"\$@\"\n"
+    }
 }
