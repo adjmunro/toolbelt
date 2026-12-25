@@ -409,7 +409,7 @@ internal class Palettes(private val project: Project) : Disposable {
         val wantsFocus = absorbed.opened?.let(tools::wantsFocus) == true
         state = absorbed.state
         settle()
-        if (wantsFocus) tools.activate(absorbed.opened!!)
+        if (wantsFocus) tools.activate(absorbed.opened)
     }
 
     private fun whatChanged(tools: ToolWindows): Change {

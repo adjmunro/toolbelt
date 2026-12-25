@@ -365,7 +365,7 @@ class DraggingTest : PaletteTestCase() {
         flush()
         layoutMain()
         assertEquals(place, where("Gradle"))
-        val got = (decorator("Gradle") as JComponent).boundsOnScreen()
+        val got = decorator("Gradle").boundsOnScreen()
         // The divider between two that share a side takes a pixel.
         assertTrue("$promised, not $got", promised!!.contains(got) && promised.width - got.width <= 1 && promised.height - got.height <= 1)
         beside?.let { assertTrue(manager.getToolWindow(it)!!.isVisible) }

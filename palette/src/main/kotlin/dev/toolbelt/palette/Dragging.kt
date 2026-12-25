@@ -234,7 +234,7 @@ internal class Dragging(private val palettes: Palettes) {
         }
         for (id in palettes.toolWindowIds) {
             val toolWindow = palettes.toolWindow(id)?.takeIf { it.isVisible && it.floats } ?: continue
-            val component = toolWindow.decoratorComponent as? JComponent ?: continue
+            val component = toolWindow.decoratorComponent ?: continue
             val window = ComponentUtil.getWindow(component)?.takeIf { it !== except && it.canBeSeen } ?: continue
             val area = component.boundsOnScreen()
             found += Site(Site.Window.OfToolWindow(id), window.bounds, content = area, cells = mapOf(id to area)) to window
