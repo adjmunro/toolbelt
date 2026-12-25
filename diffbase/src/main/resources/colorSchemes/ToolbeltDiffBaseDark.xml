@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<list>
+  <option name="TOOLBELT_DIFF_BASE_NEW_LINE">
+    <value>
+      <option name="BACKGROUND" value="213A29"/>
+      <option name="ERROR_STRIPE_COLOR" value="4C9A63"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_DIFF_BASE_CHANGED_LINE">
+    <value>
+      <option name="BACKGROUND" value="1F2E25"/>
+      <option name="ERROR_STRIPE_COLOR" value="3F7A50"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_DIFF_BASE_CHANGED_WORD">
+    <value>
+      <option name="BACKGROUND" value="2A4F36"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_DIFF_BASE_OLD_LINE">
+    <value>
+      <option name="BACKGROUND" value="3A2427"/>
+      <option name="ERROR_STRIPE_COLOR" value="A8505A"/>
+    </value>
+  </option>
+  <option name="TOOLBELT_DIFF_BASE_OLD_WORD">
+    <value>
+      <option name="BACKGROUND" value="5C2B31"/>
+    </value>
+  </option>
+</list>
