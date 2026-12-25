@@ -316,6 +316,17 @@ class ActualCreatorTest : KmpTestCase() {
         assertNoErrorsIn(file, "core/jvmMain/a/A.jvm.kt", "core/androidMain/a/A.android.kt")
     }
 
+    fun `test a class of the shared package is written in full where an import hides it`() {
+        val file = addFile("core/jvmCommonMain/a/A.kt", "package a\nclass Date\nexpect fun new(d: Date)")
+        addFile("core/jvmMain/a/A.jvm.kt", "package a\n\nimport java.sql.Date\n")
+
+        create(file, "new")
+
+        assertTrue("fun new(d: a.Date)" in textOf("core/jvmMain/a/A.jvm.kt"))
+        assertTrue("fun new(d: Date)" in textOf("core/androidMain/a/A.android.kt"))
+        assertNoErrorsIn(file, "core/jvmMain/a/A.jvm.kt")
+    }
+
     fun `test a class of the target's own package does not replace one of Kotlin's`() {
         addFile("core/jvmMain/a/Result.kt", "package a\nclass Result<T>")
         val file = addFile("core/jvmCommonMain/a/A.kt", "package a\nexpect fun ask(): Result<Int>")

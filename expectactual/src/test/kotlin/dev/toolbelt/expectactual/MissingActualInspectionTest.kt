@@ -2,8 +2,8 @@ package dev.toolbelt.expectactual
 
 import com.intellij.codeInsight.daemon.impl.HighlightInfo
 import com.intellij.codeInsight.intention.IntentionAction
+import com.intellij.codeInsight.intention.impl.preview.IntentionPreviewDiffResult
 import com.intellij.codeInsight.intention.impl.preview.IntentionPreviewPopupUpdateProcessor
-import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
 import com.intellij.codeInspection.InspectionEngine
 import com.intellij.codeInspection.InspectionManager
 import com.intellij.codeInspection.ex.LocalInspectionToolWrapper
@@ -51,7 +51,8 @@ class MissingActualInspectionTest : KmpTestCase() {
 
         val preview = runReadActionBlocking { IntentionPreviewPopupUpdateProcessor.getPreviewInfo(project, fix, myFixture.file, myFixture.editor) }
 
-        assertEquals("shared/src/iosArm64Main/kotlin/a/A.iosArm64.kt", (preview as IntentionPreviewInfo.CustomDiff).fileName()?.removePrefix("/"))
+        val header = (preview as IntentionPreviewDiffResult).diffs.first().fileText
+        assertTrue(header, "shared/src/iosArm64Main/kotlin/a/A.iosArm64.kt" in header)
     }
 
     fun `test Inspect Code reports it only when the IDE's own inspection is off`() {

@@ -20,7 +20,6 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
 import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaType
-import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.idea.facet.KotlinFacetModificationTracker
 import org.jetbrains.kotlin.idea.stubindex.KotlinFullClassNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
@@ -203,10 +202,10 @@ private fun KaSession.mayStandFor(found: KaCallableSymbol, expected: KaCallableS
         found.valueParameters.zip(expected.valueParameters).all { (a, b) -> mayBeSame(a.returnType, b.returnType) }
 }
 
-/** Compares plain classes only. A type parameter, a Java type or an expect class can turn out to be the other one. */
+/** Compares plain classes only. A type parameter or a Java type can turn out to be the other one. */
 private fun KaSession.mayBeSame(found: KaType, expected: KaType): Boolean {
     val a = found.fullyExpandedType as? KaClassType ?: return true
     val b = expected.fullyExpandedType as? KaClassType ?: return true
-    if (a.classId == b.classId) return a.isMarkedNullable == b.isMarkedNullable
-    return (b.symbol as? KaClassSymbol)?.isExpect == true
+    // Seen from the actual's source set, an expect class is already the class that stands for it.
+    return a.classId == b.classId && a.isMarkedNullable == b.isMarkedNullable
 }
