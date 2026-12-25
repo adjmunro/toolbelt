@@ -42,6 +42,9 @@ internal class Dragging(private val palettes: Palettes) {
     /** Tests have no mouse. */
     var systemPointer: () -> Pointer? = Pointer::ofSystem
 
+    /** Tests must not open windows. */
+    var makeLabel: (String) -> DragLabel? = ::DragLabel
+
     /** Windows from the one used last to the one used first. The nearest thing to knowing which one is on top. */
     private val order = ArrayList<Window>()
 
@@ -279,7 +282,7 @@ internal class Dragging(private val palettes: Palettes) {
         cargo: Cargo, private val source: Source?, title: String, private val size: Dimension, pressed: Pointer, override val isOurs: Boolean,
     ) : Drag(cargo, pressed) {
         // The IDE shows a picture of its own.
-        private val label = if (isOurs) DragLabel(title) else null
+        private val label = if (isOurs) makeLabel(title) else null
 
         override fun sites() = sites(except = null, withMain = isOurs)
         override fun find(at: Point, sites: List<Site>) = land(at, sites, source = source)

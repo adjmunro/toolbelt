@@ -1,4 +1,4 @@
-package dev.toolbelt.panel
+package dev.toolbelt.palette
 
 import com.intellij.openapi.ui.TestDialogManager
 import com.intellij.openapi.ui.TestInputDialog
@@ -7,85 +7,77 @@ import com.intellij.util.ui.UIUtil
 import java.awt.Component
 import java.awt.event.MouseEvent
 
-class TabStripTest : PanelTestCase() {
-    private val strip get() = windows.last().strip as TabStrip
+/** Everything in the strip but dragging, which is in [DraggingTest]. */
+class TabStripTest : PaletteTestCase() {
+    private val strip get() = (windows.last().content as PaletteView).strip
+    private val names get() = strip.tabs.map { it.name }
 
     override fun setUp() {
         super.setUp()
-        panel.open()
-        repeat(2) { panel.addTab() }
-        layout()
+        start(listOf("Project", "*(Terminal | ~Gradle)", "-"))
+        windows.last().layout()
     }
 
-    fun `test clicking a tab selects it`() {
+    fun `test a tab goes by the tool windows it shows until it gets a name`() {
+        assertEquals(listOf("Project", "Terminal", "New Tab"), names)
+        manager.getToolWindow("Gradle")!!.show()
+        flush()
+        assertEquals(listOf("Project", "Terminal, Gradle", "New Tab"), names)
+    }
+
+    fun `test a click selects`() {
         click(strip.tabs[0])
-        assertEquals(0, panel.state.selected)
+        assertEquals("[*Project, (Terminal | Gradle), -]", shown.replace("~", ""))
         assertEquals(listOf(true, false, false), strip.tabs.map { it.isSelected })
     }
 
     fun `test the buttons add and close tabs`() {
-        press(UIUtil.findComponentsOfType(strip, InplaceButton::class.java).last())
-        assertEquals(listOf("Tab 1", "Tab 2", "Tab 3", "Tab 4"), tabNames)
-        assertEquals(3, panel.state.selected)
+        press(UIUtil.findComponentsOfType(strip, InplaceButton::class.java).first { it.parent === strip })
+        assertEquals("[Project, (Terminal | ~Gradle), -, *-]", shown)
 
         press(UIUtil.findComponentOfType(strip.tabs[1], InplaceButton::class.java)!!)
-        assertEquals(listOf("Tab 1", "Tab 3", "Tab 4"), tabNames)
-        assertEquals("Tab 4", panel.state.current!!.name)
+        assertEquals("[Project, -, *-]", shown)
+        assertEquals("main BOTTOM hidden", where("Terminal"))
 
         click(strip.tabs[0], button = MouseEvent.BUTTON2)
-        assertEquals(listOf("Tab 3", "Tab 4"), strip.tabs.map { it.name })
+        assertEquals("[-, *-]", shown)
     }
 
-    fun `test a double click renames`() {
+    fun `test a double click renames, and an empty name goes back to the tool windows`() {
         var answer: String? = " Run and debug "
         val old = TestDialogManager.setTestInputDialog(TestInputDialog { answer })
         try {
             click(strip.tabs[1], count = 2)
-            assertEquals(listOf("Tab 1", "Run and debug", "Tab 3"), tabNames)
-            assertEquals(tabNames, strip.tabs.map { it.name })
-
-            for (nothing in listOf("  ", null)) {
-                answer = nothing
-                click(strip.tabs[1], count = 2)
-            }
-            assertEquals("Run and debug", panel.state.tabs[1].name)
+            assertEquals(listOf("Project", "Run and debug", "New Tab"), names)
+            answer = null
+            click(strip.tabs[1], count = 2)
+            assertEquals("Esc", "Run and debug", names[1])
+            answer = ""
+            click(strip.tabs[1], count = 2)
+            assertEquals("Terminal", names[1])
         } finally {
             TestDialogManager.setTestInputDialog(old)
         }
     }
 
-    fun `test dragging a tab moves it`() {
-        val tab = strip.tabs[0]
-        val past = strip.tabs[2].x + strip.tabs[2].width - 2 - tab.x
-        send(tab, MouseEvent.MOUSE_PRESSED)
-        send(tab, MouseEvent.MOUSE_DRAGGED, x = tab.width / 2 + 2)
-        assertEquals("not before it is over another one", listOf("Tab 1", "Tab 2", "Tab 3"), tabNames)
-
-        send(tab, MouseEvent.MOUSE_DRAGGED, x = past)
-        send(tab, MouseEvent.MOUSE_RELEASED, x = past)
-
-        assertEquals(listOf("Tab 2", "Tab 3", "Tab 1"), tabNames)
-        assertEquals("Tab 1", panel.state.current!!.name)
-        layout()
-        send(strip.tabs[0], MouseEvent.MOUSE_DRAGGED, x = past)
-        assertEquals("a drag that began elsewhere", listOf("Tab 2", "Tab 3", "Tab 1"), tabNames)
-    }
-
-    private fun layout() {
-        strip.setSize(800, 40)
-        strip.doLayout()
-        strip.tabs.forEach { it.doLayout() }
+    fun `test every tab can be reached however many there are`() {
+        repeat(30) { palettes.addTab(1) }
+        windows.last().layout()
+        assertEquals(33, strip.tabs.size)
+        assertTrue(strip.tabs.all { it.width >= 10 && it.height > 10 })
+        val single = strip.tabs.map { it.bounds }
+        assertTrue("they don't overlap", single.zipWithNext().all { (a, b) -> a.x + a.width <= b.x })
     }
 
     private fun click(on: Component, button: Int = MouseEvent.BUTTON1, count: Int = 1) {
-        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) send(on, id, button = button, count = count)
+        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) send(on, id, button, count)
     }
 
     private fun press(button: InplaceButton) {
         button.setSize(16, 16)
-        for (id in listOf(MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) send(button, id)
+        for (id in listOf(MouseEvent.MOUSE_ENTERED, MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) send(button, id, MouseEvent.BUTTON1, 1)
     }
 
-    private fun send(to: Component, id: Int, x: Int = 3, button: Int = MouseEvent.BUTTON1, count: Int = 1) =
-        to.dispatchEvent(MouseEvent(to, id, System.currentTimeMillis(), 0, x, 3, count, false, button))
+    private fun send(to: Component, id: Int, button: Int, count: Int) =
+        to.dispatchEvent(MouseEvent(to, id, System.currentTimeMillis(), 0, 3, 3, count, false, button))
 }

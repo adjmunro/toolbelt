@@ -197,6 +197,12 @@ internal class Palettes(private val project: Project) : Disposable {
         state.paletteOf(tab)?.let(::focusIfActive)
     }
 
+    /** Takes it from the palette that shows it now. */
+    fun bringHere(tab: Int, toolWindow: String) {
+        change { it.withFront(tab) }
+        tools?.activate(toolWindow)
+    }
+
     /** In the palette that is in front, or the one used last. */
     fun selectNext(step: Int) {
         val palette = current ?: return
@@ -399,10 +405,7 @@ internal class Palettes(private val project: Project) : Disposable {
             if (!arranging) state = state.withRoot(tab) { it.withShare(path, share) }
         }
 
-        override fun bringHere(tab: Int, toolWindow: String) {
-            change { it.withFront(tab) }
-            tools?.activate(toolWindow)
-        }
+        override fun bringHere(tab: Int, toolWindow: String) = this@Palettes.bringHere(tab, toolWindow)
 
         override fun title(toolWindow: String): String = this@Palettes.title(toolWindow)
     }
