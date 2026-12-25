@@ -46,6 +46,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Adam chose double Esc over caps lock for zen mode, and asked for visual checks that don't take over his screen. `tools/offscreen/run.sh` does that: the IDE ran with no window on screen and his browser stayed in front | done |
 | 2026-12-25 | main | Fixed in `diffbase`: on unload, clearing the editors asked for settings that were already gone, which logged an error. Found by the panel agent. The new test failed before the fix. 142 tests | done |
 | 2026-12-25 | main | Fixed in `brackets`: the same unload error as in `diffbase`, from its caret and scroll listeners. Found by the zen agent. The new test failed before the fix | done |
+| 2026-12-25 | main | Adam wants the repo under his personal account and the name `nz.adjmunro.toolbelt`. All commits already use the personal identity. To do once `zen` and `palette` are merged: `dev.toolbelt` becomes `nz.adjmunro.toolbelt` everywhere, and the plugin ID becomes `nz.adjmunro.toolbelt`. Settings files keep their names. The plugin isn't installed yet, so nothing has to migrate | open |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
