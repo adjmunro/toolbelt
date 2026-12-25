@@ -3,6 +3,50 @@
     <feature
         id="zen"
         displayName="Zen mode"
-        description="Only your open files. Caps lock brings the tool windows back."/>
+        description="Only your open files. Double Esc brings the tool windows back."/>
   </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.toolbelt.zen.ZenStartup"/>
+    <applicationConfigurable
+        parentId="dev.toolbelt.settings"
+        id="dev.toolbelt.settings.zen"
+        displayName="Zen Mode"
+        instance="dev.toolbelt.zen.ZenConfigurable"/>
+    <!-- See the class for why it goes here. -->
+    <editorActionHandler
+        action="EditorEscape"
+        implementationClass="dev.toolbelt.zen.EscapeWithNothingToDo"
+        id="dev.toolbelt.zen.escape"
+        order="before hide-hints, after templateEscape, after inline.completion.escape, after LineStatusTrackerMarkerPopup"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener topic="com.intellij.ide.plugins.DynamicPluginListener" class="dev.toolbelt.zen.ZenUnloadListener"/>
+    <listener topic="com.intellij.ide.AppLifecycleListener" class="dev.toolbelt.zen.ZenExitListener"/>
+  </applicationListeners>
+
+  <projectListeners>
+    <listener
+        topic="com.intellij.openapi.wm.ex.ToolWindowManagerListener"
+        class="dev.toolbelt.zen.ZenToolWindowListener"/>
+  </projectListeners>
+
+  <actions>
+    <!-- In a menu, because the toolbar isn't there to click on. The IDE has a "Zen Mode" of its own next to it. -->
+    <action
+        id="dev.toolbelt.zen.Toggle"
+        class="dev.toolbelt.zen.ToggleZenModeAction"
+        text="Toolbelt Zen Mode"
+        description="Show only your open files, and bring the tool windows back with double Esc">
+      <add-to-group group-id="ToggleFullScreenGroup" anchor="after" relative-to-action="ToggleZenMode"/>
+    </action>
+    <action
+        id="dev.toolbelt.zen.Reveal"
+        class="dev.toolbelt.zen.RevealToolWindowsAction"
+        text="Show or Hide Tool Windows in Zen Mode"
+        description="Bring back what Toolbelt Zen Mode has hidden, or hide it again">
+      <add-to-group group-id="ToggleFullScreenGroup" anchor="after" relative-to-action="dev.toolbelt.zen.Toggle"/>
+    </action>
+  </actions>
 </idea-plugin>
