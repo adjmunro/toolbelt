@@ -1,6 +1,8 @@
 package dev.toolbelt.palette
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.ProjectCloseListener
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.RegisterToolWindowTask
 import com.intellij.openapi.wm.ToolWindow
@@ -126,6 +128,7 @@ abstract class PaletteTestCase : BasePlatformTestCase() {
         private val life = Disposer.newDisposable()
         var isOpen = true
         var active = false
+        var minimized = false
         var focused = false
         var startBounds: Rectangle? = null
         lateinit var content: JComponent
@@ -133,6 +136,7 @@ abstract class PaletteTestCase : BasePlatformTestCase() {
         override val frame = object : JFrame() {
             override fun isShowing() = isOpen
             override fun isActive() = active
+            override fun getExtendedState() = if (minimized) ICONIFIED else NORMAL
             override fun getLocationOnScreen(): Point = location
         }
 
@@ -160,6 +164,6 @@ abstract class PaletteTestCase : BasePlatformTestCase() {
     }
 }
 
-/** So that nobody has to repeat it. */
-internal fun Project.saveAndClose() =
-    com.intellij.openapi.application.ApplicationManager.getApplication().messageBus.syncPublisher(com.intellij.openapi.project.ProjectCloseListener.TOPIC).projectClosingBeforeSave(this)
+/** What the IDE announces before it saves a project for the last time. */
+internal fun Project.aboutToSaveAndClose() =
+    ApplicationManager.getApplication().messageBus.syncPublisher(ProjectCloseListener.TOPIC).projectClosingBeforeSave(this)

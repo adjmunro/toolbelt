@@ -119,6 +119,23 @@ class DraggingTest : PaletteTestCase() {
         assertEquals("a click isn't a drag", "[*(Project | Gradle)]", shown)
     }
 
+    fun `test the only tool window of a palette takes its window along`() {
+        start(listOf("Project"), listOf("(Gradle | Project)"))
+        windows[1].frame.setBounds(2000, 600, 400, 436)
+        palettes.bringHere(1, "Project")
+        drag(windows[0], header("Project"), Point(500, 900))
+        assertEquals("[*Project] [*(Gradle | Project)]", shown)
+        assertEquals(Point(482, 882), windows[0].frame.location)
+        assertEquals(Point(2000, 600), windows[1].frame.location)
+    }
+
+    fun `test a palette in the Dock can't be dropped on`() {
+        two()
+        windows[0].minimized = true
+        drag(windows[1], strip(1), Point(1150, 300))
+        assertEquals("[*(Project | Gradle)] [*Terminal]", shown)
+    }
+
     fun `test Esc and shift with a tool window`() {
         two()
         press(windows[0], header("Project"))

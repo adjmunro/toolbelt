@@ -13,6 +13,7 @@ import com.intellij.util.ui.JBUI
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.Dimension
+import java.awt.Frame
 import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.Rectangle
@@ -180,7 +181,7 @@ internal class Dragging(private val palettes: Palettes) {
     private fun sites(except: Window?, withMain: Boolean): List<Pair<Site, Window>> {
         val found = ArrayList<Pair<Site, Window>>()
         for (palette in palettes.state.recent) {
-            val frame = palettes.frame(palette.id)?.takeIf { it !== except && it.isShowing } ?: continue
+            val frame = palettes.frame(palette.id)?.takeIf { it !== except && it.canBeSeen } ?: continue
             val view = palettes.view(palette.id) ?: continue
             val cells = view.front?.cells?.values?.filter { it.isVisible }?.associate { it.id to it.boundsOnScreen() }.orEmpty()
             found += Site(
@@ -191,13 +192,13 @@ internal class Dragging(private val palettes: Palettes) {
         for (id in palettes.toolWindowIds) {
             val toolWindow = palettes.toolWindow(id)?.takeIf { it.isVisible && it.floats } ?: continue
             val component = toolWindow.decoratorComponent as? JComponent ?: continue
-            val window = ComponentUtil.getWindow(component)?.takeIf { it !== except && it.isShowing } ?: continue
+            val window = ComponentUtil.getWindow(component)?.takeIf { it !== except && it.canBeSeen } ?: continue
             val area = component.boundsOnScreen()
             found += Site(Site.Window.OfToolWindow(id), window.bounds, content = area, cells = mapOf(id to area)) to window
         }
         if (withMain) {
             val main = WindowManager.getInstance().getFrame(palettes.ideProject)
-            if (main != null && main.isShowing) found += Site(Site.Window.Main, main.bounds) to main
+            if (main != null && main.canBeSeen) found += Site(Site.Window.Main, main.bounds) to main
         }
         return found.sortedBy { (_, window) -> order.indexOf(window).let { if (it < 0) Int.MAX_VALUE else it } }
     }
@@ -365,5 +366,8 @@ internal class Dragging(private val palettes: Palettes) {
         const val MIN_HEIGHT = 240
     }
 }
+
+/** One in the Dock still has the place on the screen that it left. */
+private val Window.canBeSeen: Boolean get() = isShowing && (this as? Frame)?.let { it.extendedState and Frame.ICONIFIED == 0 } != false
 
 private fun Point.toLocal(component: Component): Point = Point(this).also { SwingUtilities.convertPointFromScreen(it, component) }

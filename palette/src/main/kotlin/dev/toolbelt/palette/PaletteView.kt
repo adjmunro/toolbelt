@@ -174,7 +174,8 @@ internal class PaletteView(private val frame: JFrame, private val manager: ToolW
             elsewhere.emptyText.appendLine("Bring here", SimpleTextAttributes.LINK_ATTRIBUTES) { owner.bringHere(tab, id) }
         }
 
-        override fun dispose() = Unit
+        /** The IDE remembers where the focus was last. That must not lead to us once the plugin is gone. */
+        override fun dispose() = removeAll()
     }
 }
 

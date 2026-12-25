@@ -289,14 +289,14 @@ class PalettesTest : PaletteTestCase() {
 
     fun `test the project is saved with every tool window at home, and gets its palettes back`() {
         start(listOf("(Project | Gradle)"))
-        project.saveAndClose()
+        project.aboutToSaveAndClose()
         assertWhere("Gradle" to "main RIGHT hidden", "Project" to "main LEFT hidden")
         assertEquals("they were open", "[*(Project | Gradle)]", shown)
 
         flush()
         assertWhere("Gradle" to "palette", "Project" to "palette")
 
-        project.saveAndClose()
+        project.aboutToSaveAndClose()
         windows.last().close()
         assertEquals("a window that closes with the project isn't one the user closed", "[*(Project | Gradle)]", shown)
     }

@@ -255,6 +255,8 @@ internal class Palettes(private val project: Project) : Disposable {
             val home = Home(side = target.side, split = target.split)
             state = state.copy(homes = state.homes.map { if (it.id in moving) it.copy(side = home.side, split = home.split, order = home.order, pane = home.pane) else it })
         }
+        // If it is all its palette has, that one moves.
+        val whole = if (state.isAll(cargo)) state.source(cargo) else null
         attempt { it.drop(cargo, target) }
         if (target is Target.Main) {
             moving.forEach { tools?.activate(it) }
@@ -263,8 +265,8 @@ internal class Palettes(private val project: Project) : Disposable {
         val palette = when {
             target is Target.Edge -> state.paletteOf(target.tab)
             target is Target.Strip -> state.palette(target.palette)
-            cargo is Cargo.Whole -> state.palette(cargo.palette)
-            else -> state.recent.firstOrNull { palette -> palette.front?.root.cells.map { it.id }.containsAll(moving) }
+            whole != null -> state.palette(whole.id)
+            else -> state.recent.firstOrNull()
         } ?: return
         val frame = frame(palette.id) ?: return
         if (bounds != null) {

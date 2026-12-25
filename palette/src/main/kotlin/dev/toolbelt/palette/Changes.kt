@@ -112,6 +112,13 @@ internal fun PaletteState.drop(cargo: Cargo, target: Target): PaletteState = whe
     }
 }
 
+/** The palette it is dragged out of. */
+internal fun PaletteState.source(cargo: Cargo): Palette? = when (cargo) {
+    is Cargo.ToolWindow -> cargo.from?.let(::paletteOf)
+    is Cargo.Tab -> paletteOf(cargo.id)
+    is Cargo.Whole -> palette(cargo.palette)
+}
+
 /** The tool windows that can be seen in it. */
 internal fun PaletteState.shown(cargo: Cargo): List<String> = when (cargo) {
     is Cargo.ToolWindow -> listOf(cargo.id)

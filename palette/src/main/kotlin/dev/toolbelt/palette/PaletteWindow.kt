@@ -40,7 +40,11 @@ internal class FramePaletteWindow private constructor(private val project: Proje
             true
         }
         // The IDE can also dispose of the window without asking.
-        Disposer.register(wrapper) { closing() }
+        Disposer.register(wrapper) {
+            closing()
+            // Java may hold on to a window that had the focus.
+            wrapper.setOnCloseHandler(null)
+        }
     }
 
     private fun closing() {
