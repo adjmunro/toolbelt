@@ -4,9 +4,9 @@ import com.intellij.codeInsight.daemon.impl.HighlightInfo
 import com.intellij.codeInsight.intention.IntentionAction
 import com.intellij.codeInsight.intention.impl.preview.IntentionPreviewDiffResult
 import com.intellij.codeInsight.intention.impl.preview.IntentionPreviewPopupUpdateProcessor
-import com.intellij.codeInspection.InspectionEngine
 import com.intellij.codeInspection.InspectionManager
-import com.intellij.codeInspection.ex.LocalInspectionToolWrapper
+import com.intellij.codeInspection.LocalInspectionToolSession
+import com.intellij.codeInspection.ProblemsHolder
 import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.vfs.VirtualFile
@@ -63,10 +63,12 @@ class MissingActualInspectionTest : KmpTestCase() {
         assertEmpty(inspectCode(file))
     }
 
+    /** Straight from the inspection. The platform drops an invisible problem here itself, but logs a warning about the plugin. */
     private fun inspectCode(file: VirtualFile): List<String> = runReadActionBlocking {
-        val tool = LocalInspectionToolWrapper(MissingActualInspection())
-        InspectionEngine.runInspectionOnFile(psi(file), tool, InspectionManager.getInstance(project).createNewGlobalContext())
-            .map { it.descriptionTemplate }
+        val holder = ProblemsHolder(InspectionManager.getInstance(project), psi(file), false)
+        val session = LocalInspectionToolSession(psi(file), psi(file).textRange, psi(file).textRange, null)
+        psi(file).accept(MissingActualInspection().buildVisitor(holder, false, session))
+        holder.results.map { it.descriptionTemplate }
     }
 
     fun `test the test source set option silences it there`() {

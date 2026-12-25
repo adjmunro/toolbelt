@@ -68,8 +68,8 @@ class RenderTest : KmpTestCase() {
             save("indexing-$name", indexing)
             save("gutter-icons-$name", icons())
 
-            // Only the table, as the filters above it always differ.
-            val strips = listOf(full, filtered, indexing).map { it.getRGB(0, 84, it.width, 150, null, 0, it.width).toList() }
+            // Only the rows, as the filters above and the scroll bar beside them differ anyway.
+            val strips = listOf(full, filtered, indexing).map { it.getRGB(0, 84, 1800, 150, null, 0, 1800).toList() }
             assertEquals("the pictures differ", 3, strips.toSet().size)
             assertTrue(panel.table.background.rgb in colors(full))
             assertTrue("rows, icons and text are painted", colors(full).size > 50)
