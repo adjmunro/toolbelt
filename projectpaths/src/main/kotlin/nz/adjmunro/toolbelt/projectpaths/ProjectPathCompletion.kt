@@ -10,14 +10,19 @@ import com.intellij.codeInsight.lookup.LookupElement
 import com.intellij.codeInsight.lookup.LookupElementBuilder
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.editor.Editor
-import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtilCore
-import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.ThreeState
+import nz.adjmunro.toolbelt.gradlemodel.BuildView
+import nz.adjmunro.toolbelt.gradlemodel.CallKind
+import nz.adjmunro.toolbelt.gradlemodel.PathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.moduleDirectories
+import nz.adjmunro.toolbelt.gradlemodel.pathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.pathLiteralAround
 
 /** The path literal the caret is inside, and the text typed so far. */
 private fun literalAtCaret(position: PsiElement, offset: Int, file: PsiFile): Pair<PathLiteral, String>? {
@@ -81,6 +86,12 @@ class ProjectPathCompletionContributor : CompletionContributor(), DumbAware {
     }
 }
 
+/** Every `include` literal in a settings script. */
+private fun includeLiterals(file: PsiElement): List<PathLiteral> =
+    PsiTreeUtil.collectElements(file) { true }
+        .mapNotNull { pathLiteral(it, inSettings = true) }
+        .filter { it.kind == CallKind.INCLUDE }
+
 /** Completion has replaced what was before the caret, so remove what's left of the old path after it. */
 private val REPLACE_REST_OF_STRING = InsertHandler<LookupElement> { context, _ ->
     context.commitDocument()
@@ -93,21 +104,6 @@ private val REPLACE_REST_OF_STRING = InsertHandler<LookupElement> { context, _ -
     val end = literal.element.textRange.startOffset + literal.contentRange.endOffset
     if (end > context.tailOffset) context.document.deleteString(context.tailOffset, end)
 }
-
-/** Directories with a build script, leaving out other builds and anything generated. */
-private fun moduleDirectories(root: VirtualFile, depth: Int = 4): Sequence<VirtualFile> = sequence {
-    if (depth == 0) return@sequence
-    for (dir in root.children) {
-        ProgressManager.checkCanceled()
-        val name = dir.name
-        if (!dir.isDirectory || name.startsWith(".") || name in SKIPPED_DIRECTORIES) continue
-        if (settingsFileIn(dir) != null) continue
-        if (dir.findChild("build.gradle.kts") != null || dir.findChild("build.gradle") != null) yield(dir)
-        yieldAll(moduleDirectories(dir, depth - 1))
-    }
-}
-
-private val SKIPPED_DIRECTORIES = setOf("build", "src", "buildSrc", "node_modules", "gradle")
 
 /** Lets the list open as you type. String literals don't get one by default. */
 class ProjectPathCompletionConfidence : CompletionConfidence() {

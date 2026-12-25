@@ -1,11 +1,10 @@
-package nz.adjmunro.toolbelt.projectpaths
+package nz.adjmunro.toolbelt.gradlemodel
 
 import com.intellij.openapi.externalSystem.model.ProjectKeys
-import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
-import com.intellij.openapi.externalSystem.service.internal.ExternalSystemProcessingManager
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.util.io.FileUtil
@@ -18,14 +17,14 @@ import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.gradleIdentityPathOrNull
 import org.jetbrains.plugins.gradle.util.gradlePathOrNull
 
-internal data class ProjectEntry(
+data class ProjectEntry(
     /** Absolute, with `/` separators. */
     val dir: String,
     val buildFileName: String? = null,
 )
 
 /** The projects of one Gradle build: a root build, or one of the builds a composite includes. */
-internal data class BuildView(
+data class BuildView(
     val root: VirtualFile,
     /** By full path, `:` being the root. */
     val projects: Map<String, ProjectEntry>,
@@ -37,6 +36,21 @@ internal data class BuildView(
         projects.entries.firstOrNull { FileUtil.pathsEqual(it.value.dir, dir.path) }?.key
 
     fun directoryOf(entry: ProjectEntry): VirtualFile? = root.fileSystem.findFileByPath(entry.dir)
+
+    /** The build script of [entry], or null if it has none. */
+    fun buildScriptOf(entry: ProjectEntry): VirtualFile? {
+        val dir = directoryOf(entry)?.takeIf { it.isDirectory } ?: return null
+        // The last two follow the usual `buildFileName = "${name}.gradle.kts"` convention, which the
+        // settings script computes and so can't be read from it.
+        val names = listOfNotNull(
+            entry.buildFileName,
+            "build.gradle.kts",
+            "build.gradle",
+            "${dir.name}.gradle.kts",
+            "${dir.name}.gradle",
+        )
+        return names.firstNotNullOfOrNull { name -> dir.findFileByRelativePath(name)?.takeUnless { it.isDirectory } }
+    }
 
     /**
      * Whether [path] could be a project Gradle would find but we can't: the settings script includes some
@@ -52,7 +66,7 @@ internal data class BuildView(
     }
 }
 
-internal data class SyncedBuild(
+data class SyncedBuild(
     val root: String,
     val mainRoot: String,
     /** Directory by project path. */
@@ -64,7 +78,7 @@ internal data class SyncedBuild(
  * The builds in the IDE's synced Gradle model. A project that has not synced successfully, or whose
  * last sync failed, contributes nothing.
  */
-internal fun syncedBuilds(project: Project): List<SyncedBuild> =
+fun syncedBuilds(project: Project): List<SyncedBuild> =
     CachedValuesManager.getManager(project).getCachedValue(project) {
         CachedValueProvider.Result.create(readSyncedBuilds(project), syncTracker(project))
     }
@@ -89,10 +103,6 @@ private fun readSyncedBuilds(project: Project): List<SyncedBuild> = gradleData(p
         }
 }
 
-internal fun isSyncing(project: Project): Boolean =
-    ExternalSystemProcessingManager.getInstance()
-        .hasTaskOfTypeInProgress(ExternalSystemTaskType.RESOLVE_PROJECT, project)
-
 private fun gradleData(project: Project) =
     ProjectDataManager.getInstance().getExternalProjectsData(project, GradleConstants.SYSTEM_ID)
 
@@ -104,15 +114,15 @@ private fun syncTracker(project: Project) = ModificationTracker {
     }
 }
 
-internal val SETTINGS_FILE_NAMES = listOf("settings.gradle.kts", "settings.gradle")
+val SETTINGS_FILE_NAMES = listOf("settings.gradle.kts", "settings.gradle")
 
-internal fun settingsFileIn(dir: VirtualFile): VirtualFile? = SETTINGS_FILE_NAMES.firstNotNullOfOrNull(dir::findChild)
+fun settingsFileIn(dir: VirtualFile): VirtualFile? = SETTINGS_FILE_NAMES.firstNotNullOfOrNull(dir::findChild)
 
 /**
  * The build rooted at [root]: the synced model, plus whatever the settings script adds, so a module
  * included since the last sync is already known.
  */
-internal fun buildView(project: Project, root: VirtualFile): BuildView? {
+fun buildView(project: Project, root: VirtualFile): BuildView? {
     val directory = PsiManager.getInstance(project).findDirectory(root) ?: return null
     return CachedValuesManager.getCachedValue(directory) {
         val dir = directory.virtualFile
@@ -154,3 +164,18 @@ private fun computeView(project: Project, root: VirtualFile, settings: SettingsS
     }
     return BuildView(root, projects, settings, synced.firstOrNull())
 }
+
+/** Directories with a build script, leaving out other builds and anything generated. */
+fun moduleDirectories(root: VirtualFile, depth: Int = 4): Sequence<VirtualFile> = sequence {
+    if (depth == 0) return@sequence
+    for (dir in root.children) {
+        ProgressManager.checkCanceled()
+        val name = dir.name
+        if (!dir.isDirectory || name.startsWith(".") || name in SKIPPED_DIRECTORIES) continue
+        if (settingsFileIn(dir) != null) continue
+        if (dir.findChild("build.gradle.kts") != null || dir.findChild("build.gradle") != null) yield(dir)
+        yieldAll(moduleDirectories(dir, depth - 1))
+    }
+}
+
+private val SKIPPED_DIRECTORIES = setOf("build", "src", "buildSrc", "node_modules", "gradle")

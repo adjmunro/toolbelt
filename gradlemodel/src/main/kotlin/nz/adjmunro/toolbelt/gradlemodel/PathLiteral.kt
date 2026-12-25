@@ -1,4 +1,4 @@
-package nz.adjmunro.toolbelt.projectpaths
+package nz.adjmunro.toolbelt.gradlemodel
 
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.ElementManipulators
@@ -20,7 +20,7 @@ import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrRefere
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.literals.GrLiteral
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.literals.GrString
 
-internal enum class CallKind {
+enum class CallKind {
     /** `project(":a")` and `evaluationDependsOn(":a")`, which fail on an unknown path. */
     PROJECT,
 
@@ -32,7 +32,7 @@ internal enum class CallKind {
 }
 
 /** A string in a Gradle script that names a project. */
-internal class PathLiteral(
+class PathLiteral(
     val element: PsiElement,
     val value: String,
     val kind: CallKind,
@@ -71,10 +71,10 @@ internal class PathLiteral(
     }
 }
 
-internal fun childPath(parent: String, name: String): String = if (parent == ":") ":$name" else "$parent:$name"
+fun childPath(parent: String, name: String): String = if (parent == ":") ":$name" else "$parent:$name"
 
 /** The path literal containing [element], which is usually the leaf under the caret. */
-internal fun pathLiteralAround(element: PsiElement?, inSettings: Boolean): PathLiteral? {
+fun pathLiteralAround(element: PsiElement?, inSettings: Boolean): PathLiteral? {
     var current = element
     repeat(3) {
         val candidate = current ?: return null
@@ -88,7 +88,7 @@ internal fun pathLiteralAround(element: PsiElement?, inSettings: Boolean): PathL
  * Recognises a project path from the shape of the code alone. Nothing is resolved, because script
  * resolution is slow and is missing altogether before a Gradle sync.
  */
-internal fun pathLiteral(element: PsiElement, inSettings: Boolean): PathLiteral? = when (element) {
+fun pathLiteral(element: PsiElement, inSettings: Boolean): PathLiteral? = when (element) {
     is KtStringTemplateExpression -> kotlinLiteral(element, inSettings)
     is GrLiteral -> groovyLiteral(element, inSettings)
     else -> null

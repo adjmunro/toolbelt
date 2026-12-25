@@ -8,6 +8,7 @@ dependencies {
     intellijPlatform {
         // Merged into the main plugin jar, so the root plugin.xml can include each module's XML.
         pluginComposedModule(implementation(project(":core")))
+        pluginComposedModule(implementation(project(":gradlemodel")))
 
         pluginComposedModule(implementation(project(":brackets")))
         pluginComposedModule(implementation(project(":blame")))

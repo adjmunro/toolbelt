@@ -5,6 +5,13 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFile
+import nz.adjmunro.toolbelt.gradlemodel.BuildView
+import nz.adjmunro.toolbelt.gradlemodel.ProjectEntry
+import nz.adjmunro.toolbelt.gradlemodel.SETTINGS_FILE_NAMES
+import nz.adjmunro.toolbelt.gradlemodel.SyncedBuild
+import nz.adjmunro.toolbelt.gradlemodel.buildView
+import nz.adjmunro.toolbelt.gradlemodel.settingsFileIn
+import nz.adjmunro.toolbelt.gradlemodel.syncedBuilds
 
 /** `.kts` alone only counts inside build logic, so ordinary Kotlin scripts are left alone. */
 internal fun isGradleScript(file: VirtualFile): Boolean {

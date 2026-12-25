@@ -1,4 +1,4 @@
-package nz.adjmunro.toolbelt.projectpaths
+package nz.adjmunro.toolbelt.gradlemodel
 
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
@@ -19,7 +19,7 @@ import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrRefere
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.literals.GrLiteral
 
 /** What a settings script says by itself, without running it. */
-internal data class SettingsScript(
+data class SettingsScript(
     /** Full paths, without the parents Gradle creates for them. */
     val includes: Set<String>,
     /** Custom `projectDir` by path, relative to the settings directory. Null when it can't be read. */
@@ -165,9 +165,3 @@ internal data class SettingsScript(
         private val SETTINGS_DIRS = setOf("rootDir", "settingsDir", "rootProject.projectDir")
     }
 }
-
-/** Every `include` literal in a settings script. */
-internal fun includeLiterals(file: PsiElement): List<PathLiteral> =
-    PsiTreeUtil.collectElements(file) { true }
-        .mapNotNull { pathLiteral(it, inSettings = true) }
-        .filter { it.kind == CallKind.INCLUDE }
