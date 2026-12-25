@@ -101,7 +101,13 @@ Local and remote branches are both listed. Never fetch. Re-resolve moving refs w
 ## Catalogs
 
 - In the TOML: Cmd-click a library opens Maven Central or MvnRepository (setting). Must not break the IDE's own navigation on version refs.
-- `[versions]` gutter: newer version available, link to release notes, one click to set the version. Network: Maven metadata from the project's declared repositories, plus Maven Central and Google Maven. Cached, off the EDT, only for files the user has open. Setting to turn it off.
+- `[versions]` gutter: newer version available, link to release notes, one click to set the version. Never offer a version that would break the build, such as KSP for another Kotlin version. When unsure, offer nothing.
+- Network rules for that gutter. **decided 2026-12-25 after review**
+  - Ask only the repositories the project declares, in its own order and with its own content filters, as Gradle would. No public repository is added on top. Plugins use the plugin portal only when Gradle would.
+  - If the plugin can't read the repositories, send nothing until a sync says what they are.
+  - Send nothing before the user trusts the project. Send no credentials, and never store or log them.
+  - Only for a catalogue open in an editor. Off the EDT, cached, with a deadline. A setting turns it off.
+  - A POM is read only when the user clicks release notes.
 - Resolved-version inlay in the TOML when Gradle resolved something different, with "why this version?". Read from the synced Gradle model where possible. Running Gradle needs a user click.
 - "Copy Dependency Declaration" in the editor's context menu, on Alt+Enter and in the gutter popup. The context menu entry is what makes it discoverable. **decided 2026-12-24**
 - In build scripts (`.kts` and Groovy): inlay after a `libs.*` accessor with the coordinates and version it points to. Bundles and plugins too. Read from the TOML as declared.
