@@ -19,7 +19,7 @@ dependencies {
         pluginComposedModule(implementation(project(":bongocat")))
         pluginComposedModule(implementation(project(":exceptions")))
         pluginComposedModule(implementation(project(":zen")))
-        pluginComposedModule(implementation(project(":panel")))
+        pluginComposedModule(implementation(project(":palette")))
     }
 }
 
