@@ -86,8 +86,8 @@ private class EditorHints(private val editor: Editor) : Disposable, DocumentList
             // So that Enter at the end of the line leaves the hint on it. "True" would send it to the next line.
             .relatesToPrecedingText(false)
             .priority(PRIORITY)
-            // Otherwise a long hint drops onto a visual line of its own. Only set it when it matters, as Git blame
-            // does: the editor sorts by this flag before it looks at the priority.
+            // Otherwise a long hint drops onto a visual line of its own. Only set it when it matters: the editor puts
+            // hints with this flag after all the others, whatever their priority.
             .disableSoftWrapping(noWrap)
         return editor.inlayModel.addAfterLineEndElement(hint.offset, properties, MismatchRenderer(hint))
     }
