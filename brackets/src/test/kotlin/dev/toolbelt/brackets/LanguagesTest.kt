@@ -2,6 +2,7 @@ package dev.toolbelt.brackets
 
 import com.intellij.codeInsight.daemon.ProblemHighlightFilter
 import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl
 
 /** Which brackets get a colour, and which depth, per language. */
 class LanguagesTest : BracketsTestCase() {
@@ -42,6 +43,9 @@ class LanguagesTest : BracketsTestCase() {
     fun `test Kotlin script`() {
         // The test IDE has no script definitions, without which it refuses to highlight any script.
         ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
+        // Loading the script's configuration writes to the workspace model whenever it likes. The fixture forbids
+        // writes while highlighting and then waits for ever.
+        (myFixture as CodeInsightTestFixtureImpl).canChangeDocumentDuringHighlighting(true)
         assertColours("a.kts", "listOf(1).map { it }", "listOf(11)1.map {1 it }1")
     }
 

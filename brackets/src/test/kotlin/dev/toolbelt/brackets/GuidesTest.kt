@@ -39,6 +39,11 @@ class GuidesTest : BracketsTestCase() {
         assertEquals(listOf(0 to 5, 1 to 2), guideLines())
     }
 
+    fun `test a YAML comment indented less than its block does not end the guide`() {
+        open("a.yaml", "a:\n  b: 1\n# note\n  c: 2\nd: 3")
+        assertEquals(listOf(0 to 3), guideLines())
+    }
+
     fun `test the caret picks the innermost guide`() {
         open("a.kt", nested)
         val text = myFixture.editor.document.text
@@ -52,16 +57,31 @@ class GuidesTest : BracketsTestCase() {
         assertNull(at("class"))
     }
 
-    fun `test the active guide is drawn over passive ones being off`() {
+    fun `test only the active guide shows with passive ones off`() {
         change { copy(passiveGuides = false) }
         open("a.kt", nested)
         caretTo("f(1)")
         assertEquals(emptyList<Int>(), drawnLines(0))
+        assertEquals(emptyList<Int>(), drawnLines(4))
         assertEquals(listOf(3), drawnLines(8))
-        change { copy(passiveGuides = true, activeGuide = false) }
-        myFixture.doHighlighting()
+    }
+
+    fun `test every guide is passive with the active one off`() {
+        change { copy(activeGuide = false) }
+        open("a.kt", nested)
+        caretTo("f(1)")
         assertNull(activeGuideLines())
         assertEquals(listOf(1, 2, 3, 4, 5), drawnLines(0))
+        assertEquals(strengthAt(4, line = 3), strengthAt(8, line = 3))
+    }
+
+    fun `test the active guide is wider and more opaque than a passive one`() {
+        open("a.kt", nested)
+        caretTo("f(1)")
+        val (activeWidth, activeAlpha) = strengthAt(8, line = 3)
+        val (passiveWidth, passiveAlpha) = strengthAt(4, line = 3)
+        assertTrue("$activeWidth > $passiveWidth", activeWidth > passiveWidth)
+        assertTrue("$activeAlpha > $passiveAlpha", activeAlpha > passiveAlpha)
     }
 
     fun `test a guide passes blank lines and stops at text in its way`() {
@@ -135,16 +155,32 @@ class GuidesTest : BracketsTestCase() {
 
     /** Paints our guides alone and returns the visual lines that have one at [column]. */
     private fun drawnLines(column: Int, editor: Editor = myFixture.editor): List<Int> {
-        val lastLine = editor.offsetToVisualLine(editor.document.textLength, false)
-        val image = BufferedImage(800, editor.visualLineToYRange(lastLine)[1], BufferedImage.TYPE_INT_ARGB)
+        val image = paintGuides(editor)
+        val x = editor.visualPositionToXY(VisualPosition(0, column)).x
+        return (0..lastLine(editor)).filter { alpha(image, x, middleOf(editor, it)) > 0 }
+    }
+
+    /** Width in pixels and alpha of the guide at [column]. */
+    private fun strengthAt(column: Int, line: Int): Pair<Int, Int> {
+        val editor = myFixture.editor
+        val image = paintGuides(editor)
+        val x = editor.visualPositionToXY(VisualPosition(0, column)).x
+        val y = middleOf(editor, line)
+        return generateSequence(x) { it + 1 }.takeWhile { alpha(image, it, y) > 0 }.count() to alpha(image, x, y)
+    }
+
+    private fun lastLine(editor: Editor): Int = editor.offsetToVisualLine(editor.document.textLength, false)
+
+    private fun middleOf(editor: Editor, line: Int): Int = editor.visualLineToYRange(line).let { (it[0] + it[1]) / 2 }
+
+    private fun alpha(image: BufferedImage, x: Int, y: Int): Int = Color(image.getRGB(x, y), true).alpha
+
+    private fun paintGuides(editor: Editor): BufferedImage {
+        val image = BufferedImage(800, editor.visualLineToYRange(lastLine(editor))[1], BufferedImage.TYPE_INT_ARGB)
         val g = image.createGraphics()
         g.clipRect(0, 0, image.width, image.height)
         for (guide in guides()) guide.customRenderer!!.paint(editor, guide, g)
         g.dispose()
-        val x = editor.visualPositionToXY(VisualPosition(0, column)).x
-        return (0..lastLine).filter { line ->
-            val (top, bottom) = editor.visualLineToYRange(line).let { it[0] to it[1] }
-            Color(image.getRGB(x, (top + bottom) / 2), true).alpha > 0
-        }
+        return image
     }
 }

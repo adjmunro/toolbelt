@@ -1,5 +1,6 @@
 package dev.toolbelt.brackets
 
+import com.intellij.openapi.progress.ProgressManager
 import it.unimi.dsi.fastutil.ints.IntArrayList
 
 /**
@@ -19,6 +20,7 @@ internal class BracketRecovery(
 ) {
     private val partner = IntArray(roles.size) { -1 }
     private val stack = IntArrayList()
+    private var steps = 0
     private val surplusOpen = IntArray(BracketKind.entries.size)
     private val surplusClose = IntArray(BracketKind.entries.size)
 
@@ -30,6 +32,7 @@ internal class BracketRecovery(
             surplusOpen[kind] = maxOf(0, surplusOpen[kind])
         }
         for (token in roles.indices) {
+            countStep()
             if (roles[token].opens) {
                 dropOpenersLeftBehind(token)
                 stack.push(token)
@@ -70,11 +73,17 @@ internal class BracketRecovery(
     /** The nearest opener of the same kind. Only a curly bracket may close over an open curly bracket. */
     private fun findOpener(token: Int, from: Int): Int {
         for (at in from downTo 0) {
+            countStep()
             val kind = roles[stack.getInt(at)].kind
             if (kind == roles[token].kind) return at
             if (kind == BracketKind.CURLY) return -1
         }
         return -1
+    }
+
+    /** Counts the search for openers too. In hostile input that is where the time goes. */
+    private fun countStep() {
+        if (++steps and 0x3FF == 0) ProgressManager.checkCanceled()
     }
 
     private fun spendOpen(token: Int): Boolean = spend(surplusOpen, token)

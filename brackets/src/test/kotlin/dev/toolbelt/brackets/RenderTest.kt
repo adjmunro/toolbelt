@@ -14,18 +14,19 @@ import java.nio.file.Path
 import javax.imageio.ImageIO
 
 /**
- * Paints real editors to `brackets/build/shots`, so the look can be checked without opening an IDE. The
- * assertions only prove the pictures show guides and bracket colours. Whether they look good needs eyes.
+ * Screenshots, not behaviour tests. They go to `brackets/build/shots`, so the look can be checked without
+ * opening an IDE. The one assertion is that the picture isn't blank. Fading, wrapping, folding and tabs are
+ * tested in RestrainedModeTest and GuidesTest.
  */
 class RenderTest : BracketsTestCase() {
-    fun `test Kotlin`() = shoot("kotlin", "a.kt", KOTLIN)
+    fun `test screenshot of Kotlin`() = shoot("kotlin", "a.kt", KOTLIN)
 
-    fun `test Kotlin restrained`() {
+    fun `test screenshot of Kotlin in restrained mode`() {
         change { copy(restrained = true) }
         shoot("kotlin-restrained", "a.kt", KOTLIN)
     }
 
-    fun `test Kotlin soft wrapped, folded and with tabs`() = shoot("kotlin-wrap-fold-tabs", "a.kt", WRAPPED, width = 420) { editor ->
+    fun `test screenshot of Kotlin wrapped, folded and with tabs`() = shoot("kotlin-wrap-fold-tabs", "a.kt", WRAPPED, width = 420) { editor ->
         editor.settings.isUseSoftWraps = true
         val text = editor.document.text
         editor.foldingModel.runBatchFoldingOperation {
@@ -37,9 +38,9 @@ class RenderTest : BracketsTestCase() {
         }
     }
 
-    fun `test XML`() = shoot("xml", "a.xml", XML)
+    fun `test screenshot of XML`() = shoot("xml", "a.xml", XML)
 
-    fun `test YAML`() = shoot("yaml", "a.yaml", YAML)
+    fun `test screenshot of YAML`() = shoot("yaml", "a.yaml", YAML)
 
     private fun shoot(name: String, file: String, text: String, width: Int = 760, prepare: (EditorEx) -> Unit = {}) {
         open(file, text)

@@ -8,9 +8,33 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | main | `git init`, `docs/DESIGN.md` with the open decisions settled | done |
 | 2026-12-24 | agent: scaffold | Gradle build, `core`, empty feature modules. Main re-ran the full build: 29 tests pass, verifier compatible | done |
 | 2026-12-24 | main | `docs/MODULES.md`, the working rules for feature agents | done |
-| 2026-12-24 | agents: brackets, blame, projectpaths | One worktree and branch each | running |
+| 2026-12-24 | agent: blame | Branch `worktree-agent-aeabb8ac3007ffcf2`, 60 tests pass. Tests use fixed sleeps, have the review look | merged |
+| 2026-12-24 | agent: projectpaths | Branch `worktree-agent-aaf5dcfb019657023`, 49 tests pass | merged |
+| 2026-12-24 | agent: brackets | Branch `worktree-agent-a10dc6497a6276dbe`, 89 tests pass, images checked by main | merged |
+| 2026-12-25 | agent: diffbase | Branch `worktree-agent-ad10e4205e824f123` (also carries brackets), 108 tests, images checked by main. Ask for `diff.autoRefreshIndex=false` or `git diff-index` so it never takes the index lock | merged |
+| 2026-12-24 | agent: review 1 | `brackets` and `projectpaths`, with test-quality. Neither ready: brackets loses colours after a quick undo, projectpaths gives false warnings in five cases. Probes in worktree `agent-a209015a66c265eda` | done |
+| 2026-12-25 | agent: brackets | Review findings B1 to B6 and test gaps fixed. Reviewer's probes re-run by main and pass | merged |
+| 2026-12-25 | agent: projectpaths | Review findings P1 to P6 and test gaps fixed. Reviewer's probes re-run by main and pass | merged |
 | 2026-12-24 | agent: bongo-vet | Vetted: safe, art unlicensed for publishing. Port waits for the scaffold. Clone in the session scratchpad `bongo-src` | vetting done |
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
+| 2026-12-25 | agent: catalogs | Branch `worktree-agent-aaaaef530e32545be` (also carries brackets), 76 tests pass, images checked by main | merged |
+| 2026-12-25 | agent: mismatch | Branch `worktree-agent-aa047ba24b1f4f0c3`, 65 tests pass, images checked by main | merged |
+| 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | open |
+| 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | merged |
+| 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | merged |
+| 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality. Diffbase: 3 must-fix, 6 should-fix. Blame: 2 must-fix, 2 should-fix. Probes and trial fixes (`6b417c7`) in worktree `agent-a1535f8320a44b9c7` | done |
+| 2026-12-25 | main | Found why tests hang now and then: Android Studio's Gemini plugin copies skills into `~/.android-studio/skills` at every start, and the new files interrupt a running highlight. Gemini is now off in the test and sandbox IDEs. Its past runs added eight skill folders there, the same ones Adam's own IDE installs, so they stay | done |
+| 2026-12-25 | agent: diffbase | Fixing D1 to D9 and test gaps | running |
+| 2026-12-25 | agent: blame | Fix B1 to B4 and test gaps | queued |
+| 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
+| 2026-12-25 | agent: catalogs | Review findings C1 to C10 and test gaps fixed, 149 tests. Main read the network code and re-ran the reviewer's probes: three still fail, and all three assert things the new rules changed on purpose | merged |
+| 2026-12-25 | agent: mismatch | Fixing review findings M1 to M3 and test gaps | running |
+| 2026-12-25 | agent: bongo-vet | Branch `worktree-bongocat`, 34 tests, images checked by main. | merged |
+| 2026-12-25 | agent: review 4 | `exceptions`, `expectactual` and `bongocat`, with test-quality. Exceptions: 4 must-fix. Expectactual: 2 must-fix, 5 should-fix. Bongo Cat: 1 optional. Probes in worktree `agent-ae4f8d04559511526` | done |
+| 2026-12-25 | agent: exceptions | Review findings E1 to E9 fixed, and InterruptedException ignored by default. 129 tests, plus the reviewer's 16 re-run by main. AnkiDroid went from 178 warnings to 170, all InterruptedException | merged |
+| 2026-12-25 | agent: expectactual | Fixing A1 to A7 and test gaps. Prefer a public way over `KotlinBuildSystemFacade` | running |
+| 2026-12-25 | main | Bongo Cat: cancellation rethrown, four tests added, each checked against a planted fault. 38 tests | merged |
+| 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | open |
 
 ## Order of work
 

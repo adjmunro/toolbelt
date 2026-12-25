@@ -8,6 +8,7 @@ Read [DESIGN.md](DESIGN.md) for what each feature does. This page is how to buil
 - Work in your own git worktree. Two Gradle builds in one checkout corrupt each other.
 - Commit to your worktree's branch. Never push, never touch `main`, never switch branches in another checkout.
 - Don't start, stop or configure the installed Android Studio, and don't write to `~/Library`, `~/.android` or `~/.gradle` config. `runIde` opens a window on Adam's screen, so leave it to the main session.
+- The plugin verifier shares `~/.pluginVerifier` between worktrees and fails if two run at once. Set `JAVA_TOOL_OPTIONS=-Dplugin.verifier.home.dir=<folder under your build directory>` when you run it.
 - Never run `./gradlew --stop`. It kills other agents' daemons.
 - `git clone` from GitHub over HTTPS gets rewritten to SSH and fails. Use `GIT_CONFIG_GLOBAL=/dev/null git clone …` for public repos, into the scratchpad.
 - Build 262 is newer than most documentation. Check an API with `javap` against the jars in `~/Applications/Android Studio.app/Contents` before relying on it.

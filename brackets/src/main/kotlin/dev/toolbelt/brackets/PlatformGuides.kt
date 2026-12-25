@@ -6,6 +6,7 @@ import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.IndentGuideDescriptor
 import com.intellij.openapi.editor.markup.CustomHighlighterRenderer
 import com.intellij.openapi.editor.markup.RangeHighlighter
+import com.intellij.openapi.util.Key
 import com.intellij.psi.PsiDocumentManager
 
 /**
@@ -34,15 +35,27 @@ class PlatformGuides(private val editor: Editor) {
         }
     }
 
-    /**
-     * Gives the guides back rather than having deleted them. The IDE skips its pass when the text hasn't
-     * changed since the last run, so deleted ones would stay away until the next edit.
-     */
+    /** Gives the guides back, and has the IDE's next pass fix whatever editing did to them meanwhile. */
     fun restore() {
+        if (hidden.isEmpty()) return
         for ((highlighter, renderer) in hidden) {
             if (highlighter.isValid && highlighter.customRenderer == null) highlighter.customRenderer = renderer
         }
         hidden.clear()
+        forgetLastRun()
+    }
+
+    /**
+     * The IDE skips its pass when the text has the same stamp as on its last run. Undo brings an old stamp
+     * back, but not the guides that went with the deleted text, so they would stay away until the next edit.
+     *
+     * Looking a key up by name is deprecated, but the stamp's key is private and there is no public way to have
+     * the guides built again. If the key is ever renamed, only that rare case suffers.
+     */
+    @Suppress("DEPRECATION")
+    private fun forgetLastRun() {
+        val lastRun = Key.findKeyByName("LAST_TIME_INDENTS_BUILT") ?: return
+        editor.putUserData(lastRun, null)
     }
 
     companion object {

@@ -1,6 +1,7 @@
 package dev.toolbelt.brackets
 
 import com.intellij.codeInsight.daemon.impl.indentGuide.IndentGuideRenderer
+import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.impl.DocumentMarkupModel
 import com.intellij.openapi.editor.markup.RangeHighlighter
@@ -69,9 +70,23 @@ abstract class BracketsTestCase : BasePlatformTestCase() {
     protected fun platformGuides(editor: Editor = myFixture.editor): List<RangeHighlighter> =
         editor.markupModel.allHighlighters.filter { it.customRenderer is IndentGuideRenderer }
 
-    /** The brackets drawn faded, as text. */
-    protected fun faded(): String = myFixture.editor.markupModel.allHighlighters
+    protected fun fades(): List<RangeHighlighter> = myFixture.editor.markupModel.allHighlighters
         .filter { it.layer == BracketsService.LAYER + 1 }
         .sortedBy { it.startOffset }
+
+    /** Selects [text], deletes it and undoes that, which gives the document its old modification stamp back. */
+    protected fun deleteAndUndo(text: String, between: () -> Unit = {}) {
+        val before = myFixture.editor.document.text
+        val at = before.indexOf(text)
+        myFixture.editor.selectionModel.setSelection(at, at + text.length)
+        myFixture.performEditorAction(IdeActions.ACTION_EDITOR_DELETE)
+        assertEquals(before.length - text.length, myFixture.editor.document.textLength)
+        between()
+        myFixture.performEditorAction(IdeActions.ACTION_UNDO)
+        assertEquals(before, myFixture.editor.document.text)
+    }
+
+    /** The brackets drawn faded, as text. */
+    protected fun faded(): String = fades()
         .joinToString("") { it.document.charsSequence.substring(it.startOffset, it.endOffset) }
 }
