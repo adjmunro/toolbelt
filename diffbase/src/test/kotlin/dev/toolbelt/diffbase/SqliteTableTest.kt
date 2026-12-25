@@ -58,8 +58,10 @@ class SqliteTableTest : UsefulTestCase() {
         val cell = page + bytes[page + 8].toUByte().toInt() * 256 + bytes[page + 9].toUByte().toInt()
         // Length of the record, row ID, length of its header, type and length of the only value, the value.
         assertEquals(listOf(5, 1, 2, 19, 'a'.code), bytes.slice(cell until cell + 5).map { it.toInt() })
-        val huge = byteArrayOf(0x87.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F)
-        for (at in listOf(cell, cell + 2, cell + 3)) {
+        // Either way an array of 2,147,483,647 bytes, more than Java can make however much memory there is.
+        val record = byteArrayOf(0x87.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F)
+        val value = byteArrayOf(0x90.toByte(), 0x80.toByte(), 0x80.toByte(), 0x80.toByte(), 0x0B)
+        for ((at, huge) in listOf(cell to record, cell + 2 to record, cell + 3 to value)) {
             val damaged = bytes.copyOf()
             // The cell is the last thing in the page, so make room for the longer number.
             val moved = page + 2048

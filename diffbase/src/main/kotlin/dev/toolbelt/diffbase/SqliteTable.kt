@@ -84,7 +84,6 @@ class SqliteTable private constructor(private val file: ByteBuffer) {
 
     private fun record(payload: ByteBuffer): List<String?> {
         val headerEnd = varint(payload)
-        if (headerEnd !in 0..payload.capacity()) throw IOException("A header of $headerEnd bytes doesn't fit in its record")
         val types = ArrayList<Long>()
         while (payload.position() < headerEnd) types += varint(payload)
         return types.map { type ->

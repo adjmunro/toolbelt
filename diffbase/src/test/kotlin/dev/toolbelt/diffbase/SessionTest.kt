@@ -604,9 +604,12 @@ class SessionTest : GitTestCase() {
         WriteAction.run<Throwable> { file("dir/a.txt").move(this, VfsUtil.createDirectories("${file(repo.path).path}/other")) }
         waitUntil("the move is listed") { service.isSettled && changes() == listOf("A other/a.txt", "D dir/a.txt") }
 
-        edit(editor.document) { insertString(0, "x\n") }
-        save(editor.document)
+        // Only the unsaved line is left to list, and only where the file is now.
         repo.commit("moved")
+        refresh()
+        assertEquals(listOf("M other/a.txt"), changes())
+        save(editor.document)
+        repo.commit("saved")
         refresh()
         assertEmpty(changes())
     }
@@ -628,9 +631,8 @@ class SessionTest : GitTestCase() {
                 settle()
             }
             pick(Base.Uncommitted)
-            // The IDE only tells about files it has seen before.
-            file("ignored/build/seed.txt")
-            file("ignored/kept/a.txt")
+            // The IDE only tells about new files in folders it has looked into.
+            for (name in listOf("build", "kept")) assertNotEmpty(file("ignored/$name").children.toList())
             notice()
             val before = runs()
             assertTrue(before > 0)
@@ -673,6 +675,7 @@ class SessionTest : GitTestCase() {
 
     fun `test names with a line break or with accents as two characters`() {
         for (name in listOf("a\nb.txt", "cafe\u0301.txt")) repo.write(name, "1\n")
+        repo.write("the\u0301.txt", "1\n")
         repo.commit("a")
         for (name in listOf("a\nb.txt", "cafe\u0301.txt")) repo.write(name, "2\n")
         register()
@@ -682,6 +685,10 @@ class SessionTest : GitTestCase() {
         val accented = file(repo.path).children.single { it.name.startsWith("caf") }
         assertEquals("-1:1 +1", shown(open(accented)))
         assertNotNull(service.changes[accented.path])
+        // Not on Git's list, so only the disk's form of the name is known.
+        val unchanged = open(file(repo.path).children.single { it.name.startsWith("the") })
+        edit(unchanged.document) { insertString(0, "0\n") }
+        assertEquals("+1", shown(unchanged))
     }
 
     fun `test an edit keeps every highlight and old line that it doesn't touch`() {

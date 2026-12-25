@@ -106,7 +106,7 @@ class BaseResolver(private val git: GitCli, commonDir: Path, private val tip: St
 
     /** True until the first commit on [branch]. Its log then only says where it was created. */
     private fun isUnchanged(branch: String): Boolean =
-        git.read(GitCommand.REF_LOG, "show", "--no-show-signature", "--format=%H", Base.LOCAL_PREFIX + branch, "--")?.lines()?.count { it.isNotEmpty() } == 1
+        git.read(GitCommand.REF_LOG, "show", "--format=%H", Base.LOCAL_PREFIX + branch, "--")?.lines()?.count { it.isNotEmpty() } == 1
 
     private fun distance(from: String, to: String): Int =
         git.read(GitCommand.REV_LIST, "--count", "$from..$to")?.trim()?.toIntOrNull() ?: Int.MAX_VALUE

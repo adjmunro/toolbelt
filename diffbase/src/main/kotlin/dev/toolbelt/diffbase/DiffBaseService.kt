@@ -115,7 +115,7 @@ class DiffBaseService(private val project: Project, val scope: CoroutineScope) :
     suspend fun findCommit(repository: GitRepository, revision: String): Base.Commit? = withContext(Dispatchers.IO) {
         val git = GitCli(project, repository.root)
         val hash = git.commit(revision) ?: return@withContext null
-        val subject = git.read(GitCommand.LOG, "-1", "--no-show-signature", "--format=%s", hash, "--").orEmpty().trim()
+        val subject = git.read(GitCommand.LOG, "-1", "--format=%s", hash, "--").orEmpty().trim()
         Base.Commit(hash, subject)
     }
 

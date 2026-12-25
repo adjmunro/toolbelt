@@ -97,7 +97,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
 
     init {
         val connection = project.messageBus.connect(this)
-        connection.subscribe(GitRepository.GIT_REPO_CHANGE, GitRepositoryChangeListener { request(it, Due.BASE) })
+        connection.subscribe(GitRepository.GIT_REPO_CHANGE, GitRepositoryChangeListener(::repositoryChanged))
         connection.subscribe(VcsRepositoryManager.VCS_REPOSITORY_MAPPING_UPDATED, VcsRepositoryMappingListener { requestAll() })
         connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
             override fun after(events: List<VFileEvent>) = filesChanged(events)
@@ -167,6 +167,12 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
     private fun request(root: String, what: Due) {
         due.merge(root, what, ::maxOf)
         wakeUp.trySend(Unit)
+    }
+
+    private fun repositoryChanged(repository: GitRepository) {
+        request(repository, Due.BASE)
+        // A submodule that moved to another commit is a changed file of the root around it.
+        roots.keys.filter { repository.root.path.startsWith("$it/") }.forEach { request(it, Due.FILES) }
     }
 
     private fun requestAll() {
@@ -292,7 +298,7 @@ class DiffBaseSession(private val project: Project, private val scope: Coroutine
         if (branch in remembered) return
         val gone = remembered - repository.branches.localBranches.mapTo(HashSet()) { it.name } - ""
         if (gone.isEmpty()) return
-        val log = git.read(GitCommand.REF_LOG, "show", "--no-show-signature", "--format=%gs", Base.LOCAL_PREFIX + branch, "--") ?: return
+        val log = git.read(GitCommand.REF_LOG, "show", "--format=%gs", Base.LOCAL_PREFIX + branch, "--") ?: return
         val from = log.lineSequence().mapNotNull { RENAMED.find(it)?.groupValues?.get(1) }.find { it in gone } ?: return
         store.rename(root, from, branch)
     }

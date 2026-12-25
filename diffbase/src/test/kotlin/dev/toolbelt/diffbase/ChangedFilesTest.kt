@@ -111,10 +111,20 @@ class ChangedFilesTest : GitTestCase() {
         val base = repo.commit("a", "a.txt", "1\n")
         repo.git("config", "core.splitIndex", "true")
         repo.git("update-index", "--split-index")
-        assertTrue(Files.list(repo.path.resolve(".git")).use { files -> files.anyMatch { it.fileName.toString().startsWith("sharedindex.") } })
+        assertTrue(hasSharedIndex())
         assertOnlyReads(base, repo)
         repo.write("a.txt", "2 longer\n")
         assertEquals(listOf("CHANGED a.txt"), load(base))
+    }
+
+    private fun hasSharedIndex() =
+        Files.list(repo.path.resolve(".git")).use { files -> files.anyMatch { it.fileName.toString().startsWith("sharedindex.") } }
+
+    fun `test an index that is yet to be split is not split by this`() {
+        val base = repo.commit("a", "a.txt", "1\n")
+        repo.git("config", "core.splitIndex", "true")
+        assertOnlyReads(base, repo)
+        assertFalse(hasSharedIndex())
     }
 
     fun `test a linked worktree uses its own index`() {
@@ -157,15 +167,15 @@ class ChangedFilesTest : GitTestCase() {
         repo.git("config", "diff.renameLimit", "1")
         for (i in 1..3) repo.write("old/$i.txt", text(i))
         val few = repo.commit("few")
-        for (i in 1..3) repo.write("new/$i.txt", text(i) + "\nmore")
+        // Git pairs files with the same name first, without looking at the limit.
+        for (i in 1..3) repo.write("new/new$i.txt", text(i) + "\nmore")
         for (i in 1..3) repo.delete("old/$i.txt")
         repo.git("add", "--all")
-        assertEquals((1..3).map { "CHANGED new/$it.txt from old/$it.txt" }, load(few))
+        assertEquals((1..3).map { "CHANGED new/new$it.txt from old/$it.txt" }, load(few))
 
         for (i in 1..401) repo.write("many/$i.txt", text(i))
         val many = repo.commit("many")
         for (i in 1..401) repo.delete("many/$i.txt")
-        // Git pairs files with the same name first, without looking at the limit.
         for (i in 1..401) repo.write("moved/new$i.txt", text(i) + "\nmore")
         repo.git("add", "--all")
         assertEquals(setOf("ADDED", "DELETED"), load(many).mapTo(HashSet()) { it.substringBefore(' ') })
