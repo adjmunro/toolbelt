@@ -29,6 +29,7 @@ import com.intellij.ui.TreeUIHelper
 import com.intellij.ui.components.JBPanel
 import com.intellij.util.EditSourceOnDoubleClickHandler
 import com.intellij.util.EditSourceOnEnterKeyHandler
+import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.launchOnShow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -72,7 +73,7 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
         bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun selectionChanged(event: FileEditorManagerEvent) {
                 // With the focus in the list, the user is looking for something else.
-                if (list.isShowing && !list.hasFocus()) event.newFile?.let(::follow)
+                if (UIUtil.isShowing(list) && !list.hasFocus()) event.newFile?.let(::follow)
             }
         })
         bus.subscribe(FileStatusListener.TOPIC, object : FileStatusListener {
@@ -104,14 +105,14 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
         val top = list.visibleRect.y
         // Hold on to the first row in sight that is still there.
         val anchor = (list.firstVisibleIndex.coerceAtLeast(0) until before.size).firstNotNullOfOrNull { index ->
-            newBuilds.indexOf(before[index].file).takeIf { it >= 0 }?.let { it to top - list.getCellBounds(index, index).y }
+            rowOf(before[index].file, newBuilds).takeIf { it >= 0 }?.let { it to top - list.getCellBounds(index, index).y }
         }
 
         builds = newBuilds
         isSelecting = true
         try {
             rows.set(newBuilds)
-            list.selectedIndices = selected.map(newBuilds::indexOf).filter { it >= 0 }.toIntArray()
+            list.selectedIndices = selected.map { rowOf(it, newBuilds) }.filter { it >= 0 }.toIntArray()
         } finally {
             isSelecting = false
         }
@@ -128,8 +129,8 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
         if (before.none { it.file.file == edited } && !(list.hasFocus() && before.isNotEmpty())) follow(edited)
     }
 
-    private fun List<GradleBuild>.indexOf(file: GradleFile): Int {
-        val files = flatMap { it.files }
+    private fun rowOf(file: GradleFile, builds: List<GradleBuild>): Int {
+        val files = builds.flatMap { it.files }
         return files.indexOfFirst { it.file == file.file }.takeIf { it >= 0 } ?: files.indexOfFirst { it.path == file.path }
     }
 

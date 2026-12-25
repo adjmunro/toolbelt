@@ -234,9 +234,9 @@ internal class GradleFilesReader(private val project: Project) {
     private fun projectName(view: BuildView): String =
         view.settings?.rootProjectName?.ifBlank { null } ?: view.synced?.name ?: view.root.name
 
-    private fun placeOf(build: FoundBuild): String {
+    private fun placeOf(build: FoundBuild): String? {
         val from = if (build.isMain) project.basePath?.let(::directory) else build.main
-        return from?.let { pathFrom(it, build.view.root) } ?: build.view.root.path
+        return from?.let { pathFrom(it, build.view.root) }
     }
 
     private fun pathFrom(root: VirtualFile, file: VirtualFile): String = FileUtil.getRelativePath(root.path, file.path, '/') ?: file.path
