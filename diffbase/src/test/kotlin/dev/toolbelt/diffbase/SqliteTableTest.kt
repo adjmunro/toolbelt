@@ -68,6 +68,8 @@ class SqliteTableTest : UsefulTestCase() {
             bytes.copyInto(damaged, moved, cell, at)
             huge.copyInto(damaged, moved + at - cell)
             bytes.copyInto(damaged, moved + at - cell + huge.size, at + 1, page + 4096)
+            // The record grew too, unless its length is what's damaged.
+            if (at > cell) damaged[moved] = 9
             damaged[page + 8] = 8
             damaged[page + 9] = 0
             assertTrue("byte ${at - cell}", isDamaged(damaged))

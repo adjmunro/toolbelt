@@ -87,12 +87,7 @@ class GitCli(private val project: Project, val root: VirtualFile) {
      * Null when [commit] has no such file, or it is not on this machine.
      */
     @RequiresBackgroundThread
-    fun content(commit: String, path: String): ByteArray? {
-        // The disk may have the accents of a name in another form than Git.
-        return load(commit, path) ?: path.composed.takeIf { it != path }?.let { load(commit, it) }
-    }
-
-    private fun load(commit: String, path: String): ByteArray? = try {
+    fun content(commit: String, path: String): ByteArray? = try {
         ContentRevisionCache.getOrLoadAsBytes(
             project,
             VcsUtil.getFilePath("${root.path}/$path", false),

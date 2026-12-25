@@ -434,7 +434,9 @@ class SessionTest : GitTestCase() {
         inner.write("a.txt", "2 longer\n")
         repo.commit("the commit of the submodule")
         pick(Base.Uncommitted, outerRoot)
+        refresh()
         assertEmpty(changes())
+        // This changes no file on disk, except in the Git folder.
         inner.commit("c")
         refresh()
         assertEquals(listOf("M lib"), changes())
