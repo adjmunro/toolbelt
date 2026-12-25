@@ -157,6 +157,11 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
         vcs.waitForInitialized()
         roots.forEach { VfsUtil.markDirtyAndRefresh(false, true, true, file(it)) }
         vcs.setDirectoryMappings(roots.map { VcsDirectoryMapping(it.toString(), "Git") })
+        // The IDE finds repositories in the background. Until then every file looks as if it had no blame.
+        val expected = roots.filter { Files.exists(it.resolve(".git")) }.map { it.toString() }.toSet()
+        waitFor("repositories in the IDE", expected) {
+            GitRepositoryManager.getInstance(project).repositories.map { it.root.path }.toSet()
+        }
         syncWithDisk()
     }
 

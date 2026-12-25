@@ -225,8 +225,7 @@ class QuietFilesTest : GitBlameTestCase() {
         openProject()
         val editor = open("a.txt", line = 1)
         fun blame() = runInEdtAndGet { project.service<BlameAnnotations>().blame(editor.document, 1) }
-        waitFor("loaded", true) { blame() != LineBlame.NotLoaded }
-        assertEquals(LineBlame.NotReady, blame())
+        waitFor("blame once git has run", LineBlame.NotReady) { blame() }
 
         // An edit makes the IDE load HEAD's text, and the lines then go through the change tracker.
         editor.type(runInEdtAndGet { editor.document.textLength }, "four")
