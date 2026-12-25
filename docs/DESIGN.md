@@ -206,7 +206,7 @@ Adam asked for this on 2026-12-25: a file browser for only the Gradle files and 
 **What it lists**
 - One flat list for each build, with the main build first. Included builds and `buildSrc` follow, each under its own name. No folders to open. Type to jump to a name.
 - In each build, in this order:
-  1. Files for the whole build: the settings script, version catalogues, the root build script, `gradle.properties`, `local.properties`, and the wrapper and daemon properties.
+  1. Files for the whole build: the settings script, version catalogues, the root build script, `gradle.properties`, `local.properties`, and the wrapper and daemon properties. The root build script is labelled with the project's name and "root" in grey, not with its path, which is only `:`. There is no colon before the name, because a module can have the same one: okhttp has both a root project okhttp and a module `:okhttp`.
   2. A build script for each module, sorted by path. The label is the module's path, such as `:feature:login`, with the file name in grey after it. Custom build file names count too.
   3. Other scripts: precompiled plugins, labelled with the plugin ID they create, and scripts that others apply, labelled with their file name and folder.
 - Modules without a build script are left out. So is everything under a build folder, and sample or test scripts that belong to no build.
