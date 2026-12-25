@@ -24,7 +24,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | merged |
 | 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality. Diffbase: 3 must-fix, 6 should-fix. Blame: 2 must-fix, 2 should-fix. Probes and trial fixes (`6b417c7`) in worktree `agent-a1535f8320a44b9c7` | done |
 | 2026-12-25 | main | Found why tests hang now and then: Android Studio's Gemini plugin copies skills into `~/.android-studio/skills` at every start, and the new files interrupt a running highlight. Gemini is now off in the test and sandbox IDEs. Its past runs added eight skill folders there, the same ones Adam's own IDE installs, so they stay | done |
-| 2026-12-25 | agent: diffbase | Fixing D1 to D9 and test gaps | running |
+| 2026-12-25 | agent: diffbase | Review findings D1 to D9 and test gaps fixed. 141 tests, plus the reviewer's 20 re-run by main: one fails on purpose, because the write-ahead-log check is one level up | merged |
+| 2026-12-25 | main | All nine modules merged. Full checks, then a sandbox run | running |
 | 2026-12-25 | agent: blame | Review findings B1 to B4 and test gaps fixed. 70 tests, plus the reviewer's 9 re-run by main | merged |
 | 2026-12-25 | main | `README.md` drafted. Check it against the last three modules once they are merged | draft |
 | 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
