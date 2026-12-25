@@ -1,6 +1,6 @@
 # Toolbelt
 
-One plugin for Android Studio that replaces ten others with only the features I use. All of its code is in this repo.
+One plugin for Android Studio that replaces ten others with only the features I use, and adds two of its own: zen mode and palettes. All of its code is in this repo.
 
 It is built for Android Studio 2026.2.3 (build 262).
 
@@ -64,6 +64,24 @@ No action has a keyboard shortcut by default. Search for its name in Keymap to a
 | Type mismatch hints | Shows only the part of a Kotlin type that differs, at the end of the line | Hover for the full types |
 | Checked exceptions | Warns about checked exceptions that Kotlin code neither catches nor declares, with fixes | ⌥⏎ on the warning |
 | Bongo cat | Taps along as you type | |
+| Zen mode | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
+| Palettes | Separate windows that hold several tool windows, with tabs | Window, Palettes, or right-click a tool window's header |
+
+### Zen mode
+
+- It is not the IDE's own "Zen Mode", which is next to it in the menu. That one hides line numbers and more, and has nothing like double Esc.
+- Editor tabs stay unless you hide them in Settings, Toolbelt, Zen Mode. The toolbar and status bar can come back with double Esc too.
+- An Esc that closes something doesn't count. In the terminal Esc belongs to the program running there, so click into the editor first or give the action a shortcut.
+- A tool window that opens in the background, such as Run, stays hidden until double Esc. One that takes the focus shows.
+- Palettes and floating tool windows stay where they are.
+- Updating or removing Toolbelt ends zen mode. A project that was closed in zen mode may then open with its tool windows hidden. Their buttons bring them back.
+
+### Palettes
+
+- **Fill one:** drag a tool window in by its header or button, or right-click its header and choose "Move to Palette".
+- **Join and split:** drag one floating window onto or against another, and a coloured area shows where it will land. Drag a tool window out by its header, or a tab by its label. ⇧ moves a window without joining it, and Esc cancels.
+- **Hide a tool window** in a palette and its space closes up. Its shortcut brings it back to the same place.
+- **Close a palette** and its tool windows go back to the main window. Window, Palettes reopens any of the last ten.
 
 ## What goes over the network
 
