@@ -29,14 +29,14 @@ Child settings page, in `toolbelt-<module>.xml`:
 
 ```xml
 <extensions defaultExtensionNs="com.intellij">
-  <applicationConfigurable parentId="dev.toolbelt.settings" id="dev.toolbelt.settings.blame"
-      displayName="Git Blame" instance="dev.toolbelt.blame.BlameConfigurable"/>
+  <applicationConfigurable parentId="nz.adjmunro.toolbelt.settings" id="nz.adjmunro.toolbelt.settings.blame"
+      displayName="Git Blame" instance="nz.adjmunro.toolbelt.blame.BlameConfigurable"/>
 </extensions>
 ```
 
 Another bundled plugin needs `bundledPlugins("Git4Idea")` in the module's `build.gradle.kts` and `<depends>Git4Idea</depends>` in its XML.
 
-Tests that need types use `JvmProjectDescriptor` from `core`, and `runInDispatchThread() = false` because the Analysis API refuses the EDT. `mismatch/src/test/kotlin/dev/toolbelt/mismatch/AnalysisApiTest.kt` is a working example.
+Tests that need types use `JvmProjectDescriptor` from `core`, and `runInDispatchThread() = false` because the Analysis API refuses the EDT. `mismatch/src/test/kotlin/nz/adjmunro/toolbelt/mismatch/AnalysisApiTest.kt` is a working example.
 
 ## Seeing it work
 

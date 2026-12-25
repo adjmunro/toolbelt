@@ -2,7 +2,7 @@
   <depends>Git4Idea</depends>
   <depends>org.jetbrains.android</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="diffbase"
         displayName="Diff base"
@@ -10,66 +10,66 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
-    <postStartupActivity implementation="dev.toolbelt.diffbase.DiffBaseStartup"/>
+    <postStartupActivity implementation="nz.adjmunro.toolbelt.diffbase.DiffBaseStartup"/>
     <statusBarWidgetFactory
-        id="dev.toolbelt.diffbase"
-        implementation="dev.toolbelt.diffbase.DiffBaseWidgetFactory"
+        id="nz.adjmunro.toolbelt.diffbase"
+        implementation="nz.adjmunro.toolbelt.diffbase.DiffBaseWidgetFactory"
         order="after CodeStyleStatusBarWidget"/>
     <!-- Last, so that a base in use has the final say over other plugins' colours. -->
-    <projectViewNodeDecorator implementation="dev.toolbelt.diffbase.DiffBaseNodeDecorator" order="last"/>
-    <treeStructureProvider implementation="dev.toolbelt.diffbase.DiffBaseTreeStructureProvider" order="last"/>
-    <colorSettingsPage implementation="dev.toolbelt.diffbase.DiffColorSettingsPage"/>
+    <projectViewNodeDecorator implementation="nz.adjmunro.toolbelt.diffbase.DiffBaseNodeDecorator" order="last"/>
+    <treeStructureProvider implementation="nz.adjmunro.toolbelt.diffbase.DiffBaseTreeStructureProvider" order="last"/>
+    <colorSettingsPage implementation="nz.adjmunro.toolbelt.diffbase.DiffColorSettingsPage"/>
     <!-- Every other light or dark scheme inherits from one of these two. -->
     <additionalTextAttributes scheme="Default" file="colorSchemes/ToolbeltDiffBaseLight.xml"/>
     <additionalTextAttributes scheme="Darcula" file="colorSchemes/ToolbeltDiffBaseDark.xml"/>
     <applicationConfigurable
-        parentId="dev.toolbelt.settings"
-        id="dev.toolbelt.settings.diffbase"
+        parentId="nz.adjmunro.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings.diffbase"
         displayName="Diff Base"
-        instance="dev.toolbelt.diffbase.DiffBaseConfigurable"/>
+        instance="nz.adjmunro.toolbelt.diffbase.DiffBaseConfigurable"/>
   </extensions>
 
   <applicationListeners>
     <listener
-        class="dev.toolbelt.diffbase.DiffBaseSwitchListener"
-        topic="dev.toolbelt.core.FeatureToggleListener"/>
+        class="nz.adjmunro.toolbelt.diffbase.DiffBaseSwitchListener"
+        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
 
   <projectListeners>
     <listener
-        class="dev.toolbelt.diffbase.DiffBaseRootsListener"
+        class="nz.adjmunro.toolbelt.diffbase.DiffBaseRootsListener"
         topic="com.intellij.dvcs.repo.VcsRepositoryMappingListener"/>
   </projectListeners>
 
   <actions>
     <action
-        id="dev.toolbelt.diffbase.Toggle"
-        class="dev.toolbelt.diffbase.ToggleDiffBaseAction"
+        id="nz.adjmunro.toolbelt.diffbase.Toggle"
+        class="nz.adjmunro.toolbelt.diffbase.ToggleDiffBaseAction"
         text="Highlight Changes Since Diff Base"
         description="Turns the highlighting off, or back on with the last base"/>
     <action
-        id="dev.toolbelt.diffbase.Switch"
-        class="dev.toolbelt.diffbase.SwitchDiffBaseAction"
+        id="nz.adjmunro.toolbelt.diffbase.Switch"
+        class="nz.adjmunro.toolbelt.diffbase.SwitchDiffBaseAction"
         text="Switch Diff Base…"
         description="Picks the commit or branch to compare the project with"/>
     <action
-        id="dev.toolbelt.diffbase.Next"
-        class="dev.toolbelt.diffbase.NextDifferenceAction"
+        id="nz.adjmunro.toolbelt.diffbase.Next"
+        class="nz.adjmunro.toolbelt.diffbase.NextDifferenceAction"
         text="Next Difference from Diff Base"/>
     <action
-        id="dev.toolbelt.diffbase.Previous"
-        class="dev.toolbelt.diffbase.PreviousDifferenceAction"
+        id="nz.adjmunro.toolbelt.diffbase.Previous"
+        class="nz.adjmunro.toolbelt.diffbase.PreviousDifferenceAction"
         text="Previous Difference from Diff Base"/>
     <action
-        id="dev.toolbelt.diffbase.SinceCommit"
-        class="dev.toolbelt.diffbase.HighlightSinceCommitAction"
+        id="nz.adjmunro.toolbelt.diffbase.SinceCommit"
+        class="nz.adjmunro.toolbelt.diffbase.HighlightSinceCommitAction"
         text="Highlight Changes Since This Commit"
         description="Compares the files on disk and in the editor with this commit">
       <add-to-group group-id="Vcs.Log.ContextMenu" anchor="after" relative-to-action="Vcs.ShowDiffWithLocal"/>
     </action>
     <action
-        id="dev.toolbelt.diffbase.FromBranch"
-        class="dev.toolbelt.diffbase.HighlightFromBranchAction"
+        id="nz.adjmunro.toolbelt.diffbase.FromBranch"
+        class="nz.adjmunro.toolbelt.diffbase.HighlightFromBranchAction"
         text="Highlight Changes Since Fork"
         description="Compares the files on disk and in the editor with the commit where this branch forked from the selected one">
       <add-to-group group-id="Git.Branch" anchor="last"/>

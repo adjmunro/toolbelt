@@ -1,7 +1,7 @@
 <idea-plugin>
   <depends>Git4Idea</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="blame"
         displayName="Git blame"
@@ -9,43 +9,43 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
-    <postStartupActivity implementation="dev.toolbelt.blame.BlameStartup"/>
+    <postStartupActivity implementation="nz.adjmunro.toolbelt.blame.BlameStartup"/>
     <applicationConfigurable
-        parentId="dev.toolbelt.settings"
-        id="dev.toolbelt.settings.blame"
+        parentId="nz.adjmunro.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings.blame"
         displayName="Git Blame"
-        instance="dev.toolbelt.blame.BlameConfigurable"/>
-    <colorSettingsPage implementation="dev.toolbelt.blame.BlameColorSettingsPage"/>
+        instance="nz.adjmunro.toolbelt.blame.BlameConfigurable"/>
+    <colorSettingsPage implementation="nz.adjmunro.toolbelt.blame.BlameColorSettingsPage"/>
     <statusBarWidgetFactory
-        id="dev.toolbelt.blame"
-        implementation="dev.toolbelt.blame.BlameWidgetFactory"
+        id="nz.adjmunro.toolbelt.blame"
+        implementation="nz.adjmunro.toolbelt.blame.BlameWidgetFactory"
         order="first"/>
   </extensions>
 
   <actions>
     <action
-        id="dev.toolbelt.blame.CopyCommitRef"
-        class="dev.toolbelt.blame.CopyCommitRefAction"
+        id="nz.adjmunro.toolbelt.blame.CopyCommitRef"
+        class="nz.adjmunro.toolbelt.blame.CopyCommitRefAction"
         text="Copy Commit Ref"
         description="Copy the full hash of the commit that last changed the caret's line">
       <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="$Copy"/>
     </action>
     <action
-        id="dev.toolbelt.blame.ShowCommitInLog"
-        class="dev.toolbelt.blame.ShowCommitInLogAction"
+        id="nz.adjmunro.toolbelt.blame.ShowCommitInLog"
+        class="nz.adjmunro.toolbelt.blame.ShowCommitInLogAction"
         text="Show Caret Line's Commit in Git Log"
         description="Open the commit that last changed the caret's line in the Git log"/>
     <action
-        id="dev.toolbelt.blame.ToggleInline"
-        class="dev.toolbelt.blame.ToggleInlineBlameAction"
+        id="nz.adjmunro.toolbelt.blame.ToggleInline"
+        class="nz.adjmunro.toolbelt.blame.ToggleInlineBlameAction"
         text="Inline Git Blame"
         description="Show or hide blame text at the end of the caret's line"/>
     <!-- Right-click on the blame text itself. -->
-    <group id="dev.toolbelt.blame.InlayMenu" searchable="false">
-      <reference ref="dev.toolbelt.blame.CopyCommitRef"/>
-      <reference ref="dev.toolbelt.blame.ShowCommitInLog"/>
+    <group id="nz.adjmunro.toolbelt.blame.InlayMenu" searchable="false">
+      <reference ref="nz.adjmunro.toolbelt.blame.CopyCommitRef"/>
+      <reference ref="nz.adjmunro.toolbelt.blame.ShowCommitInLog"/>
       <separator/>
-      <reference ref="dev.toolbelt.blame.ToggleInline"/>
+      <reference ref="nz.adjmunro.toolbelt.blame.ToggleInline"/>
     </group>
   </actions>
 </idea-plugin>

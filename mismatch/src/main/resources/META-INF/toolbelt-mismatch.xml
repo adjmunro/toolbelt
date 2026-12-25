@@ -1,7 +1,7 @@
 <idea-plugin>
   <depends>org.jetbrains.kotlin</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="mismatch"
         displayName="Type mismatch hints"
@@ -9,23 +9,23 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
-    <highlightingPassFactory implementation="dev.toolbelt.mismatch.MismatchPassFactory"/>
-    <editorFactoryMouseMotionListener implementation="dev.toolbelt.mismatch.MismatchMouseListener"/>
-    <editorFactoryMouseListener implementation="dev.toolbelt.mismatch.MismatchMouseListener"/>
-    <colorSettingsPage implementation="dev.toolbelt.mismatch.MismatchColorSettingsPage"/>
+    <highlightingPassFactory implementation="nz.adjmunro.toolbelt.mismatch.MismatchPassFactory"/>
+    <editorFactoryMouseMotionListener implementation="nz.adjmunro.toolbelt.mismatch.MismatchMouseListener"/>
+    <editorFactoryMouseListener implementation="nz.adjmunro.toolbelt.mismatch.MismatchMouseListener"/>
+    <colorSettingsPage implementation="nz.adjmunro.toolbelt.mismatch.MismatchColorSettingsPage"/>
     <!-- Every other light or dark scheme inherits from one of these two. -->
     <additionalTextAttributes scheme="Default" file="colorSchemes/ToolbeltMismatchLight.xml"/>
     <additionalTextAttributes scheme="Darcula" file="colorSchemes/ToolbeltMismatchDark.xml"/>
     <applicationConfigurable
-        parentId="dev.toolbelt.settings"
-        id="dev.toolbelt.settings.mismatch"
+        parentId="nz.adjmunro.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings.mismatch"
         displayName="Type Mismatch Hints"
-        instance="dev.toolbelt.mismatch.MismatchConfigurable"/>
+        instance="nz.adjmunro.toolbelt.mismatch.MismatchConfigurable"/>
   </extensions>
 
   <applicationListeners>
     <listener
-        class="dev.toolbelt.mismatch.MismatchToggleListener"
-        topic="dev.toolbelt.core.FeatureToggleListener"/>
+        class="nz.adjmunro.toolbelt.mismatch.MismatchToggleListener"
+        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
 </idea-plugin>

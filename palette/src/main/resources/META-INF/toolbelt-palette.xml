@@ -1,5 +1,5 @@
 <idea-plugin>
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="palette"
         displayName="Palettes"
@@ -7,7 +7,7 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
-    <postStartupActivity implementation="dev.toolbelt.palette.PaletteStartup"/>
+    <postStartupActivity implementation="nz.adjmunro.toolbelt.palette.PaletteStartup"/>
     <notificationGroup id="Toolbelt palettes" displayType="BALLOON"/>
   </extensions>
 
@@ -16,25 +16,25 @@
     <group id="Toolbelt.Palette.Menu" text="Palettes" popup="true">
       <action
           id="Toolbelt.Palette.New"
-          class="dev.toolbelt.palette.NewPaletteAction"
+          class="nz.adjmunro.toolbelt.palette.NewPaletteAction"
           text="New Palette"
           description="Open a window for several tool windows"/>
       <separator/>
-      <group id="Toolbelt.Palette.List" class="dev.toolbelt.palette.PaletteListGroup"/>
+      <group id="Toolbelt.Palette.List" class="nz.adjmunro.toolbelt.palette.PaletteListGroup"/>
       <separator/>
       <action
           id="Toolbelt.Palette.NextTab"
-          class="dev.toolbelt.palette.NextTabAction"
+          class="nz.adjmunro.toolbelt.palette.NextTabAction"
           text="Next Palette Tab"
           description="Show the next set of tool windows"/>
       <action
           id="Toolbelt.Palette.PreviousTab"
-          class="dev.toolbelt.palette.PreviousTabAction"
+          class="nz.adjmunro.toolbelt.palette.PreviousTabAction"
           text="Previous Palette Tab"
           description="Show the previous set of tool windows"/>
       <action
           id="Toolbelt.Palette.Close"
-          class="dev.toolbelt.palette.ClosePaletteAction"
+          class="nz.adjmunro.toolbelt.palette.ClosePaletteAction"
           text="Close Palette"
           description="Close the window and send its tool windows back to the main window"/>
       <add-to-group group-id="WindowMenu" anchor="after" relative-to-action="LayoutsGroup"/>
@@ -43,35 +43,35 @@
     <group id="Toolbelt.Palette.Tabs">
       <action
           id="Toolbelt.Palette.NewTab"
-          class="dev.toolbelt.palette.NewTabAction"
+          class="nz.adjmunro.toolbelt.palette.NewTabAction"
           text="New Palette Tab"
           description="Add a tab for another set of tool windows">
         <override-text place="popup" text="New Tab"/>
       </action>
       <action
           id="Toolbelt.Palette.RenameTab"
-          class="dev.toolbelt.palette.RenameTabAction"
+          class="nz.adjmunro.toolbelt.palette.RenameTabAction"
           text="Rename Palette Tab…"
           description="Rename the tab that is showing">
         <override-text place="popup" text="Rename…"/>
       </action>
       <action
           id="Toolbelt.Palette.MoveTabLeft"
-          class="dev.toolbelt.palette.MoveTabLeftAction"
+          class="nz.adjmunro.toolbelt.palette.MoveTabLeftAction"
           text="Move Palette Tab Left"
           description="Move the tab that is showing one place to the left">
         <override-text place="popup" text="Move Left"/>
       </action>
       <action
           id="Toolbelt.Palette.MoveTabRight"
-          class="dev.toolbelt.palette.MoveTabRightAction"
+          class="nz.adjmunro.toolbelt.palette.MoveTabRightAction"
           text="Move Palette Tab Right"
           description="Move the tab that is showing one place to the right">
         <override-text place="popup" text="Move Right"/>
       </action>
       <action
           id="Toolbelt.Palette.CloseTab"
-          class="dev.toolbelt.palette.CloseTabAction"
+          class="nz.adjmunro.toolbelt.palette.CloseTabAction"
           text="Close Palette Tab"
           description="Close the tab and send its tool windows back to the main window. Closing the last tab closes the palette">
         <override-text place="popup" text="Close Tab"/>
@@ -84,7 +84,7 @@
     -->
     <action
         id="Toolbelt.Palette.MoveIn"
-        class="dev.toolbelt.palette.MoveInAction"
+        class="nz.adjmunro.toolbelt.palette.MoveInAction"
         text="Move to Palette"
         description="Show this tool window in a palette">
       <add-to-group group-id="ToolWindowContextMenu" anchor="last"/>
@@ -93,7 +93,7 @@
     </action>
     <action
         id="Toolbelt.Palette.MoveOut"
-        class="dev.toolbelt.palette.MoveOutAction"
+        class="nz.adjmunro.toolbelt.palette.MoveOutAction"
         text="Move Back to Main Window"
         description="Take this tool window out of every palette and show it where it was">
       <add-to-group group-id="ToolWindowContextMenu" anchor="last"/>

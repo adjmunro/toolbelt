@@ -2,7 +2,7 @@
   <depends>org.jetbrains.kotlin</depends>
   <depends>com.intellij.java</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="exceptions"
         displayName="Checked exceptions"
@@ -19,23 +19,23 @@
         groupName="Toolbelt"
         enabledByDefault="true"
         level="WARNING"
-        implementationClass="dev.toolbelt.exceptions.CheckedExceptionsInspection"/>
+        implementationClass="nz.adjmunro.toolbelt.exceptions.CheckedExceptionsInspection"/>
     <projectConfigurable
-        parentId="dev.toolbelt.settings"
-        id="dev.toolbelt.settings.exceptions"
+        parentId="nz.adjmunro.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings.exceptions"
         displayName="Checked Exceptions"
-        instance="dev.toolbelt.exceptions.ExceptionsConfigurable"/>
+        instance="nz.adjmunro.toolbelt.exceptions.ExceptionsConfigurable"/>
   </extensions>
 
   <applicationListeners>
     <listener
-        class="dev.toolbelt.exceptions.ExceptionsToggleListener"
-        topic="dev.toolbelt.core.FeatureToggleListener"/>
+        class="nz.adjmunro.toolbelt.exceptions.ExceptionsToggleListener"
+        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
 
   <projectListeners>
     <listener
-        class="dev.toolbelt.exceptions.LambdaNotesListener"
+        class="nz.adjmunro.toolbelt.exceptions.LambdaNotesListener"
         topic="com.intellij.openapi.vfs.newvfs.BulkFileListener"/>
   </projectListeners>
 </idea-plugin>

@@ -19,7 +19,7 @@ abstract class WriteTestPluginXml : DefaultTask() {
     fun write() {
         val xml = buildString {
             appendLine("""<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">""")
-            appendLine("""  <id>dev.toolbelt.ide</id>""")
+            appendLine("""  <id>nz.adjmunro.toolbelt</id>""")
             appendLine("""  <name>Toolbelt</name>""")
             appendLine("""  <vendor>Toolbelt</vendor>""")
             appendLine("""  <depends>com.intellij.modules.platform</depends>""")

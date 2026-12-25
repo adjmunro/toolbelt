@@ -5,7 +5,7 @@
   <depends>org.jetbrains.kotlin</depends>
   <depends>org.intellij.groovy</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="projectpaths"
         displayName="Gradle project paths"
@@ -13,7 +13,7 @@
   </extensions>
 
   <applicationListeners>
-    <listener class="dev.toolbelt.projectpaths.ProjectPathsToggle" topic="dev.toolbelt.core.FeatureToggleListener"/>
+    <listener class="nz.adjmunro.toolbelt.projectpaths.ProjectPathsToggle" topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
 
   <extensions defaultExtensionNs="com.intellij">
@@ -21,23 +21,23 @@
     <completion.contributor
         id="toolbeltProjectPathsKotlin" language="kotlin"
         order="first, before KotlinGradleCleanupCompletionContributor, before KotlinCompletionContributor"
-        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionContributor"/>
+        implementationClass="nz.adjmunro.toolbelt.projectpaths.ProjectPathCompletionContributor"/>
     <completion.contributor
         id="toolbeltProjectPathsGroovy" language="Groovy" order="first"
-        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionContributor"/>
+        implementationClass="nz.adjmunro.toolbelt.projectpaths.ProjectPathCompletionContributor"/>
     <completion.confidence
         language="kotlin" order="first"
-        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionConfidence"/>
+        implementationClass="nz.adjmunro.toolbelt.projectpaths.ProjectPathCompletionConfidence"/>
     <completion.confidence
         language="Groovy" order="first"
-        implementationClass="dev.toolbelt.projectpaths.ProjectPathCompletionConfidence"/>
+        implementationClass="nz.adjmunro.toolbelt.projectpaths.ProjectPathCompletionConfidence"/>
 
     <gotoDeclarationHandler
-        order="first" implementation="dev.toolbelt.projectpaths.ProjectPathGotoDeclarationHandler"/>
+        order="first" implementation="nz.adjmunro.toolbelt.projectpaths.ProjectPathGotoDeclarationHandler"/>
     <codeInsight.lineMarkerProvider
-        language="kotlin" implementationClass="dev.toolbelt.projectpaths.ProjectPathLineMarkerProvider"/>
+        language="kotlin" implementationClass="nz.adjmunro.toolbelt.projectpaths.ProjectPathLineMarkerProvider"/>
     <codeInsight.lineMarkerProvider
-        language="Groovy" implementationClass="dev.toolbelt.projectpaths.ProjectPathLineMarkerProvider"/>
+        language="Groovy" implementationClass="nz.adjmunro.toolbelt.projectpaths.ProjectPathLineMarkerProvider"/>
 
     <!-- No language: one inspection covers Kotlin and Groovy scripts. -->
     <localInspection
@@ -46,6 +46,6 @@
         groupName="Gradle"
         enabledByDefault="true"
         level="WARNING"
-        implementationClass="dev.toolbelt.projectpaths.UnknownProjectPathInspection"/>
+        implementationClass="nz.adjmunro.toolbelt.projectpaths.UnknownProjectPathInspection"/>
   </extensions>
 </idea-plugin>

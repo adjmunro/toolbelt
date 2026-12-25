@@ -1,14 +1,14 @@
 <idea-plugin>
   <extensionPoints>
     <!-- One entry per feature module. The Toolbelt settings page lists them. -->
-    <extensionPoint name="feature" beanClass="dev.toolbelt.core.FeatureBean" dynamic="true"/>
+    <extensionPoint name="feature" beanClass="nz.adjmunro.toolbelt.core.FeatureBean" dynamic="true"/>
   </extensionPoints>
 
   <extensions defaultExtensionNs="com.intellij">
     <applicationConfigurable
         parentId="tools"
-        id="dev.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings"
         displayName="Toolbelt"
-        instance="dev.toolbelt.core.ToolbeltConfigurable"/>
+        instance="nz.adjmunro.toolbelt.core.ToolbeltConfigurable"/>
   </extensions>
 </idea-plugin>

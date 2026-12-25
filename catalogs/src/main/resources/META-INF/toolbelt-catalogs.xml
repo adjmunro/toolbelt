@@ -5,7 +5,7 @@
   <depends>org.jetbrains.kotlin</depends>
   <depends>org.intellij.groovy</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="catalogs"
         displayName="Version catalogues"
@@ -13,57 +13,57 @@
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
-    <applicationConfigurable parentId="dev.toolbelt.settings" id="dev.toolbelt.settings.catalogs"
-        displayName="Version Catalogues" instance="dev.toolbelt.catalogs.CatalogsConfigurable"/>
+    <applicationConfigurable parentId="nz.adjmunro.toolbelt.settings" id="nz.adjmunro.toolbelt.settings.catalogs"
+        displayName="Version Catalogues" instance="nz.adjmunro.toolbelt.catalogs.CatalogsConfigurable"/>
 
     <codeInsight.declarativeInlayProvider language="kotlin" group="VALUES_GROUP" isEnabledByDefault="true"
-        providerId="dev.toolbelt.catalogs.kotlin" implementationClass="dev.toolbelt.catalogs.KotlinScriptHints"
+        providerId="nz.adjmunro.toolbelt.catalogs.kotlin" implementationClass="nz.adjmunro.toolbelt.catalogs.KotlinScriptHints"
         bundle="messages.CatalogsBundle" nameKey="hints.script"/>
     <codeInsight.declarativeInlayProvider language="Groovy" group="VALUES_GROUP" isEnabledByDefault="true"
-        providerId="dev.toolbelt.catalogs.groovy" implementationClass="dev.toolbelt.catalogs.GroovyScriptHints"
+        providerId="nz.adjmunro.toolbelt.catalogs.groovy" implementationClass="nz.adjmunro.toolbelt.catalogs.GroovyScriptHints"
         bundle="messages.CatalogsBundle" nameKey="hints.script"/>
     <codeInsight.declarativeInlayProvider language="TOML" group="VALUES_GROUP" isEnabledByDefault="true"
-        providerId="dev.toolbelt.catalogs.resolved" implementationClass="dev.toolbelt.catalogs.ResolvedHints"
+        providerId="nz.adjmunro.toolbelt.catalogs.resolved" implementationClass="nz.adjmunro.toolbelt.catalogs.ResolvedHints"
         bundle="messages.CatalogsBundle" nameKey="hints.resolved"/>
-    <codeInsight.declarativeInlayProviderFactory order="first" implementation="dev.toolbelt.catalogs.IdeHintSwitch"/>
-    <codeInsight.inlayActionHandler handlerId="dev.toolbelt.catalogs.why"
-        implementationClass="dev.toolbelt.catalogs.WhyThisVersionHandler"/>
+    <codeInsight.declarativeInlayProviderFactory order="first" implementation="nz.adjmunro.toolbelt.catalogs.IdeHintSwitch"/>
+    <codeInsight.inlayActionHandler handlerId="nz.adjmunro.toolbelt.catalogs.why"
+        implementationClass="nz.adjmunro.toolbelt.catalogs.WhyThisVersionHandler"/>
 
-    <codeInsight.lineMarkerProvider language="TOML" implementationClass="dev.toolbelt.catalogs.UpdateGutter"/>
-    <completion.contributor language="TOML" order="first" implementationClass="dev.toolbelt.catalogs.CatalogCompletion"/>
-    <psi.referenceContributor language="TOML" implementation="dev.toolbelt.catalogs.LibraryLinks"/>
+    <codeInsight.lineMarkerProvider language="TOML" implementationClass="nz.adjmunro.toolbelt.catalogs.UpdateGutter"/>
+    <completion.contributor language="TOML" order="first" implementationClass="nz.adjmunro.toolbelt.catalogs.CatalogCompletion"/>
+    <psi.referenceContributor language="TOML" implementation="nz.adjmunro.toolbelt.catalogs.LibraryLinks"/>
 
     <intentionAction>
       <language>TOML</language>
-      <className>dev.toolbelt.catalogs.CopyDeclarationIntention</className>
+      <className>nz.adjmunro.toolbelt.catalogs.CopyDeclarationIntention</className>
       <categoryKey>intention.category</categoryKey>
       <bundleName>messages.CatalogsBundle</bundleName>
     </intentionAction>
     <intentionAction>
       <language>TOML</language>
-      <className>dev.toolbelt.catalogs.CopyCoordinatesIntention</className>
+      <className>nz.adjmunro.toolbelt.catalogs.CopyCoordinatesIntention</className>
       <categoryKey>intention.category</categoryKey>
       <bundleName>messages.CatalogsBundle</bundleName>
     </intentionAction>
   </extensions>
 
   <applicationListeners>
-    <listener topic="dev.toolbelt.core.FeatureToggleListener" class="dev.toolbelt.catalogs.CatalogsToggleListener"/>
-    <listener topic="com.intellij.ide.trustedProjects.TrustedProjectsListener" class="dev.toolbelt.catalogs.CatalogsTrustListener"/>
-    <listener topic="com.intellij.ide.AppLifecycleListener" class="dev.toolbelt.catalogs.IdeHintCloser"/>
+    <listener topic="nz.adjmunro.toolbelt.core.FeatureToggleListener" class="nz.adjmunro.toolbelt.catalogs.CatalogsToggleListener"/>
+    <listener topic="com.intellij.ide.trustedProjects.TrustedProjectsListener" class="nz.adjmunro.toolbelt.catalogs.CatalogsTrustListener"/>
+    <listener topic="com.intellij.ide.AppLifecycleListener" class="nz.adjmunro.toolbelt.catalogs.IdeHintCloser"/>
   </applicationListeners>
   <projectListeners>
     <listener topic="com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener"
-        class="dev.toolbelt.catalogs.CatalogsSyncListener"/>
+        class="nz.adjmunro.toolbelt.catalogs.CatalogsSyncListener"/>
   </projectListeners>
 
   <actions>
-    <group id="dev.toolbelt.catalogs.editor">
-      <action id="dev.toolbelt.catalogs.copyDeclaration" class="dev.toolbelt.catalogs.CopyDeclarationAction"
+    <group id="nz.adjmunro.toolbelt.catalogs.editor">
+      <action id="nz.adjmunro.toolbelt.catalogs.copyDeclaration" class="nz.adjmunro.toolbelt.catalogs.CopyDeclarationAction"
           text="Copy Dependency Declaration" icon="AllIcons.Actions.Copy"/>
-      <action id="dev.toolbelt.catalogs.copyCoordinates" class="dev.toolbelt.catalogs.CopyCoordinatesAction"
+      <action id="nz.adjmunro.toolbelt.catalogs.copyCoordinates" class="nz.adjmunro.toolbelt.catalogs.CopyCoordinatesAction"
           text="Copy Dependency Coordinates"/>
-      <action id="dev.toolbelt.catalogs.why" class="dev.toolbelt.catalogs.WhyThisVersionAction"
+      <action id="nz.adjmunro.toolbelt.catalogs.why" class="nz.adjmunro.toolbelt.catalogs.WhyThisVersionAction"
           text="Why This Version?" description="Runs Gradle's dependencyInsight for this library"/>
       <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="CutCopyPasteGroup"/>
     </group>

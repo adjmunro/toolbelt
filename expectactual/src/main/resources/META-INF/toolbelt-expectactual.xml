@@ -1,7 +1,7 @@
 <idea-plugin>
   <depends>org.jetbrains.kotlin</depends>
 
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="expectactual"
         displayName="Expect and actual"
@@ -10,18 +10,18 @@
 
   <extensions defaultExtensionNs="com.intellij">
     <applicationConfigurable
-        parentId="dev.toolbelt.settings"
-        id="dev.toolbelt.settings.expectactual"
+        parentId="nz.adjmunro.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings.expectactual"
         displayName="Expect and Actual"
-        instance="dev.toolbelt.expectactual.ExpectActualConfigurable"/>
+        instance="nz.adjmunro.toolbelt.expectactual.ExpectActualConfigurable"/>
     <toolWindow
         id="Expect/Actual"
         anchor="bottom"
         icon="/icons/expectactual/toolWindow.svg"
-        factoryClass="dev.toolbelt.expectactual.ExpectActualToolWindowFactory"/>
+        factoryClass="nz.adjmunro.toolbelt.expectactual.ExpectActualToolWindowFactory"/>
     <codeInsight.lineMarkerProvider
         language="kotlin"
-        implementationClass="dev.toolbelt.expectactual.CoverageLineMarkerProvider"/>
+        implementationClass="nz.adjmunro.toolbelt.expectactual.CoverageLineMarkerProvider"/>
     <localInspection
         language="kotlin"
         shortName="ToolbeltMissingActual"
@@ -30,42 +30,42 @@
         groupName="Toolbelt"
         enabledByDefault="true"
         level="WARNING"
-        implementationClass="dev.toolbelt.expectactual.MissingActualInspection"/>
+        implementationClass="nz.adjmunro.toolbelt.expectactual.MissingActualInspection"/>
   </extensions>
 
   <applicationListeners>
     <listener
-        class="dev.toolbelt.expectactual.ExpectActualToggleListener"
-        topic="dev.toolbelt.core.FeatureToggleListener"/>
+        class="nz.adjmunro.toolbelt.expectactual.ExpectActualToggleListener"
+        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
 
   <projectListeners>
     <listener
-        class="dev.toolbelt.expectactual.ExpectActualRootsListener"
+        class="nz.adjmunro.toolbelt.expectactual.ExpectActualRootsListener"
         topic="com.intellij.openapi.roots.ModuleRootListener"/>
     <listener
-        class="dev.toolbelt.expectactual.ExpectActualSyncListener"
+        class="nz.adjmunro.toolbelt.expectactual.ExpectActualSyncListener"
         topic="com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener"/>
   </projectListeners>
 
   <actions>
-    <action id="dev.toolbelt.expectactual.OpenDeclaration" class="dev.toolbelt.expectactual.OpenDeclarationAction"
+    <action id="nz.adjmunro.toolbelt.expectactual.OpenDeclaration" class="nz.adjmunro.toolbelt.expectactual.OpenDeclarationAction"
         text="Open Expect Declaration"/>
-    <action id="dev.toolbelt.expectactual.CreateActuals" class="dev.toolbelt.expectactual.CreateActualsAction"
+    <action id="nz.adjmunro.toolbelt.expectactual.CreateActuals" class="nz.adjmunro.toolbelt.expectactual.CreateActualsAction"
         text="Create Missing Actuals" description="Create stubs for every target the selected declarations miss"/>
-    <action id="dev.toolbelt.expectactual.CopyMarkdown" class="dev.toolbelt.expectactual.CopyMarkdownAction"
+    <action id="nz.adjmunro.toolbelt.expectactual.CopyMarkdown" class="nz.adjmunro.toolbelt.expectactual.CopyMarkdownAction"
         text="Copy as Markdown" description="Copy the filtered list for a coding agent" icon="AllIcons.Actions.Copy"/>
-    <action id="dev.toolbelt.expectactual.Refresh" class="dev.toolbelt.expectactual.RefreshAction"
+    <action id="nz.adjmunro.toolbelt.expectactual.Refresh" class="nz.adjmunro.toolbelt.expectactual.RefreshAction"
         text="Refresh Expect Declarations" description="Scan the whole project again" icon="AllIcons.Actions.Refresh"/>
-    <group id="dev.toolbelt.expectactual.Toolbar">
-      <reference ref="dev.toolbelt.expectactual.Refresh"/>
-      <reference ref="dev.toolbelt.expectactual.CopyMarkdown"/>
+    <group id="nz.adjmunro.toolbelt.expectactual.Toolbar">
+      <reference ref="nz.adjmunro.toolbelt.expectactual.Refresh"/>
+      <reference ref="nz.adjmunro.toolbelt.expectactual.CopyMarkdown"/>
     </group>
-    <group id="dev.toolbelt.expectactual.Popup">
-      <reference ref="dev.toolbelt.expectactual.OpenDeclaration"/>
-      <reference ref="dev.toolbelt.expectactual.CreateActuals"/>
+    <group id="nz.adjmunro.toolbelt.expectactual.Popup">
+      <reference ref="nz.adjmunro.toolbelt.expectactual.OpenDeclaration"/>
+      <reference ref="nz.adjmunro.toolbelt.expectactual.CreateActuals"/>
       <separator/>
-      <reference ref="dev.toolbelt.expectactual.CopyMarkdown"/>
+      <reference ref="nz.adjmunro.toolbelt.expectactual.CopyMarkdown"/>
     </group>
   </actions>
 </idea-plugin>

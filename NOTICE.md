@@ -14,7 +14,7 @@ Toolbelt only runs inside an IDE, and not every part of those IDEs is free softw
 
 **The licence above does not cover these.** They aren't ours, and we don't have the artist's permission. If you share Toolbelt or something based on it, take them out or ask the artist first.
 
-Files: `bongo_left.png`, `bongo_right.png`, `bongo_middle.png` and `bongo_bam.png` in `bongocat/src/main/resources/dev/toolbelt/bongocat/`.
+Files: `bongo_left.png`, `bongo_right.png`, `bongo_middle.png` and `bongo_bam.png` in `bongocat/src/main/resources/nz/adjmunro/toolbelt/bongocat/`.
 
 - StrayRogue drew the original cat animation in May 2018. DitzyFlama added the bongos. We found no general licence from either.
 - The left, right and middle pictures are byte-identical to files in [Hajiie/BongoCat](https://github.com/Hajiie/BongoCat). We don't know who made those files.

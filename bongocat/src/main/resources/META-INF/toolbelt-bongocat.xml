@@ -1,5 +1,5 @@
 <idea-plugin>
-  <extensions defaultExtensionNs="dev.toolbelt.ide">
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
         id="bongocat"
         displayName="Bongo cat"
@@ -8,15 +8,15 @@
 
   <extensions defaultExtensionNs="com.intellij">
     <applicationConfigurable
-        parentId="dev.toolbelt.settings"
-        id="dev.toolbelt.settings.bongocat"
+        parentId="nz.adjmunro.toolbelt.settings"
+        id="nz.adjmunro.toolbelt.settings.bongocat"
         displayName="Bongo Cat"
-        instance="dev.toolbelt.bongocat.BongoCatConfigurable"/>
+        instance="nz.adjmunro.toolbelt.bongocat.BongoCatConfigurable"/>
   </extensions>
 
   <applicationListeners>
     <listener
         topic="com.intellij.openapi.actionSystem.ex.AnActionListener"
-        class="dev.toolbelt.bongocat.BongoCatTypingListener"/>
+        class="nz.adjmunro.toolbelt.bongocat.BongoCatTypingListener"/>
   </applicationListeners>
 </idea-plugin>
