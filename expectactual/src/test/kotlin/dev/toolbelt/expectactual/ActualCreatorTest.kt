@@ -188,6 +188,51 @@ class ActualCreatorTest : KmpTestCase() {
         assertStub("expect annotation class Mark(val name: String = \"\")", "actual annotation class Mark actual constructor(actual val name: String)")
     }
 
+    fun `test a concrete class implements what it inherits, and only that`() {
+        val supers = """
+            interface Closer<T> {
+                val name: String
+                var last: T?
+                fun close()
+                suspend fun send(items: List<T>, at: kotlin.time.Duration, vararg flags: Int): Map<String, T>
+                fun done() {}
+                fun declared()
+            }
+        """.trimIndent()
+        assertStub(
+            "$supers\nexpect class Db : Closer<Int> {\n    override fun declared()\n}",
+            """
+            actual class Db : Closer<Int> {
+                actual override fun declared() {
+                    TODO("Not yet implemented")
+                }
+
+                override val name: String
+                    get() = TODO("Not yet implemented")
+
+                override var last: Int?
+                    get() = TODO("Not yet implemented")
+                    set(value) {
+                        TODO("Not yet implemented")
+                    }
+
+                override fun close() {
+                    TODO("Not yet implemented")
+                }
+
+                override suspend fun send(
+                    items: List<Int>,
+                    at: kotlin.time.Duration,
+                    vararg flags: Int
+                ): Map<String, Int> {
+                    TODO("Not yet implemented")
+                }
+            }
+            """,
+        )
+        assertStub("interface Closer { fun close() }\nexpect abstract class Db : Closer", "actual abstract class Db : Closer")
+    }
+
     fun `test a value class is inlined on the JVM only`() {
         val file = addFile("shared/commonMain/a/A.kt", "package a\n\nexpect value class Id(val raw: String)\n")
 

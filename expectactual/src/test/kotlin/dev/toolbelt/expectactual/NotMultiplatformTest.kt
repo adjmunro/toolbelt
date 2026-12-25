@@ -29,13 +29,18 @@ class NotMultiplatformTest : BasePlatformTestCase() {
         val availability = ExpectActualAvailability(project)
         PropertiesComponent.getInstance(project).setValue(ExpectActualAvailability.WAS_MULTIPLATFORM, true)
 
-        assertTrue(availability.isAvailable())
-        val model = ExpectActualModel(project, testRootDisposable)
-        model.update()
-        assertEquals(ExpectActualState.Phase.NOT_SYNCED, model.state.value.phase)
-        assertEmpty(model.state.value.rows)
+        try {
+            assertTrue(availability.isAvailable())
+            val model = ExpectActualModel(project, testRootDisposable)
+            model.update()
+            assertEquals(ExpectActualState.Phase.NOT_SYNCED, model.state.value.phase)
+            assertEmpty(model.state.value.rows)
 
-        availability.recheck(imported = true)
-        assertFalse(availability.isAvailable())
+            availability.recheck(imported = true)
+            assertFalse(availability.isAvailable())
+        } finally {
+            // The light project is shared, and so is what it remembers.
+            PropertiesComponent.getInstance(project).unsetValue(ExpectActualAvailability.WAS_MULTIPLATFORM)
+        }
     }
 }

@@ -14,7 +14,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 
 /** Finds `expect` declarations through the word index and stubs, so only files that have one are parsed. */
-internal class ExpectScanner(private val project: Project) {
+internal open class ExpectScanner(private val project: Project) {
     /** Every row in [files], in short cancellable read actions, one file each. */
     suspend fun rows(files: Collection<VirtualFile>, onFile: suspend () -> Unit = {}): Map<VirtualFile, List<ExpectRow>> {
         val rows = LinkedHashMap<VirtualFile, List<ExpectRow>>()
@@ -25,7 +25,7 @@ internal class ExpectScanner(private val project: Project) {
         return rows
     }
 
-    suspend fun filesWithExpects(): List<VirtualFile> = read {
+    open suspend fun filesWithExpects(): List<VirtualFile> = read {
         val sourceSets = SourceSetGraph.get(project).sourceSets.filter { it.targets.isNotEmpty() && isIncluded(it) }
         filesWithWord(project, "expect", scopeOf(project, sourceSets)).filter { file ->
             ktFile(file)?.declarations.orEmpty().any { it.isExpect() }

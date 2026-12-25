@@ -8,6 +8,7 @@ import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.runInEdtAndWait
 import dev.toolbelt.expectactual.ExpectActualState.Phase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -34,6 +35,25 @@ class ExpectActualModelTest : KmpTestCase() {
         edit(actual) { "package a\nactual fun two() {}" }
 
         assertRows("one(): iosArm64=MISSING, iosSimulatorArm64=MISSING", "two(): iosArm64=PRESENT, iosSimulatorArm64=MISSING")
+    }
+
+    fun `test a cancelled scan stays cancelled until Refresh`() {
+        val expect = addFile("shared/iosMain/a/A.kt", "package a\nexpect fun one()")
+        var cancel = true
+        // What withBackgroundProgress throws when the user stops the progress bar.
+        model = ExpectActualModel(project, testRootDisposable, object : ExpectScanner(project) {
+            override suspend fun filesWithExpects() = if (cancel) throw CancellationException() else super.filesWithExpects()
+        })
+        update()
+        assertEquals(Phase.CANCELLED, model.state.value.phase)
+
+        cancel = false
+        edit(expect) { "$it\nexpect fun two()" }
+        update()
+        assertEquals("an edit does not start it again", Phase.CANCELLED, model.state.value.phase)
+
+        model.refresh()
+        assertRows("one(): iosArm64=MISSING, iosSimulatorArm64=MISSING", "two(): iosArm64=MISSING, iosSimulatorArm64=MISSING")
     }
 
     fun `test new, renamed and deleted files`() {

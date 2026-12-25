@@ -64,9 +64,13 @@ class RenderTest : KmpTestCase() {
             val filtered = paint(panel, 1100, 200)
             save("missing-only-$name", filtered)
             panel.show(ExpectActualState(ExpectActualState.Phase.INDEXING))
-            save("indexing-$name", paint(panel, 1100, 140))
+            val indexing = paint(panel, 1100, 140)
+            save("indexing-$name", indexing)
             save("gutter-icons-$name", icons())
 
+            // The same strip of each, which holds the filters and the first rows.
+            val strips = listOf(full, filtered, indexing).map { it.getRGB(0, 0, it.width, 260, null, 0, it.width).toList() }
+            assertEquals("the pictures differ", 3, strips.toSet().size)
             assertTrue(panel.table.background.rgb in colors(full))
             assertTrue("rows, icons and text are painted", colors(full).size > 50)
         }

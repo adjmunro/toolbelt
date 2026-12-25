@@ -31,6 +31,17 @@ class CoverageLineMarkerTest : KmpTestCase() {
         )
     }
 
+    fun `test a single target is not counted`() {
+        val file = addFile("shared/commonTest/a/A.kt", "package a\nexpect fun one()\nexpect fun two()")
+        addFile("shared/jvmTest/a/A.jvm.kt", "package a\nactual fun one() {}")
+        assertMarkers(file, "one: Has its actual", "two: Actuals for 0 of 1 targets<br>Missing: jvm")
+
+        withSettings({ testSourceSets = false }) {
+            runInEdtAndWait { ExpectActualRefresh.everywhere() }
+            assertMarkers(file)
+        }
+    }
+
     fun `test an optional expectation counts as complete`() = assertMarkers(
         addFile("shared/iosMain/a/A.kt", "package a\n@OptionalExpectation expect annotation class Hint()"),
         "Hint: Optional, no actual needed",

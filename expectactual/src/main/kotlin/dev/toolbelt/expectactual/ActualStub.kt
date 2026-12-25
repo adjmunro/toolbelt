@@ -1,9 +1,17 @@
 package dev.toolbelt.expectactual
 
 import com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
+import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.renderer.types.impl.KaTypeRendererForSource
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolModality
+import org.jetbrains.kotlin.analysis.api.symbols.typeParameters
+import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -31,6 +39,7 @@ import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.resolve.ImportPath
+import org.jetbrains.kotlin.types.Variance
 
 /** Source text for an `actual`, and the imports it needs. */
 internal data class ActualStub(val text: String, val imports: List<ImportPath>)
@@ -113,13 +122,52 @@ internal class ActualStubWriter(private val forJvm: Boolean, private val names: 
 
         val entries = declaration.declarations.filterIsInstance<KtEnumEntry>()
         // A nested type alias can't be expect or actual.
-        val members = declaration.declarations.filter { it !is KtEnumEntry && it !is KtTypeAlias }.map(::declaration).filter { it.isNotEmpty() }
+        val members = declaration.declarations.filter { it !is KtEnumEntry && it !is KtTypeAlias }.map(::declaration).filter { it.isNotEmpty() } +
+            inheritedMembers(declaration)
         if (entries.isEmpty() && members.isEmpty()) return@buildString
         append(" {\n")
         if (entries.isNotEmpty()) append(entries.joinToString(", ") { it.name.orEmpty() }).append(if (members.isEmpty()) "\n" else ";\n\n")
         append(members.joinToString("\n\n"))
         append("\n}")
     }
+
+    /**
+     * Overrides for what a concrete class inherits without a body. An expect class may leave them out, the
+     * actual one may not. Generic members are left to the IDE's own "Implement members" fix.
+     */
+    @OptIn(KaExperimentalApi::class)
+    private fun inheritedMembers(owner: KtClassOrObject): List<String> {
+        if (owner.superTypeListEntries.isEmpty() || owner is KtClass && owner.isInterface()) return emptyList()
+        if (owner.hasModifier(KtTokens.ABSTRACT_KEYWORD) || owner.hasModifier(KtTokens.SEALED_KEYWORD)) return emptyList()
+        return analyze(owner) {
+            val symbol = owner.symbol as? KaClassSymbol ?: return@analyze emptyList()
+            symbol.memberScope.callables
+                .filter { it.modality == KaSymbolModality.ABSTRACT && it.typeParameters.isEmpty() }
+                .mapNotNull { member ->
+                    val receiver = member.receiverParameter?.let { "${sourceOf(it.returnType)}." }.orEmpty()
+                    when (member) {
+                        is KaNamedFunctionSymbol -> {
+                            val words = listOfNotNull("override", "suspend".takeIf { member.isSuspend }).joinToString(" ")
+                            val parameters = member.valueParameters.joinToString { parameter ->
+                                "vararg ".takeIf { parameter.isVararg }.orEmpty() + "${parameter.name.render()}: ${sourceOf(parameter.returnType)}"
+                            }
+                            val type = if (member.returnType.isUnitType) "" else ": ${sourceOf(member.returnType)}"
+                            "$words fun $receiver${member.name.render()}($parameters)$type {\n$TODO\n}"
+                        }
+                        is KaPropertySymbol -> {
+                            val setter = if (member.isVal) "" else "\nset(value) {\n$TODO\n}"
+                            "override ${if (member.isVal) "val" else "var"} $receiver${member.name.render()}: ${sourceOf(member.returnType)}\nget() = $TODO$setter"
+                        }
+                        else -> null
+                    }
+                }.toList()
+        }
+    }
+
+    /** Full names, as the expect's file may not import them, except for Kotlin's own. */
+    @OptIn(KaExperimentalApi::class)
+    private fun KaSession.sourceOf(type: KaType): String =
+        type.lowerBoundIfFlexible().render(KaTypeRendererForSource.WITH_QUALIFIED_NAMES, Variance.INVARIANT).replace(KOTLIN_PACKAGES, "")
 
     /** An expect class can't call its superclass's constructor. The actual one has to. */
     private fun superConstructorCall(owner: KtClassOrObject, type: KtTypeReference?): String {
@@ -220,6 +268,8 @@ internal class ActualStubWriter(private val forJvm: Boolean, private val names: 
          * OptionalExpectation only means something on the expect, and Suppress is about the expect's own code.
          */
         val DROPPED_ANNOTATIONS = setOf("OptionalExpectation", "Suppress")
+        /** Imported by default. */
+        val KOTLIN_PACKAGES = Regex("""(?<![\w.])kotlin\.(collections\.)?(?=[A-Z])""")
         val WORD = Regex("""[\p{L}_][\p{L}\p{N}_]*""")
     }
 }

@@ -2,6 +2,7 @@ package dev.toolbelt.expectactual
 
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -64,11 +65,7 @@ class ExpectActualPanelTest : KmpTestCase() {
     fun `test the copy button puts the filtered view on the clipboard as Markdown`() {
         filter(RowFilter(missingOnly = true))
 
-        runInEdtAndWait {
-            val context = SimpleDataContext.getSimpleContext(ExpectActualPanel.PANEL, panel)
-            val copy = ActionManager.getInstance().getAction("dev.toolbelt.expectactual.CopyMarkdown")
-            copy.actionPerformed(AnActionEvent.createEvent(copy, context, null, "test", ActionUiKind.TOOLBAR, null))
-        }
+        runInEdtAndWait { perform("CopyMarkdown") }
 
         assertEquals(
             """
@@ -92,6 +89,75 @@ class ExpectActualPanelTest : KmpTestCase() {
             CopyPasteManager.getInstance().getContents<String>(DataFlavor.stringFlavor),
         )
     }
+
+    fun `test the export names every filter, and says which rows are complete`() {
+        filter(RowFilter(name = " PlatformName ", gradleProject = ":shared"))
+
+        assertEquals(
+            """
+            # Kotlin expect declarations and missing actuals
+
+            1 of 4 shown, filtered by name contains `PlatformName`, module `:shared`.
+
+            ## :shared
+
+            Targets: android, iosArm64, iosSimulatorArm64, jvm
+
+            - `expect fun platformName(): String` shared/src/commonMain/kotlin/a/Platform.kt:3, complete
+
+            """.trimIndent(),
+            panel.markdown(),
+        )
+        filter(RowFilter())
+        assertTrue(panel.markdown().lines()[2] == "4 of 4 shown.")
+    }
+
+    fun `test Create Missing Actuals handles every selected declaration and leaves members alone`() {
+        addFile("shared/iosMain/c/More.kt", "package c\nexpect fun one()\nexpect fun two()\nexpect fun other()")
+        timeoutRunBlocking { panel.model.update() }
+        runInEdtAndWait { panel.show(panel.model.state.value) }
+        val before = textOf("shared/iosMain/a/Platform.ios.kt")
+
+        select("Clock.now(): Long")
+        assertFalse("a member alone", isEnabled("CreateActuals"))
+        select("platformName(): String")
+        assertFalse("nothing missing", isEnabled("CreateActuals"))
+        select("Clock.now(): Long", "one()", "two()")
+        assertTrue(isEnabled("CreateActuals"))
+
+        val scope = CoroutineScope(Dispatchers.Default)
+        panel.uiScope = scope
+        try {
+            runInEdtAndWait {
+                perform("CreateActuals")
+                PlatformTestUtil.waitWithEventsDispatching("no stubs", { findFile("shared/iosSimulatorArm64Main/c/More.iosSimulatorArm64.kt") != null }, 10)
+            }
+        } finally {
+            scope.cancel()
+        }
+
+        for (target in listOf("iosArm64", "iosSimulatorArm64")) {
+            val stubs = textOf("shared/${target}Main/c/More.$target.kt")
+            assertEquals(stubs, listOf("one", "two"), Regex("actual fun (\\w+)").findAll(stubs).map { it.groupValues[1] }.toList())
+        }
+        assertEquals(before, textOf("shared/iosMain/a/Platform.ios.kt"))
+    }
+
+    private fun select(vararg labels: String) = runInEdtAndWait {
+        panel.table.clearSelection()
+        labels().forEachIndexed { index, label -> if (label in labels) panel.table.addRowSelectionInterval(index, index) }
+        assertEquals(labels.toSet(), panel.selectedRows.map { it.label }.toSet())
+    }
+
+    private fun event(action: AnAction) = AnActionEvent.createEvent(
+        action, SimpleDataContext.getSimpleContext(ExpectActualPanel.PANEL, panel), null, "test", ActionUiKind.TOOLBAR, null,
+    )
+
+    private fun action(name: String) = ActionManager.getInstance().getAction("dev.toolbelt.expectactual.$name")
+
+    private fun isEnabled(name: String): Boolean = runInEdtAndGet { action(name).let { action -> event(action).also(action::update).presentation.isEnabled } }
+
+    private fun perform(name: String) = action(name).let { it.actionPerformed(event(it)) }
 
     fun `test a click on a target opens its actual, and a double click elsewhere the expect`() {
         val scope = CoroutineScope(Dispatchers.Default)

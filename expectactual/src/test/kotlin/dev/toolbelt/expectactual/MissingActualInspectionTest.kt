@@ -2,7 +2,13 @@ package dev.toolbelt.expectactual
 
 import com.intellij.codeInsight.daemon.impl.HighlightInfo
 import com.intellij.codeInsight.intention.IntentionAction
+import com.intellij.codeInsight.intention.impl.preview.IntentionPreviewPopupUpdateProcessor
+import com.intellij.codeInsight.intention.preview.IntentionPreviewInfo
+import com.intellij.codeInspection.InspectionEngine
+import com.intellij.codeInspection.InspectionManager
+import com.intellij.codeInspection.ex.LocalInspectionToolWrapper
 import com.intellij.lang.annotation.HighlightSeverity
+import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.runInEdtAndWait
 import dev.toolbelt.core.ToolbeltSettings
@@ -36,6 +42,41 @@ class MissingActualInspectionTest : KmpTestCase() {
 
         assertEquals("actual fun a() {\n    TODO(\"Not yet implemented\")\n}", myFixture.getIntentionPreviewText(fixes().single())?.trim())
         assertNull(findFile("shared/iosMain/a/A.ios.kt"))
+    }
+
+    fun `test the preview names the new file with its folder`() {
+        myFixture.enableInspections(MissingActualInspection())
+        open(addFile("shared/iosMain/a/A.kt", "package a\n<caret>expect fun a()"))
+        val fix = fixes().single()
+
+        val preview = runReadActionBlocking { IntentionPreviewPopupUpdateProcessor.getPreviewInfo(project, fix, myFixture.file, myFixture.editor) }
+
+        assertEquals("shared/src/iosArm64Main/kotlin/a/A.iosArm64.kt", (preview as IntentionPreviewInfo.CustomDiff).fileName()?.removePrefix("/"))
+    }
+
+    fun `test Inspect Code reports it only when the IDE's own inspection is off`() {
+        val file = addFile("shared/commonMain/a/A.kt", "package a\nexpect fun a()")
+        myFixture.enableInspections(MissingActualInspection())
+        assertEquals(listOf("No actual for android, iosArm64, iosSimulatorArm64, jvm"), inspectCode(file))
+        myFixture.enableInspections(KotlinNoActualForExpectInspection())
+        assertEmpty(inspectCode(file))
+    }
+
+    private fun inspectCode(file: VirtualFile): List<String> = runReadActionBlocking {
+        val tool = LocalInspectionToolWrapper(MissingActualInspection())
+        InspectionEngine.runInspectionOnFile(psi(file), tool, InspectionManager.getInstance(project).createNewGlobalContext())
+            .map { it.descriptionTemplate }
+    }
+
+    fun `test the test source set option silences it there`() {
+        myFixture.enableInspections(MissingActualInspection())
+        open(addFile("shared/commonTest/a/A.kt", "package a\n<caret>expect fun a()"))
+        assertEquals(1, problemsOnExpect().size)
+
+        withSettings({ testSourceSets = false }) {
+            runInEdtAndWait { ExpectActualRefresh.everywhere() }
+            assertEmpty(problemsOnExpect())
+        }
     }
 
     fun `test nothing to say about a covered or optional expect`() {
