@@ -21,6 +21,7 @@ dependencies {
         pluginComposedModule(implementation(project(":exceptions")))
         pluginComposedModule(implementation(project(":zen")))
         pluginComposedModule(implementation(project(":palette")))
+        pluginComposedModule(implementation(project(":gradlefiles")))
     }
 }
 

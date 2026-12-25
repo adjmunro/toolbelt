@@ -52,15 +52,21 @@ data class BuildView(
         return names.firstNotNullOfOrNull { name -> dir.findFileByRelativePath(name)?.takeUnless { it.isDirectory } }
     }
 
+    /** Whether the settings script may name projects that the synced model doesn't have, or no longer name some it has. */
+    val isAheadOfSync: Boolean
+        get() {
+            val file = settingsFileIn(root) ?: return false
+            val syncedAt = synced?.syncedAt ?: return true
+            return file.timeStamp > syncedAt || FileDocumentManager.getInstance().isFileModified(file)
+        }
+
     /**
      * Whether [path] could be a project Gradle would find but we can't: the settings script includes some
      * in code we can't read, and it has changed since the sync or there is a module where [path] points.
      */
     fun mayHaveUnread(path: String): Boolean {
-        if (settings?.hidesIncludes != true) return false
-        val file = settingsFileIn(root) ?: return false
-        val syncedAt = synced?.syncedAt ?: return true
-        if (file.timeStamp > syncedAt || FileDocumentManager.getInstance().isFileModified(file)) return true
+        if (settings?.hidesIncludes != true || settingsFileIn(root) == null) return false
+        if (isAheadOfSync) return true
         val directory = root.findFileByRelativePath(path.removePrefix(":").replace(':', '/'))
         return directory?.children.orEmpty().any { it.name.endsWith(".gradle") || it.name.endsWith(".gradle.kts") }
     }
@@ -72,7 +78,11 @@ data class SyncedBuild(
     /** Directory by project path. */
     val projects: Map<String, String>,
     val syncedAt: Long,
+    /** What the root project is called, if the model says. */
+    val name: String?,
 )
+
+private class SyncedModule(val build: String, val path: String, val dir: String, val name: String)
 
 /**
  * The builds in the IDE's synced Gradle model. A project that has not synced successfully, or whose
@@ -94,12 +104,14 @@ private fun readSyncedBuilds(project: Project): List<SyncedBuild> = gradleData(p
             val path = node.data.gradlePathOrNull ?: return@mapNotNull null
             val identity = node.data.gradleIdentityPathOrNull ?: path
             // `:included:a` with path `:a` belongs to the included build `:included`.
-            Triple(identity.removeSuffix(path), path, node.data.linkedExternalProjectPath)
+            SyncedModule(identity.removeSuffix(path), path, node.data.linkedExternalProjectPath, node.data.externalName)
         }
-        .groupBy { it.first }
+        .groupBy { it.build }
         .mapNotNull { (_, modules) ->
-            val root = modules.firstOrNull { it.second == ":" }?.third ?: return@mapNotNull null
-            SyncedBuild(root, mainRoot, modules.associate { it.second to it.third }, info.lastSuccessfulImportTimestamp)
+            val root = modules.firstOrNull { it.path == ":" } ?: return@mapNotNull null
+            // A name with a colon in it is the IDE's own, not Gradle's.
+            val name = root.name.takeUnless { it.isBlank() || ':' in it }
+            SyncedBuild(root.dir, mainRoot, modules.associate { it.path to it.dir }, info.lastSuccessfulImportTimestamp, name)
         }
 }
 
@@ -151,10 +163,7 @@ private fun computeView(project: Project, root: VirtualFile, settings: SettingsS
     }
 
     projects[":"] = ProjectEntry(root.path, settings?.buildFileNames?.get(":"))
-    for (include in settings?.includes.orEmpty()) {
-        // `include(":a:b")` creates `:a` too.
-        generateSequence(include) { it.substringBeforeLast(':').ifEmpty { null } }.forEach(::add)
-    }
+    settings?.paths?.forEach(::add)
 
     val synced = syncedBuilds(project).filter { FileUtil.pathsEqual(it.root, root.path) }
     for (build in synced) {

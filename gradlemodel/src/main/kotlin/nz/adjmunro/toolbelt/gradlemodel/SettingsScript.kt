@@ -29,7 +29,21 @@ data class SettingsScript(
     val movesUnknownProjects: Boolean,
     /** Projects may be included by code we can't read, such as a loop, a helper or an applied script. */
     val hidesIncludes: Boolean,
+    /** A `buildFileName` is set to something we can't read, or for some project we can't name. */
+    val computesBuildFileNames: Boolean,
+    val rootProjectName: String?,
+    /** Directories given to `includeBuild`, as written: relative to the settings directory, or absolute. */
+    val includedBuilds: Set<String>,
+    /** Version catalogue files the script names, as written. */
+    val catalogs: Set<String>,
 ) {
+    /** The path of every project the script creates, the root left out. */
+    val paths: Set<String>
+        // `include(":a:b")` creates `:a` too.
+        get() = includes.flatMapTo(LinkedHashSet()) { include ->
+            generateSequence(include) { it.substringBeforeLast(':').ifEmpty { null } }
+        }
+
     companion object {
         fun parse(file: PsiFile): SettingsScript {
             val includes = LinkedHashSet<String>()
@@ -37,6 +51,10 @@ data class SettingsScript(
             val buildFileNames = HashMap<String, String>()
             var movesUnknownProjects = false
             var hidesIncludes = false
+            var computesBuildFileNames = false
+            var rootProjectName: String? = null
+            val includedBuilds = LinkedHashSet<String>()
+            val catalogs = LinkedHashSet<String>()
 
             fun isRead(argument: PsiElement?) =
                 argument != null && pathLiteral(argument, inSettings = true)?.kind == CallKind.INCLUDE
@@ -47,12 +65,16 @@ data class SettingsScript(
                     "includeFlat" -> hidesIncludes = true
                     "apply" -> if ("from" in argumentNames) hidesIncludes = true
                     "setProjectDir" -> movesUnknownProjects = true
+                    "includeBuild" -> arguments.firstOrNull()?.let(::directory)?.let { includedBuilds += it }
                 }
             }
 
             fun assign(property: String, target: String?, value: () -> String?) {
-                if (property == "buildFileName") {
-                    if (target != null) value()?.let { buildFileNames[target] = it }
+                if (property == "name") {
+                    if (target == ":") rootProjectName = value()
+                } else if (property == "buildFileName") {
+                    val name = if (target != null) value() else null
+                    if (name != null) buildFileNames[target!!] = name else computesBuildFileNames = true
                 } else if (target == null) {
                     movesUnknownProjects = true
                 } else {
@@ -65,6 +87,7 @@ data class SettingsScript(
                     ?.takeIf { it.kind == CallKind.INCLUDE }
                     ?.absolutePath(null)
                     ?.let { includes += it }
+                stringValue(element)?.takeIf { it.endsWith(".toml") }?.let { catalogs += it }
 
                 when (element) {
                     is KtBinaryExpression -> if (element.operationToken == KtTokens.EQ) {
@@ -109,10 +132,13 @@ data class SettingsScript(
                 }
                 true
             }
-            return SettingsScript(includes, projectDirs, buildFileNames, movesUnknownProjects, hidesIncludes)
+            return SettingsScript(
+                includes, projectDirs, buildFileNames, movesUnknownProjects, hidesIncludes,
+                computesBuildFileNames, rootProjectName, includedBuilds, catalogs,
+            )
         }
 
-        private val ASSIGNED_PROPERTIES = setOf("projectDir", "buildFileName")
+        private val ASSIGNED_PROPERTIES = setOf("projectDir", "buildFileName", "name")
 
         /** The path in `project(":a").projectDir`, or `:` for `rootProject.buildFileName`. */
         private fun kotlinTarget(receiver: KtExpression): String? {
@@ -129,9 +155,22 @@ data class SettingsScript(
             return pathLiteral(argument, inSettings = true)?.absolutePath(null)
         }
 
+        private fun stringValue(element: PsiElement): String? = when (element) {
+            is KtStringTemplateExpression -> element.plainValue()
+            is GrLiteral -> element.value as? String
+            else -> null
+        }
+
+        /** What `includeBuild` was given: a string or a file. */
+        private fun directory(argument: PsiElement): String? = stringValue(argument) ?: when (argument) {
+            is KtExpression -> kotlinFile(argument, "projectDir")
+            is GrExpression -> groovyFile(argument, "projectDir")
+            else -> null
+        }
+
         /** Reads `file("x")`, `File(rootDir, "x")`, `rootDir.resolve("x")` and a plain `"x"`. */
         private fun kotlinFile(value: KtExpression, property: String): String? {
-            if (value is KtStringTemplateExpression) return value.plainValue().takeIf { property == "buildFileName" }
+            if (value is KtStringTemplateExpression) return value.plainValue().takeIf { property != "projectDir" }
             val call = (if (value is KtQualifiedExpression) value.selectorExpression else value) as? KtCallExpression
                 ?: return null
             val arguments = call.valueArguments.map { it.getArgumentExpression() }
@@ -148,7 +187,7 @@ data class SettingsScript(
         private fun groovyFile(value: GrExpression, property: String): String? {
             fun GrExpression.string() = (this as? GrLiteral)?.value as? String
             return when (value) {
-                is GrLiteral -> value.string().takeIf { property == "buildFileName" }
+                is GrLiteral -> value.string().takeIf { property != "projectDir" }
                 is GrMethodCall -> value.expressionArguments.singleOrNull()
                     ?.takeIf { (value.invokedExpression as? GrReferenceExpression)?.referenceName == "file" }
                     ?.string()

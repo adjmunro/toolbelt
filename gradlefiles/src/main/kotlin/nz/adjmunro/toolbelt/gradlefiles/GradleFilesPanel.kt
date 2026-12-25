@@ -1,0 +1,175 @@
+package nz.adjmunro.toolbelt.gradlefiles
+
+import com.intellij.ide.CopyPasteDelegator
+import com.intellij.ide.projectView.impl.ProjectViewState
+import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataKey
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
+import com.intellij.openapi.actionSystem.PlatformDataKeys
+import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileEditorManagerEvent
+import com.intellij.openapi.fileEditor.FileEditorManagerKeys
+import com.intellij.openapi.fileEditor.FileEditorManagerListener
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vcs.FileStatusListener
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.pom.Navigatable
+import com.intellij.psi.PsiFile
+import com.intellij.psi.PsiManager
+import com.intellij.ui.AutoScrollToSourceHandler
+import com.intellij.ui.PopupHandler
+import com.intellij.ui.ScrollPaneFactory
+import com.intellij.ui.TreeUIHelper
+import com.intellij.ui.components.JBPanel
+import com.intellij.util.EditSourceOnDoubleClickHandler
+import com.intellij.util.EditSourceOnEnterKeyHandler
+import com.intellij.util.ui.launchOnShow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.awt.BorderLayout
+import java.awt.Point
+import javax.swing.JViewport
+import kotlin.time.Duration.Companion.milliseconds
+
+/** The tool window. It reads the files while it is on screen, and does nothing while it is hidden. */
+internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFilesPanel>(BorderLayout()), UiDataProvider, Disposable {
+    private val rows = GradleRows()
+    val list = GradleFilesList(project, rows)
+    private val copyPaste = CopyPasteDelegator(project, list)
+    private var builds: List<GradleBuild>? = null
+
+    /** Set while this moves the selection itself, which must not open a file. */
+    private var isSelecting = false
+
+    private val openWithOneClick = object : AutoScrollToSourceHandler() {
+        // As in the Project view, where a preview tab opens with a single click too.
+        override fun isAutoScrollMode(): Boolean =
+            !isSelecting && (project.service<ProjectViewState>().autoscrollToSource || UISettings.getInstance().openInPreviewTabIfPossible)
+
+        // Only for a toggle of its own, which there isn't.
+        override fun setAutoScrollMode(state: Boolean) = Unit
+    }
+
+    init {
+        list.emptyText.text = "Reading the Gradle files"
+        TreeUIHelper.getInstance().installListSpeedSearch(list) { it.file.searchText }
+        EditSourceOnDoubleClickHandler.install(list)
+        EditSourceOnEnterKeyHandler.install(list)
+        openWithOneClick.install(list)
+        PopupHandler.installPopupMenu(list, "nz.adjmunro.toolbelt.gradlefiles.Popup", "ToolbeltGradleFilesPopup")
+        // What makes a single click use a preview tab, if the user has them.
+        putClientProperty(FileEditorManagerKeys.OPEN_IN_PREVIEW_TAB, true)
+        add(ScrollPaneFactory.createScrollPane(list, true), BorderLayout.CENTER)
+
+        val bus = project.messageBus.connect(this)
+        bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
+            override fun selectionChanged(event: FileEditorManagerEvent) {
+                // With the focus in the list, the user is looking for something else.
+                if (list.isShowing && !list.hasFocus()) event.newFile?.let(::follow)
+            }
+        })
+        bus.subscribe(FileStatusListener.TOPIC, object : FileStatusListener {
+            override fun fileStatusesChanged() = list.repaint()
+            override fun fileStatusChanged(virtualFile: VirtualFile) = list.repaint()
+        })
+    }
+
+    fun start() {
+        launchOnShow("Toolbelt Gradle files") {
+            editedFile()?.let(::follow)
+            val files = GradleFiles.getInstance(project)
+            var isFirst = true
+            files.changes.collect {
+                // A branch switch or a sync comes as many changes. The first list can't wait for them.
+                if (!isFirst) delay(300.milliseconds)
+                isFirst = false
+                val read = withContext(Dispatchers.Default) { files.read() }
+                show(read)
+            }
+        }
+    }
+
+    /** Puts [newBuilds] in the list, with the same rows selected and in the same place as before. */
+    fun show(newBuilds: List<GradleBuild>) {
+        if (newBuilds == builds) return
+        val before = rows.rows
+        val selected = list.selectedValuesList.map { it.file }
+        val top = list.visibleRect.y
+        // Hold on to the first row in sight that is still there.
+        val anchor = (list.firstVisibleIndex.coerceAtLeast(0) until before.size).firstNotNullOfOrNull { index ->
+            newBuilds.indexOf(before[index].file).takeIf { it >= 0 }?.let { it to top - list.getCellBounds(index, index).y }
+        }
+
+        builds = newBuilds
+        isSelecting = true
+        try {
+            rows.set(newBuilds)
+            list.selectedIndices = selected.map(newBuilds::indexOf).filter { it >= 0 }.toIntArray()
+        } finally {
+            isSelecting = false
+        }
+        list.emptyText.text = "No Gradle files"
+        if (anchor != null) {
+            // The list has its new height only after a layout.
+            validate()
+            val y = list.getCellBounds(anchor.first, anchor.first).y + anchor.second
+            (list.parent as? JViewport)?.let { it.viewPosition = Point(0, y.coerceIn(0, maxOf(0, list.height - it.height))) }
+        }
+
+        // The file you are editing may be one that has only now turned up.
+        val edited = editedFile() ?: return
+        if (before.none { it.file.file == edited } && !(list.hasFocus() && before.isNotEmpty())) follow(edited)
+    }
+
+    private fun List<GradleBuild>.indexOf(file: GradleFile): Int {
+        val files = flatMap { it.files }
+        return files.indexOfFirst { it.file == file.file }.takeIf { it >= 0 } ?: files.indexOfFirst { it.path == file.path }
+    }
+
+    private fun editedFile(): VirtualFile? = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()
+
+    /** Selects the row of [file], if it has one. Scrolls only if that row is out of sight. */
+    private fun follow(file: VirtualFile) {
+        if (!GradleFilesSettings.getInstance().followEditor) return
+        val index = rows.rows.indexOfFirst { it.file.file == file }
+        if (index < 0) return
+        isSelecting = true
+        try {
+            if (list.selectedIndices.singleOrNull() != index) list.selectedIndex = index
+        } finally {
+            isSelecting = false
+        }
+        list.ensureIndexIsVisible(index)
+    }
+
+    override fun uiDataSnapshot(sink: DataSink) {
+        sink[CommonDataKeys.PROJECT] = project
+        sink[PlatformDataKeys.COPY_PROVIDER] = copyPaste.copyProvider
+        val selected = list.selectedValuesList.map { it.file }.filter { it.file.isValid }
+        if (selected.isEmpty()) return
+        val files = selected.map { it.file }
+        sink[SELECTED] = selected
+        sink[CommonDataKeys.VIRTUAL_FILE] = files.first()
+        sink[CommonDataKeys.VIRTUAL_FILE_ARRAY] = files.toTypedArray()
+        sink[CommonDataKeys.NAVIGATABLE_ARRAY] = files.map { OpenFileDescriptor(project, it) }.toTypedArray<Navigatable>()
+        sink.lazy(CommonDataKeys.PSI_FILE) { psi(files).firstOrNull() }
+        sink.lazy(CommonDataKeys.PSI_ELEMENT) { psi(files).firstOrNull() }
+        sink.lazy(PlatformCoreDataKeys.PSI_ELEMENT_ARRAY) { psi(files).toTypedArray() }
+    }
+
+    private fun psi(files: List<VirtualFile>): List<PsiFile> =
+        files.filter { it.isValid }.mapNotNull(PsiManager.getInstance(project)::findFile)
+
+    override fun dispose() = Unit
+
+    companion object {
+        val SELECTED: DataKey<List<GradleFile>> = DataKey.create("nz.adjmunro.toolbelt.gradlefiles.selected")
+    }
+}
