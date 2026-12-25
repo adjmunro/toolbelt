@@ -114,8 +114,12 @@ KDoc `@throws` is not a source. It is prose, needs its own name resolution, and 
 | Call, constructor, operator, index, `for`, destructuring, delegate, `super(...)` | Declared by the resolved function, plus inferred ones if it is private or local |
 | Property read or write | The getter's or setter's, including Java's |
 | `throw x` | Static type of `x`. For `a ?: b`, `if` and `when`, that of each branch. Quiet if it is only known as `Exception` or `Throwable`, unless it is constructed right there |
-| `throw e` where `e` is the catch parameter | What the `try` block can throw into that clause, as Java does. `catch (t: Throwable) { close(); throw t }` then adds nothing new, and `if (e is CancellationException) throw e` adds nothing at all |
+| `throw e` where `e` is the catch parameter | What the `try` block can throw into that clause, as Java does. `catch (t: Throwable) { close(); throw t }` then adds nothing new. Types that the code before the `throw` has ruled out are left out, below |
 | `::io` passed as an argument | As if the argument were `{ io() }`. A stored reference throws nothing |
+
+**Ruled out before a rethrow.** In a `catch (e: Exception)`, read the conditions on the way to `throw e` and ask each caught type whether it can still get there: `if`, `when` (with or without a subject), `&&`, `||`, `!`, `e as? X ?: throw e`, an earlier `return`, `throw`, `break` or call that never returns, and a local `val` holding `e` or a check on it. So `if (e is IOException) return; throw e` doesn't rethrow `IOException`. Anything else in a condition counts as unknown, and unknown still warns: after `if (e is FileNotFoundException) return`, an `IOException` is still possible. The same check decides what a project function lets through, and only the first matching `catch` counts.
+
+The default value of a private function's parameter only counts for calls that leave the argument out.
 
 "Declared" is the function's own `@Throws`, plus the Java `throws` clause, plus the `expect` declaration's for an `actual`. For a generic `throws X`, substitute the call's type argument, and ignore it if that is unknown. Multi-file facades such as `kotlin.io.path` and Okio's `File.source()` have no light methods, so their `throws` is read from the class file.
 
@@ -143,24 +147,28 @@ Resolve types first, because most calls throw nothing. Classify a lambda only wh
 | `callsInPlace` contract | In place |
 | `inline` function, parameter neither `noinline` nor `crossinline` | In place |
 | Functional interface, or its constructor such as `Callable { }` | Handled if the method declares it. Otherwise unknown |
-| Anything else, including lambdas stored in a variable | Unknown |
+| `val read = { io() }` in a function, only ever called directly | A local function: warn where it is called |
+| Anything else, including other lambdas stored in a variable | Unknown |
 
-The source comes before the contract and `inline`, because an inline function can still catch what its lambda throws.
+The source comes before the contract and `inline`, because an inline function can still catch what its lambda throws. `execute(Runnable { io() })` follows the bundled rule for `execute`, as `execute { io() }` does.
 
 - **In place**: carry on from the call.
 - **Catches**: handled if the caught types cover it, else in place.
 - **Detached**: nothing outside can catch it. Report.
 - **Unknown**: carry on. If something outside handles it, stay quiet. Otherwise report at the lambda. This is the main trade: we miss a real problem rather than invent one. A private function around it counts as not handling it, and the type isn't added to its inferred set.
 
-**Reading a project function.** Skip functions that can be overridden. Find every use of the parameter in the body, and follow it outwards through `try` blocks and other lambdas, for at most 3 functions. An exception is handled if *every* use catches it. The rest go wherever all the uses agree: in place, detached (`fun task(b) = scope.launch { b() }`) or unknown. A function that passes the lambda back to itself, such as a retry, adds nothing new. A lambda that is never used never throws. This fixes #2 and #33 without annotations.
+**Reading a project function.** A function that can be overridden, in an interface or an open class, is trusted until something in the project overrides it. Then there is no telling which version runs, so stay silent. The search costs about 0.4 ms after an edit with 400 implementing classes, and 1.4 s the first time in a cold IDE. Otherwise, find every use of the parameter in the body, and follow it outwards through `try` blocks and other lambdas, for at most 3 functions. An exception is handled if *every* use catches it. The rest go wherever all the uses agree: in place, detached (`fun task(b) = scope.launch { b() }`) or unknown. Coming back to a parameter we are already reading adds nothing new, which covers retries, tree walks and functions that call each other, wrapped in another lambda or not. A lambda that is never used never throws. This fixes #2 and #33 without annotations.
 
 **Bundled list.** Kept only for behaviour no signature shows:
 
 | Functions | Result |
 |---|---|
 | `kotlin.runCatching` (both), `Result.mapCatching`, `Result.recoverCatching`, `kotlin.test.assertFails`, `assertFailsWith`, JUnit `assertThrows` | Catches everything |
-| `kotlinx.coroutines.suspendCancellableCoroutine`, `runInterruptible`, `withTimeoutOrNull`, array constructors | In place |
-| `kotlinx.coroutines.launch` | Structured. On a scope of its own, silent if its context has a `CoroutineExceptionHandler` |
+| `kotlinx.coroutines.suspendCancellableCoroutine`, `runInterruptible`, `withTimeoutOrNull`, `suspendCoroutine`, array constructors | In place |
+| Stdlib functions that take a lambda without `inline` and call it on the spot: `forEachLine`, `forEachBlock`, `joinToString`, `chunked`, `windowed`, `removeAll`, `retainAll`, `binarySearch`, `replace` with a `Regex`, `sortBy` and `sortedBy`. Not their lazy versions on `Sequence` | In place |
+| JDK members and their overrides: `Iterable.forEach`, `Iterator.forEachRemaining`, `Collection.removeIf`, `List.replaceAll`, `Map.forEach`, `compute`, `computeIfAbsent`, `computeIfPresent`, `merge`, `replaceAll`, and `Optional`'s. The Analysis API gives the collections their Kotlin names, such as `kotlin.collections.MutableMap.merge` | In place |
+| `ExecutorService.submit`, `CompletableFuture.supplyAsync`, `runAsync` | Silent. The `Future` keeps it |
+| `kotlinx.coroutines.launch` | Structured. On a scope of its own, silent if its context or the scope has a `CoroutineExceptionHandler`. Looks at the scope expression, and at a `val` in the same file that it names |
 | `kotlinx.coroutines.async` | Structured, but silent in `supervisorScope` or on a stored scope, because `await()` rethrows it |
 | `kotlin.concurrent.thread`, `java.lang.Thread` constructor, `Executor.execute` | Detached |
 | Functions in `kotlinx.coroutines.flow` that return a `Flow` (`flow`, `map`, `onEach`) | Silent. The collector gets it, often through `.catch` |
@@ -170,7 +178,7 @@ The source comes before the contract and `inline`, because an inline function ca
 
 ### Inference
 
-On for private and local functions and accessors without `@Throws`, and nothing else. All their callers are in the same file, so this never opens another file. It is transitive with no depth limit: start with empty sets, repeat over the file's private and local functions until none grows. Recursion is then safe.
+On for private and local functions and accessors without `@Throws`, and nothing else. All their callers are in the same file, so this never opens another file. It is transitive with no depth limit: start with empty sets, repeat over the file's private and local functions until none grows. Recursion is then safe. Each pass visits every place that throws, so functions declared before their callers need one pass and one more to confirm.
 
 Public, internal and protected functions are not inferred. They get the warning in their own body, where the fix belongs. Inferring them as well would repeat one mistake at every caller.
 
@@ -180,9 +188,10 @@ The inspection run is the unit of work, so there is no result cache. Times for t
 
 | File | Cold | Warm | After an edit |
 |---|---|---|---|
-| Everything declared, first file in a cold IDE | 5.5 s | 90 to 120 ms | 250 to 310 ms |
-| Nothing declared, 1,500 warnings with fixes | 1.8 s | 100 to 210 ms | 200 to 230 ms |
-| 300 private functions in a chain | 1.3 s | 40 ms | 110 to 160 ms |
+| Everything declared, first file in a cold IDE | 3.0 to 5.5 s | 70 to 100 ms | 180 to 210 ms |
+| Nothing declared, 1,500 warnings with fixes | 1.5 s | 70 to 85 ms | 155 to 165 ms |
+| 300 private functions in a chain | 0.8 s | 35 ms | 80 to 90 ms |
+| 200 private functions in circles, 20 exceptions, 1,222 lines | 0.2 s | 70 to 80 ms | 165 to 190 ms |
 
 Cold includes resolving the bodies, which highlighting has to do anyway, and the first row also includes loading the analysis classes and the jars.
 
@@ -190,6 +199,7 @@ Cold includes resolving the bodies, which highlighting has to do anyway, and the
 |---|---|---|
 | Exceptions of a compiled Kotlin function, as `ClassId`s (2 to 48 ms on first use) | The decompiled declaration | `ProjectRootModificationTracker` |
 | How a project function uses a lambda parameter | The `KtParameter` | `PsiModificationTracker`, since it depends on bodies, and the dotfiles |
+| Whether a project function is overridden | The `KtNamedFunction` | `PsiModificationTracker` |
 | Parsed dotfiles | The project | The files, plus `VFS_STRUCTURE_MODIFICATIONS` |
 
 Use `CachedValuesManager`. Never cache a `KaType`, `KaSymbol` or `KaSession`. Override `runForWholeFile()` to return `true`, because an edit in a private helper changes warnings at its callers. Neither dotfile is source code, so a file listener rechecks the open editors when one changes.
@@ -211,13 +221,13 @@ One `LocalInspectionTool`, level Warning, on by default, not dumb-aware. It also
 
 | Fix | Effect |
 |---|---|
-| **Add catch for X** | Only if a `try` encloses it before any lambda that isn't in place. Adds a clause after the last catch, before `finally` |
+| **Add catch for X** | Only if a `try` encloses it before any lambda that isn't in place. Adds a clause after the last catch, before `finally`, unless a `catch` covers it by now |
 | **Surround with try/catch** | Wraps the nearest whole statement in the innermost block. For `val x = io()` and `fun f() = io()` it wraps only the right-hand side, so `x` stays in scope. One catch per type, dropping subtypes of another. Body: `TODO("Handle IOException")`, selected |
-| **Add @Throws to `f`** | Adds the annotation below any KDoc, or appends to the existing one, including the `exceptionClasses = [...]` form. Goes on the accessor for properties and on `constructor` for classes. Not offered inside a detached or unknown lambda. In a `suspend` function whose module targets Native, also adds `CancellationException::class`, which the compiler requires |
+| **Add @Throws to `f`** | Adds the annotation below any KDoc, or appends to the existing one, including the `exceptionClasses = [...]` form, `@get:Throws` on the property and an import alias. Leaves out what is declared by now, and keeps comments. Goes on the accessor for properties and on `constructor` for classes. Not offered inside a detached or unknown lambda. In a `suspend` function whose module targets Native, also adds `CancellationException::class`, which the compiler requires |
 | **Lambda of `g` runs in place / handles exceptions** | Appends a line to the matching dotfile. Offered for detached and unknown lambdas |
 | **Ignore X** | Adds the type to the ignore list |
 
-The first three are `PsiUpdateModCommandQuickFix`, so they get previews. Write fully qualified names, then shorten. The last two sort below the others.
+The first three are `PsiUpdateModCommandQuickFix`, so they get previews. Inspect Code finds every problem first and then applies the fixes one by one, which is why they check again. Write fully qualified names, then shorten. The last two sort below the others.
 
 ### Settings page
 
@@ -225,9 +235,9 @@ Tools, Toolbelt, Checked Exceptions:
 
 - Unchecked exceptions: never / when declared / when declared or thrown
 - Check test sources (off)
-- Ignored exceptions, one per line, stored per project in `.idea` so a team can share it. `a.b.C` covers C and its subtypes, except that `java.lang.Exception` and `java.lang.Throwable` match only themselves. `a.b.*` is one package, `a.b.**` includes sub-packages. Empty by default
+- Ignored exceptions, one per line, stored per project in `.idea` so a team can share it. `a.b.C` covers C and its subtypes, except that `java.lang.Exception` and `java.lang.Throwable` match only themselves. `a.b.*` is one package, `a.b.**` includes sub-packages. Starts with `java.lang.InterruptedException`
 
-`InterruptedException` stays reported. It is a true positive, and one click ignores it. `runBlocking` declares it, so every `runBlocking` gets a warning.
+`InterruptedException` is on the list because every `runBlocking` and `Thread.sleep` declares it. It is there to see, and it stays gone once removed: an emptied list is saved as empty. `JSONException` is reported.
 
 ## Analysis API
 
@@ -271,7 +281,7 @@ A light fixture with a real JDK and the `kotlin-stdlib`, `kotlinx-coroutines-cor
 | `inline fun timed(b)`, then `timed { io() }` in a declaring function. `fun safe(b: () -> Unit) { try { b() } catch (e: IOException) {} }`, then `safe { io() }` | none | F2, #2 |
 | The same `safe`, but it also calls `b()` outside the `try` | warning | F2 |
 | `fun later(b) { saved = b }`, then `later { io() }` | warning. None in a declaring function | unknown |
-| `executor.submit(Callable { io() })` | none | F3 |
+| `executor.submit(Callable { io() })`, `executor.submit { io() }` | none | F3 |
 | `executor.execute { io() }`, also inside a `try` | warning | detached |
 | `override fun read(): Int = io()` on `InputStream` | none | F4 |
 | `override fun run() { io() }` on `Runnable` | warning, no `@Throws` fix | F4 |
@@ -282,6 +292,8 @@ A light fixture with a real JDK and the `kotlin-stdlib`, `kotlinx-coroutines-cor
 | `listOf(1).map(::parse)` with a throwing `parse` | warning | F9, #28 |
 | `@get:Throws(IllegalStateException::class) val token`, then `token` | none. Warning with "when declared" | F11, #49 |
 | In a declaring function: `list.groupBy { io() }`, `list.forEach loop@{ io() }` | none | F10, F12 |
+| `if (e is IOException) return 0; throw e` and some 45 variations around `io()` | none if `IOException` is ruled out, else warning | rethrow |
+| `fun Node.walk(action)` that calls itself with `{ n -> action(n) }` | as the calls to `action` decide | recursion |
 | `private fun a() { a(); io() }`, called from `fun b()` | warning in `b` only. None if `b` declares it | F13, recursion |
 | Local `fun inner() = io()`, called inside a `try` | none | inference |
 | `okHttpCall.execute()`, `source.readUtf8()`, `connection.inputStream` | warning each | N1, N2 |
@@ -302,23 +314,22 @@ A light fixture with a real JDK and the `kotlin-stdlib`, `kotlinx-coroutines-cor
 | Ignore list: `java.io.IOException`, `java.io.*`, `java.lang.Exception` | none, none, warning | 8.4 |
 | Both dotfiles with one entry each | none | migration |
 
-Fix tests, comparing before and after: `Files.createDirectories(p)` keeps its receiver (#31). `val x = io()` stays in scope. The annotation goes below KDoc. Append works for both argument forms. Add catch goes before `finally`. A composable statement offers no try/catch.
+Fix tests, comparing before and after: `Files.createDirectories(p)` keeps its receiver (#31). `val x = io()` stays in scope. The annotation goes below KDoc. Append works for both argument forms. Add catch goes before `finally`. A composable statement offers no try/catch. All three code fixes also run through `CleanupInspectionUtil`, as Inspect Code does.
 
 ## Known misses and open questions
 
-Accepted misses: flows, `async` awaited elsewhere, unknown lambdas inside a handling function, and calls to a Kotlin override that throws but relies on its base method's declaration. Libraries that declare nothing, such as Retrofit suspend interfaces, can't be detected.
+Accepted misses: flows, `async` awaited elsewhere, unknown lambdas inside a handling function, helpers that something overrides, and calls to a Kotlin override that throws but relies on its base method's declaration. Libraries that declare nothing, such as Retrofit suspend interfaces, can't be detected.
 
 **Real code.** Run headlessly over the main source of two open source projects:
 
 | Project | Files | Warnings | Notes |
 |---|---|---|---|
-| OkHttp 4.12.0 | 122 | 43 | All undeclared checked exceptions |
-| AnkiDroid `a3e1431a` | 909 (157,000 lines) | 178 | 100 are `JSONException`, which Android's `org.json` declares on most calls. 8 are `InterruptedException` from `runBlocking` |
+| OkHttp 4.12.0 | 122 | 42 | All undeclared checked exceptions |
+| AnkiDroid `a3e1431a` | 909 (157,000 lines) | 170 | 100 are `JSONException`, which Android's `org.json` declares on most calls |
 
-No warning left looked wrong. That comes from reading the 78 others, OkHttp's 43 and a sample of 16 of the `JSONException` ones. AnkiDroid ran without all its dependencies, and code that doesn't resolve stays quiet, so a synced project will show more.
+No warning left looked wrong. That comes from reading the 70 others, OkHttp's 42 and a sample of 16 of the `JSONException` ones. Without the default ignore list they give 43 and 178, the rest being `InterruptedException`. AnkiDroid ran without all its dependencies, and code that doesn't resolve stays quiet, so a synced project will show more.
 
 Still open:
 
 1. **Real KMP projects.** Expect and actual are tested in a fixture, not in a Gradle project with a real Native source set.
 2. **Experimental API.** Contracts, `asKaType` and `resolveCall` may change with an IDE update. They are all in `ThrowsAnalysisApi.kt`.
-3. **Noise.** Whether to ignore `InterruptedException` by default, and whether Android projects want `org.json.JSONException` ignored.
