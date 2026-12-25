@@ -56,7 +56,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | main | One `diffbase` test failed whenever Gradle had been started by `tools/offscreen/run.sh`: a script's background jobs ignore the signal the IDE stops Git with. The runner puts it back now | done |
 | 2026-12-26 | main | Final run under the new name: 1,084 tests pass, verifier Compatible, zip built | done |
 | 2026-12-26 | main | Adam picked the Gradle files view next. Design written. Finding the modules moves out of `projectpaths` into a shared `gradlemodel` | done |
-| 2026-12-26 | agent: gradlefiles | Build `gradlemodel` and `gradlefiles` in its own worktree | running |
+| 2026-12-26 | agent: gradlefiles | Branch `worktree-agent-a34610c5b406df1bf`, worktree kept. `gradlemodel` is committed (`9b6b33c`), `gradlefiles` is work in progress (`51e18d1`), neither checked by main. To do: finish it, with the root script labelled by project name, then review, off-screen check and merge | paused |
 | 2026-12-26 | main | Adam asked for a README in each module, linked from the main one: screenshots of the key features and a short explanation of how it works. After the Gradle files view. Screenshots come from a sample project, taken off screen, and are committed next to each README | open |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
