@@ -22,7 +22,10 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | open |
 | 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | merged |
 | 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | merged |
-| 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality | running |
+| 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality. Diffbase: 3 must-fix, 6 should-fix. Blame: 2 must-fix, 2 should-fix. Probes and trial fixes (`6b417c7`) in worktree `agent-a1535f8320a44b9c7` | done |
+| 2026-12-25 | main | Found why tests hang now and then: Android Studio's Gemini plugin copies skills into `~/.android-studio/skills` at every start, and the new files interrupt a running highlight. Gemini is now off in the test and sandbox IDEs. Its past runs added eight skill folders there, the same ones Adam's own IDE installs, so they stay | done |
+| 2026-12-25 | agent: diffbase | Fixing D1 to D9 and test gaps | running |
+| 2026-12-25 | agent: blame | Fix B1 to B4 and test gaps | queued |
 | 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
 | 2026-12-25 | agent: catalogs | Review findings C1 to C10 and test gaps fixed, 149 tests. Main read the network code and re-ran the reviewer's probes: three still fail, and all three assert things the new rules changed on purpose | merged |
 | 2026-12-25 | agent: mismatch | Fixing review findings M1 to M3 and test gaps | running |

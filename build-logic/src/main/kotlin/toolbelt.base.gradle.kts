@@ -1,4 +1,5 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.PrepareSandboxTask
 import org.jetbrains.kotlin.gradle.dsl.KotlinVersion
 import java.time.Duration
 
@@ -45,6 +46,12 @@ kotlin {
         languageVersion = KotlinVersion.KOTLIN_2_4
         apiVersion = KotlinVersion.KOTLIN_2_4
     }
+}
+
+tasks.withType<PrepareSandboxTask>().configureEach {
+    // At startup Gemini fetches a list of skills and copies them into ~/.android-studio, the real one. When
+    // the new files turn up while a test highlights a file, the test fails and the next wait never ends.
+    disabledPlugins.add("com.google.tools.ij.aiplugin")
 }
 
 tasks.test {
