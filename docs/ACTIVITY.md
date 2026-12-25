@@ -57,6 +57,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | main | Final run under the new name: 1,084 tests pass, verifier Compatible, zip built | done |
 | 2026-12-26 | main | Adam picked the Gradle files view next. Design written. Finding the modules moves out of `projectpaths` into a shared `gradlemodel` | done |
 | 2026-12-26 | agent: gradlefiles | Build `gradlemodel` and `gradlefiles` in its own worktree | running |
+| 2026-12-26 | main | Adam asked for a README in each module, linked from the main one: screenshots of the key features and a short explanation of how it works. After the Gradle files view. Screenshots come from a sample project, taken off screen, and are committed next to each README | open |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
