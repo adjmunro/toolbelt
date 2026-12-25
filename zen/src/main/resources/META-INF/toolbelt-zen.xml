@@ -13,7 +13,18 @@
         id="dev.toolbelt.settings.zen"
         displayName="Zen Mode"
         instance="dev.toolbelt.zen.ZenConfigurable"/>
+    <!-- Straight after the one that light bulbs switch on. See the class. -->
+    <editorActionHandler
+        action="EditorEscape"
+        implementationClass="dev.toolbelt.zen.EscapeWithNothingToDo"
+        id="dev.toolbelt.zen.escape"
+        order="after hide-search"/>
   </extensions>
+
+  <applicationListeners>
+    <listener topic="com.intellij.ide.plugins.DynamicPluginListener" class="dev.toolbelt.zen.ZenUnloadListener"/>
+    <listener topic="com.intellij.ide.AppLifecycleListener" class="dev.toolbelt.zen.ZenExitListener"/>
+  </applicationListeners>
 
   <projectListeners>
     <listener

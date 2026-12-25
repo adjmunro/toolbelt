@@ -1,16 +1,17 @@
 package dev.toolbelt.zen
 
-import com.intellij.codeInsight.lookup.LookupManager
-import com.intellij.codeInsight.template.TemplateManager
-import com.intellij.find.EditorSearchSession
 import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.editor.Caret
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
+import com.intellij.openapi.editor.actionSystem.EditorActionHandler
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.wm.ToolWindowManager
 import java.awt.AWTEvent
+import java.awt.Component
 import java.awt.Dialog
 import java.awt.KeyboardFocusManager
 import java.awt.event.KeyEvent
@@ -28,24 +29,20 @@ import javax.swing.SwingUtilities
  * and pressing it twice in vim does nothing here.
  */
 internal class ZenKeys(private val zen: ZenMode) {
-    private enum class Focus {
-        TOOL_WINDOW,
-        /** A code editor in which Esc has nothing to close. */
-        IDLE_EDITOR,
-        /** A code editor with a selection or the like. */
-        BUSY_EDITOR,
-        /** Behind a popup or a dialog, or in a terminal in an editor tab. */
-        TAKEN,
-        OTHER,
+    private enum class Place { TOOL_WINDOW, EDITOR, OTHER }
+
+    /** An Esc, as things were before the IDE dealt with it. */
+    private class Press(val place: Place, val focus: Component?, val editor: Editor?) {
+        val header = editor?.headerComponent
     }
 
-    /** Where the focus was at the first Esc, or null if there hasn't been one that counts. */
-    private var first: Focus? = null
-    private var released = false
+    /** The first Esc, or null if there hasn't been one that counts. */
+    private var first: Press? = null
+    private var down = false
     private var last = 0L
 
-    /** Where the focus was before the event that is being dealt with now. */
-    private var focus = Focus.TAKEN
+    /** The one that is being dealt with now. Null if something else gets it, or if the key is only being held down. */
+    private var current: Press? = null
 
     fun listen(parent: Disposable) {
         val queue = IdeEventQueue.getInstance()
@@ -62,7 +59,11 @@ internal class ZenKeys(private val zen: ZenMode) {
             else -> {
                 if (e.`when` - last > GAP) first = null
                 last = e.`when`
-                if (e.id == KeyEvent.KEY_PRESSED) focus = focus() else released = true
+                if (e.id == KeyEvent.KEY_PRESSED) {
+                    current = if (down) null else press()
+                    EscapeWithNothingToDo.happened = false
+                }
+                down = e.id == KeyEvent.KEY_PRESSED
             }
         }
     }
@@ -70,54 +71,70 @@ internal class ZenKeys(private val zen: ZenMode) {
     private fun after(e: AWTEvent) {
         if (e !is KeyEvent || e.id != KeyEvent.KEY_PRESSED || e.keyCode != KeyEvent.VK_ESCAPE) return
         val first = first
-        // Holding the key down sends more presses, and those aren't new ones.
-        val held = first != null && !released
+        val press = current
         this.first = null
-        released = false
-        if (held || e.modifiersEx != 0 || !ZenSettings.getInstance().state.doubleEscape) return
-        val counts = when (focus) {
+        current = null
+        if (press == null || e.modifiersEx != 0 || !ZenSettings.getInstance().state.doubleEscape) return
+        when {
             // It moved the focus, or it closed something in there. The next Esc shows which.
-            Focus.TOOL_WINDOW -> true
-            // Not whether the event was consumed. Hiding a light bulb consumes it, and there nearly always is one.
-            Focus.IDLE_EDITOR -> true
-            // Coming from a tool window this is the second one, whatever else it does.
-            Focus.BUSY_EDITOR -> first == Focus.TOOL_WINDOW
-            Focus.OTHER -> !e.isConsumed
-            Focus.TAKEN -> false
+            press.place == Place.TOOL_WINDOW -> this.first = press
+            // The focus has come from a tool window, so this is the second one, whatever else it does.
+            first?.place == Place.TOOL_WINDOW -> zen.toggleRevealed()
+            didSomething(e, press) -> Unit
+            // The first one may have closed what had the focus then, such as a diff.
+            first != null && first.focus === press.focus -> zen.toggleRevealed()
+            else -> this.first = press
         }
-        if (!counts) return
-        if (first != null && focus != Focus.TOOL_WINDOW) zen.toggleRevealed() else this.first = focus
     }
 
-    private fun focus(): Focus {
-        if (IdeEventQueue.getInstance().isPopupActive || MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()) return Focus.TAKEN
+    private fun didSomething(e: KeyEvent, press: Press): Boolean {
+        val editor = press.editor ?: return e.isConsumed
+        // Hiding a light bulb consumes it too, and there nearly always is one.
+        return e.isConsumed && !EscapeWithNothingToDo.happened || editor.isDisposed || editor.headerComponent !== press.header
+    }
+
+    private fun press(): Press? {
+        if (IdeEventQueue.getInstance().isPopupActive || MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()) return null
         val keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        if ((keyboard.focusedWindow as? Dialog)?.isModal == true) return Focus.TAKEN
-        val owner = keyboard.focusOwner ?: return Focus.OTHER
+        if ((keyboard.focusedWindow as? Dialog)?.isModal == true) return null
+        val focus = keyboard.focusOwner ?: return Press(Place.OTHER, null, null)
         for (project in ProjectManager.getInstance().openProjects) {
             val manager = ToolWindowManager.getInstance(project)
             for (id in manager.toolWindowIdSet) {
                 val toolWindow = manager.getToolWindow(id) ?: continue
-                if (toolWindow.isVisible && SwingUtilities.isDescendingFrom(owner, toolWindow.component)) return Focus.TOOL_WINDOW
+                if (toolWindow.isVisible && SwingUtilities.isDescendingFrom(focus, toolWindow.component)) return Press(Place.TOOL_WINDOW, focus, null)
             }
         }
-        val editor = EditorFactory.getInstance().allEditors.firstOrNull { it.contentComponent === owner } ?: return Focus.OTHER
-        return when {
-            editor.editorKind == EditorKind.CONSOLE -> Focus.TAKEN
-            escapeCloses(editor) -> Focus.BUSY_EDITOR
-            else -> Focus.IDLE_EDITOR
-        }
+        val editor = EditorFactory.getInstance().allEditors.firstOrNull { it.contentComponent === focus }
+        // A terminal can also sit in an editor tab.
+        if (editor?.editorKind == EditorKind.CONSOLE) return null
+        return Press(if (editor == null) Place.OTHER else Place.EDITOR, focus, editor)
     }
-
-    private fun escapeCloses(editor: Editor): Boolean =
-        editor.selectionModel.hasSelection() ||
-            editor.caretModel.caretCount > 1 ||
-            LookupManager.getActiveLookup(editor) != null ||
-            EditorSearchSession.get(editor) != null ||
-            editor.project?.let { TemplateManager.getInstance(it).getActiveTemplate(editor) } != null
 
     private companion object {
         /** Milliseconds between a press and its release, and up to the next press. The IDE allows the same for double ⇧. */
         const val GAP = 300
+    }
+}
+
+/**
+ * Tells whether Esc had anything to do in an editor, without a list of what it can close.
+ *
+ * The IDE has a chain of handlers for Esc: hints, suggestions, templates, highlights, debugger choices and more. One
+ * with something to close does so and stops there. Light bulbs have no handler. They only switch Esc on, and it runs
+ * through the chain for nothing. So if this link is reached and those after it have nothing to do either, nobody had.
+ */
+internal class EscapeWithNothingToDo(private val next: EditorActionHandler) : EditorActionHandler() {
+    override fun doExecute(editor: Editor, caret: Caret?, dataContext: DataContext?) {
+        happened = !next.isEnabled(editor, caret, dataContext)
+        next.execute(editor, caret, dataContext)
+    }
+
+    override fun isEnabledForCaret(editor: Editor, caret: Caret, dataContext: DataContext?): Boolean =
+        next.isEnabled(editor, caret, dataContext)
+
+    companion object {
+        /** About the latest Esc. EDT only. */
+        var happened = false
     }
 }

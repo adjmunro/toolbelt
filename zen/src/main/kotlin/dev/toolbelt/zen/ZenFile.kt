@@ -1,6 +1,8 @@
 package dev.toolbelt.zen
 
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.application.PathManager
+import com.intellij.openapi.diagnostic.logger
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.NoSuchFileException
@@ -9,6 +11,7 @@ import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.StandardOpenOption.WRITE
 import java.util.Properties
+import javax.swing.SwingConstants
 
 /**
  * How the window looked before zen mode, on disk for exactly as long as zen mode is on. If the file is there at
@@ -27,6 +30,10 @@ internal object ZenFile {
             Files.newBufferedReader(path).use(saved::load)
         } catch (_: NoSuchFileException) {
             return null
+        } catch (e: Exception) {
+            // It still says that zen mode was on. What follows treats it as empty.
+            logger<ZenMode>().warn("Can't read $path", e)
+            saved.clear()
         }
         // Anything missing counts as shown. Too much on screen is easier to put right than too little.
         fun shown(key: String) = saved.getProperty(key) != "false"
@@ -35,9 +42,12 @@ internal object ZenFile {
             navigationBar = shown(NAVIGATION_BAR),
             statusBar = shown(STATUS_BAR),
             buttonStrips = shown(BUTTON_STRIPS),
-            tabs = saved.getProperty(TABS)?.toIntOrNull() ?: javax.swing.SwingConstants.TOP,
+            tabs = saved.getProperty(TABS)?.toIntOrNull() ?: tabsNow(),
         )
     }
+
+    /** Zen mode only changes them if a setting says so, so where they are is the best guess. */
+    private fun tabsNow(): Int = UISettings.getInstance().editorTabPlacement.takeIf { it != UISettings.TABS_NONE } ?: SwingConstants.TOP
 
     /** Returns once the disk has it. */
     fun write(bars: Bars) {

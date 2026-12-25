@@ -97,6 +97,8 @@ abstract class ZenTestCase : BasePlatformTestCase() {
 
     /** As if the IDE had been killed and started again. Settings stay as they are, because zen mode never hears of it. */
     protected fun killAndRestart() {
+        // A change made in the last few milliseconds is allowed to be lost, so don't test that.
+        waitFor("the record") { !zen.isRecordStale }
         Disposer.dispose(session)
         startIde()
         projectOpens()

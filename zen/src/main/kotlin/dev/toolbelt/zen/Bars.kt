@@ -33,6 +33,15 @@ internal data class Bars(
         if (current() != now) ui.fireUISettingsChanged()
     }
 
+    /** The same, except for what differs between [old] and [new]. */
+    fun withChanges(old: Bars, new: Bars) = Bars(
+        toolbar = if (new.toolbar != old.toolbar) new.toolbar else toolbar,
+        navigationBar = if (new.navigationBar != old.navigationBar) new.navigationBar else navigationBar,
+        statusBar = if (new.statusBar != old.statusBar) new.statusBar else statusBar,
+        buttonStrips = if (new.buttonStrips != old.buttonStrips) new.buttonStrips else buttonStrips,
+        tabs = if (new.tabs != old.tabs) new.tabs else tabs,
+    )
+
     companion object {
         fun current(): Bars {
             val ui = UISettings.getInstance()

@@ -8,6 +8,9 @@ import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.StoragePathMacros
 import com.intellij.openapi.components.service
+import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.TextEditor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.startup.ProjectActivity
 import com.intellij.openapi.wm.ToolWindow
@@ -55,7 +58,11 @@ internal class ZenToolWindows(private val project: Project) :
     fun update() {
         val manager = manager ?: return
         opened.clear()
-        if (zen.isRevealed) reveal(manager) else hide(manager, visible(manager).keys)
+        if (zen.isRevealed) return reveal(manager)
+        val editors = FileEditorManager.getInstance(project).allEditors.filterIsInstance<TextEditor>().map { it.editor }
+        val widths = editors.associateWith { it.scrollingModel.visibleArea.width }
+        hide(manager, visible(manager).keys)
+        for ((editor, width) in widths) scrollBack(editor, width)
     }
 
     /** Zen mode is over. Also called for a project that wasn't open when that happened. */
@@ -65,7 +72,7 @@ internal class ZenToolWindows(private val project: Project) :
         reveal(manager)
         // What is left either lost its place to a tool window the user has opened since, or isn't there yet.
         for (id in state.hidden) {
-            if (manager.getToolWindow(id) != null) continue
+            if (manager.getToolWindow(id)?.isAvailable == true) continue
             // The IDE shows it when it turns up, as it would have without zen mode.
             info(manager, id)?.isVisible = true
         }
@@ -108,6 +115,20 @@ internal class ZenToolWindows(private val project: Project) :
         }
         remember(waiting)
         open = emptyMap()
+    }
+
+    /**
+     * An editor squeezed between tool windows scrolls sideways to keep the caret in view, and stays that way when it
+     * gets its width back. Then every line has its start cut off.
+     */
+    fun scrollBack(editor: Editor, oldWidth: Int) {
+        val scrolling = editor.scrollingModel
+        val width = scrolling.visibleArea.width
+        if (width <= oldWidth || scrolling.horizontalScrollOffset == 0) return
+        if (editor.offsetToXY(editor.caretModel.offset).x >= width) return
+        scrolling.disableAnimation()
+        scrolling.scrollHorizontally(0)
+        scrolling.enableAnimation()
     }
 
     /** A tool window has just appeared, but the IDE isn't done with it yet. */

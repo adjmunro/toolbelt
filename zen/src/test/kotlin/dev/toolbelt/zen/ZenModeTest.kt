@@ -205,7 +205,7 @@ class ZenModeTest : ZenTestCase() {
         val before = bars
         enter()
         // Not through the message bus. The index would hear of it too, and wait for a new set of plugins for ever.
-        val listener = ZenMode.UnloadListener(zen)
+        val listener = ZenUnloadListener()
 
         listener.beforePluginUnload(PluginManagerCore.getPlugin(PluginManagerCore.CORE_ID)!!, false)
         assertTrue("another plugin is none of our business", zen.isOn)
@@ -221,7 +221,7 @@ class ZenModeTest : ZenTestCase() {
         val before = bars
         enter()
         val plugin = PluginManagerCore.getPlugin(PluginId.getId("dev.toolbelt.ide")) as IdeaPluginDescriptorImpl
-        val listener = ZenMode.ExitListener(zen)
+        val listener = ZenExitListener()
 
         listener.appClosing()
         assertTrue("an ordinary restart comes back in zen mode", zen.isOn)
