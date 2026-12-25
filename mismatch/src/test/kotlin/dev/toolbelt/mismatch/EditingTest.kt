@@ -13,6 +13,7 @@ import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.util.DocumentUtil
 import com.intellij.openapi.components.service
+import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
 import dev.toolbelt.core.ToolbeltSettings
@@ -108,6 +109,42 @@ class EditingTest : MismatchTestCase() {
         }
         highlight()
         assertEquals(listOf("needs Int, got String"), hints())
+    }
+
+    fun `test essential highlighting shows no hints, and none from before`() {
+        open("fun g(): String = \"\"\nval a: Int = g()\nval b: Int = null\n")
+        assertEquals(2, hints().size)
+        level(FileHighlightingSetting.ESSENTIAL)
+        try {
+            // The first error goes, but not by touching the code its hint is about.
+            edit { replaceString(text.indexOf("Int = g"), text.indexOf(" = g"), "String") }
+            highlight()
+            assertEmpty(hints())
+        } finally {
+            level(FileHighlightingSetting.FORCE_HIGHLIGHTING)
+        }
+        highlight()
+        assertEquals(listOf("needs non-null Int"), hints())
+    }
+
+    fun `test only source editors get hints`() {
+        open("val a: Int = \"a\"")
+        val document = myFixture.editor.document
+        val counts = listOf(EditorKind.MAIN_EDITOR, EditorKind.DIFF, EditorKind.CONSOLE, EditorKind.PREVIEW).associateWith { kind ->
+            val editor = runInEdtAndGet { EditorFactory.getInstance().createEditor(document, project, kind) }
+            try {
+                runInEdtAndGet {
+                    CodeInsightTestFixtureImpl.instantiateAndRun(myFixture.file, editor, intArrayOf(), false)
+                    MismatchInlays.inlays(editor).size
+                }
+            } finally {
+                runInEdtAndWait { EditorFactory.getInstance().releaseEditor(editor) }
+            }
+        }
+        assertEquals(
+            mapOf(EditorKind.MAIN_EDITOR to 1, EditorKind.DIFF to 0, EditorKind.CONSOLE to 0, EditorKind.PREVIEW to 0),
+            counts,
+        )
     }
 
     fun `test settings`() {

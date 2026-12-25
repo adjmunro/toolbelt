@@ -24,8 +24,10 @@ class MismatchPass(private val file: KtFile, private val editor: Editor) :
     private var hints: List<LineHint> = emptyList()
 
     override fun doCollectInformation(progress: ProgressIndicator) {
-        // The Kotlin highlighter shows no errors in these cases, and a hint without its error would puzzle.
-        val shown = MismatchFeature.isEnabled && HighlightingLevelManager.getInstance(myProject).shouldHighlight(file)
+        // The Kotlin highlighter shows no type errors when highlighting is off or set to "Essential", and a hint
+        // without its error would puzzle. The pass still runs, to take away hints from before.
+        val levels = HighlightingLevelManager.getInstance(myProject)
+        val shown = MismatchFeature.isEnabled && levels.shouldHighlight(file) && !levels.runEssentialHighlightingOnly(file)
         hints = if (shown) LineHint.of(MismatchFinder.find(file), myDocument, MismatchSettings.getInstance().state) else emptyList()
     }
 
@@ -42,8 +44,6 @@ class MismatchPassFactory : TextEditorHighlightingPassFactory, TextEditorHighlig
         !MismatchFeature.isEnabled -> null
         editor.editorKind in NOT_SOURCE || editor.isOneLineMode -> null
         file !is KtFile || file is KtCodeFragment || file.isCompiled -> null
-        // The Kotlin highlighter skips the slow checks in this mode. A full run follows.
-        HighlightingLevelManager.getInstance(file.project).runEssentialHighlightingOnly(file) -> null
         else -> MismatchPass(file, editor)
     }
 
