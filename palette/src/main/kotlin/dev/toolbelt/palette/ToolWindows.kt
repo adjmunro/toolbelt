@@ -130,6 +130,8 @@ internal class ToolWindows(private val manager: ToolWindowManagerImpl) {
         val info = ToolWindowDefaultLayoutManager.getInstance().getFactoryDefaultLayoutCopy().getInfo(id)
         if (info != null) return Home(id, side = info.anchor.side, split = info.isSplit, order = info.order, button = info.isShowStripeButton)
         val registered = ToolWindowEP.EP_NAME.extensionList.firstOrNull { it.id == id } ?: return Home(id)
+        // The IDE still reads both of these for the same thing, and so do older plugins.
+        @Suppress("DEPRECATION")
         return Home(id, side = registered.anchor?.let(ToolWindowAnchor::fromText)?.side ?: Side.LEFT, split = registered.side || registered.secondary)
     }
 
