@@ -13,12 +13,12 @@
         id="dev.toolbelt.settings.zen"
         displayName="Zen Mode"
         instance="dev.toolbelt.zen.ZenConfigurable"/>
-    <!-- Straight after the one that light bulbs switch on. See the class. -->
+    <!-- See the class for why it goes here. -->
     <editorActionHandler
         action="EditorEscape"
         implementationClass="dev.toolbelt.zen.EscapeWithNothingToDo"
         id="dev.toolbelt.zen.escape"
-        order="after hide-search"/>
+        order="before hide-hints, after templateEscape, after inline.completion.escape, after LineStatusTrackerMarkerPopup"/>
   </extensions>
 
   <applicationListeners>

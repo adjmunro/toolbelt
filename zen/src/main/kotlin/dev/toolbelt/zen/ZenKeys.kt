@@ -1,5 +1,6 @@
 package dev.toolbelt.zen
 
+import com.intellij.codeInsight.daemon.impl.IntentionsUI
 import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.DataContext
@@ -120,13 +121,18 @@ internal class ZenKeys(private val zen: ZenMode) {
 /**
  * Tells whether Esc had anything to do in an editor, without a list of what it can close.
  *
- * The IDE has a chain of handlers for Esc: hints, suggestions, templates, highlights, debugger choices and more. One
- * with something to close does so and stops there. Light bulbs have no handler. They only switch Esc on, and it runs
- * through the chain for nothing. So if this link is reached and those after it have nothing to do either, nobody had.
+ * The IDE has a chain of handlers for Esc: suggestions, templates, hints, highlights, debugger choices and more. One
+ * with something to close does so and stops there. This link sits just before the one that hides hints, so it isn't
+ * reached if an earlier one had something. For itself and those after it, it asks.
  */
 internal class EscapeWithNothingToDo(private val next: EditorActionHandler) : EditorActionHandler() {
     override fun doExecute(editor: Editor, caret: Caret?, dataContext: DataContext?) {
-        happened = !next.isEnabled(editor, caret, dataContext)
+        val project = editor.project
+        if (project != null && ZenMode.getInstance().isOn) {
+            // Esc hides the light bulb whatever else it does. There nearly always is one, so it mustn't look like a job.
+            IntentionsUI.getInstance(project).hide()
+            happened = !next.isEnabled(editor, caret, dataContext)
+        }
         next.execute(editor, caret, dataContext)
     }
 

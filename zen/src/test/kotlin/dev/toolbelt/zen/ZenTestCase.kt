@@ -152,8 +152,11 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         return pressed
     }
 
-    protected fun pause() {
-        clock += 5000
+    protected fun pause() = wait(5000)
+
+    /** On the clock that the key events carry. */
+    protected fun wait(milliseconds: Int) {
+        clock += milliseconds
     }
 
     protected fun key(id: Int, code: Int, char: Char = KeyEvent.CHAR_UNDEFINED, modifiers: Int = 0): KeyEvent {
