@@ -1,5 +1,6 @@
 package dev.toolbelt.diffbase
 
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.Path
 
@@ -212,6 +213,52 @@ class BaseResolverTest : GitTestCase() {
         Files.writeString(repo.path.resolve(".git/.graphite_metadata.db"), "SQLite format 3\u0000 but not really")
         Files.writeString(repo.path.resolve(".git/gh-stack"), "[{")
         assertEquals("feat/one", parent()!!.name)
+    }
+
+    fun `test a Graphite database with changes in a write-ahead log is not trusted`() {
+        val (main, _, _) = stack()
+        graphite("feat/two" to ("main" to main))
+        val log = repo.path.resolve(".git/.graphite_metadata.db-wal")
+        Files.createFile(log)
+        assertEquals("main", parent()!!.name)
+        Files.writeString(log, "newer")
+        assertEquals("feat/one", parent()!!.name)
+    }
+
+    fun `test an enormous Graphite database is not read`() {
+        val (main, _, _) = stack()
+        graphite("feat/two" to ("main" to main))
+        assertEquals("main", parent()!!.name)
+        RandomAccessFile(repo.path.resolve(".git/.graphite_metadata.db").toFile(), "rw").use { it.setLength(40L * 1024 * 1024) }
+        assertEquals("feat/one", parent()!!.name)
+    }
+
+    fun `test the user's signature setting neither runs GPG nor changes the parent`() {
+        stack()
+        val folder = Files.createTempDirectory("gpg")
+        val log = folder.resolve("log")
+        val gpg = Files.writeString(
+            folder.resolve("gpg"),
+            """
+            #!/bin/sh
+            case "$*" in
+              *--verify*) echo verified >> '$log'; echo "gpg: a line that is not a commit" >&2 ;;
+              *) cat > /dev/null; echo "[GNUPG:] SIG_CREATED D" >&2; printf -- '-----BEGIN PGP SIGNATURE-----\n\nx\n-----END PGP SIGNATURE-----\n' ;;
+            esac
+            """.trimIndent(),
+        )
+        gpg.toFile().setExecutable(true)
+        repo.git("config", "gpg.program", gpg.toString())
+        repo.git("config", "log.showSignature", "true")
+        repo.git("commit", "--quiet", "--allow-empty", "--gpg-sign=key", "-m", "signed")
+        repo.git("switch", "--quiet", "-c", "feat/three")
+        // The setting is in force: a plain log does run it.
+        repo.git("log", "-1")
+        assertTrue(Files.exists(log))
+        Files.delete(log)
+
+        assertEquals("feat/two", parent()!!.name)
+        assertFalse(Files.exists(log))
     }
 
     fun `test a worktree reads the records of the main repository`() {

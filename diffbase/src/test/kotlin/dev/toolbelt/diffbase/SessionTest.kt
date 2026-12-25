@@ -1,17 +1,23 @@
 package dev.toolbelt.diffbase
 
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.command.undo.UndoManager
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.impl.EditorImpl
+import com.intellij.openapi.fileEditor.impl.text.TextEditorProvider
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
+import com.intellij.openapi.vcs.changes.ChangeListManager
+import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
 import com.intellij.openapi.vfs.VfsUtil
 import git4idea.repo.GitRepositoryManager
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlinx.coroutines.runBlocking
 
 /** The feature as a whole: pick a base, then edit, commit, switch and rebase. */
@@ -77,6 +83,43 @@ class SessionTest : GitTestCase() {
         service.toggle(repository)
         settle()
         assertEquals("-1:1 +1", shown(editor))
+    }
+
+    fun `test switching one branch off is at once too, while another one keeps its base`() {
+        repo.commit("a", "a.txt", "1\n")
+        repo.write("a.txt", "2\n")
+        register()
+        store.turnOn(repository.root.path, "another", Base.Uncommitted)
+        val editor = open("a.txt")
+        pick(Base.Uncommitted)
+
+        service.pick(repository, null)
+        // Nothing has been dispatched and the worker had no chance to help.
+        assertEquals(0, decorations(editor))
+        assertEmpty(changes())
+        assertTrue(service.isRunning)
+        settle()
+        assertEquals(0, decorations(editor))
+    }
+
+    fun `test switching off stops a running git and removes the copy of the index`() {
+        repo.commit("a", "a.txt", "1\n")
+        register()
+        fun copies() = Files.list(Path.of(System.getProperty("java.io.tmpdir"))).use { files ->
+            files.filter { it.fileName.toString().startsWith("toolbelt-diffbase") }.toList().toSet()
+        }
+        val others = copies()
+        val process = repo.path.resolveSibling("pid-${repo.path.fileName}")
+        withGitLog("case \"$*\" in *--name-status*) echo $$ > '$process'; exec sleep 60 ;; esac") {
+            service.pick(repository, Base.Uncommitted)
+            waitUntil("git runs") { Files.exists(process) && Files.readString(process).endsWith("\n") }
+            val handle = ProcessHandle.of(Files.readString(process).trim().toLong())
+            assertTrue(handle.get().isAlive)
+            assertSize(1, copies() - others)
+            service.pick(repository, null)
+            waitUntil("git is stopped") { !handle.get().isAlive }
+            waitUntil("the copy is gone") { (copies() - others).isEmpty() }
+        }
     }
 
     fun `test the feature switch, off and on again`() {
@@ -278,6 +321,74 @@ class SessionTest : GitTestCase() {
         assertEquals(listOf("A c.txt", "M a.txt"), changes())
     }
 
+    fun `test a stopped rebase is noticed after a visit to another branch`() {
+        repo.commit("a", "a.txt", "1\n")
+        val fork = repo.head()
+        repo.git("switch", "--quiet", "-c", "feature")
+        repo.commit("b", "a.txt", "2\n")
+        register()
+        pick(Base.local("main"))
+        repo.git("switch", "--quiet", "main")
+        refresh()
+        repo.commit("d", "a.txt", "3\n")
+        TestRepository.gitThatFails(repo.path, "rebase", "main", "feature")
+        refresh()
+        val status = service.status(repository)!!
+        assertTrue(status.isPaused)
+        assertEquals(fork, (status.resolution as Resolution.Found).commit)
+    }
+
+    fun `test a project opened in the middle of a rebase gets the base from before it`() {
+        repo.git("switch", "--quiet", "-c", "one")
+        val one = repo.commit("one", "a.txt", "1\n")
+        repo.git("switch", "--quiet", "-c", "two")
+        repo.commit("two", "a.txt", "2\n")
+        repo.git("switch", "--quiet", "main")
+        repo.commit("d", "a.txt", "3\n")
+        repo.git("switch", "--quiet", "two")
+        TestRepository.gitThatFails(repo.path, "rebase", "main")
+        register()
+        store.turnOn(repository.root.path, "two", Base.StackParent)
+        service.startOrStop()
+        settle()
+        assertTrue(service.status(repository)!!.isPaused)
+        assertEquals(one, (service.status(repository)!!.resolution as Resolution.Found).commit)
+        assertEquals("one", inBackground { runBlocking { service.findParent(repository) } }!!.name)
+    }
+
+    fun `test a rebase of a detached HEAD keeps the base as well`() {
+        val fork = repo.commit("a", "a.txt", "1\n")
+        repo.git("switch", "--quiet", "--detach")
+        repo.commit("b", "a.txt", "2\n")
+        register()
+        pick(Base.local("main"))
+        val detached = repo.head()
+        repo.git("switch", "--quiet", "main")
+        repo.commit("d", "a.txt", "3\n")
+        repo.git("switch", "--quiet", "--detach", detached)
+        TestRepository.gitThatFails(repo.path, "rebase", "main")
+        refresh()
+        assertTrue(service.status(repository)!!.isPaused)
+        assertEquals(fork, (service.status(repository)!!.resolution as Resolution.Found).commit)
+    }
+
+    fun `test uncommitted means HEAD while a rebase is stopped`() {
+        repo.commit("a", "a.txt", "1\n")
+        repo.git("switch", "--quiet", "-c", "feature")
+        repo.commit("b", "a.txt", "2\n")
+        register()
+        pick(Base.Uncommitted)
+        repo.git("switch", "--quiet", "main")
+        repo.commit("d", "d.txt", "3\n")
+        repo.commit("e", "a.txt", "3\n")
+        repo.git("switch", "--quiet", "feature")
+        TestRepository.gitThatFails(repo.path, "rebase", "main")
+        refresh()
+        // d.txt is in HEAD by now. Only the conflict is uncommitted.
+        assertEquals(listOf("M a.txt"), changes())
+        assertFalse(service.status(repository)!!.isPaused)
+    }
+
     fun `test a detached HEAD has a base of its own`() {
         val first = repo.commit("a", "a.txt", "1\n")
         repo.commit("b", "b.txt", "1\n")
@@ -317,11 +428,17 @@ class SessionTest : GitTestCase() {
         repo.commit("submodule")
         val inner = TestRepository(repo.path.resolve("lib"))
         inner.commit("b", "b.txt", "1\n")
-        inner.write("c.txt", "1\n")
         val (outerRoot, innerRoot) = register(repo, inner)
 
+        // Files changed inside are no business of the outer root.
+        inner.write("a.txt", "2 longer\n")
+        repo.commit("the commit of the submodule")
         pick(Base.Uncommitted, outerRoot)
+        assertEmpty(changes())
+        inner.commit("c")
+        refresh()
         assertEquals(listOf("M lib"), changes())
+        inner.write("c.txt", "1\n")
         pick(Base.Uncommitted, innerRoot)
         assertEquals(listOf("A lib/c.txt", "M lib"), changes())
     }
@@ -422,5 +539,203 @@ class SessionTest : GitTestCase() {
         inBackground { runBlocking { DiffBaseStartup().execute(project) } }
         settle()
         assertEquals(listOf("A a.txt"), changes())
+    }
+
+    private fun stack() {
+        repo.git("switch", "--quiet", "-c", "one")
+        repo.commit("one", "one.txt", "1\n")
+        repo.git("switch", "--quiet", "-c", "two")
+        repo.commit("two", "two.txt", "1\n")
+    }
+
+    fun `test a new parent recorded by Graphite is noticed`() {
+        stack()
+        val database = repo.path.resolve(".git/.graphite_metadata.db")
+        BaseResolverTest.writeGraphite(database, mapOf("two" to ("main" to null)))
+        register()
+        pick(Base.StackParent)
+        assertEquals(listOf("A one.txt", "A two.txt"), changes())
+        // What "gt track --parent one" does.
+        BaseResolverTest.sqlite(database, "UPDATE branch_metadata SET parent_branch_name='one';")
+        refresh()
+        assertEquals(listOf("A two.txt"), changes())
+    }
+
+    fun `test a new parent recorded by gh stack is noticed`() {
+        stack()
+        register()
+        pick(Base.StackParent)
+        assertEquals("one", label)
+        repo.write(".git/gh-stack", """{"stacks":[{"trunk":{"branch":"main"},"branches":[{"branch":"two"}]}]}""")
+        refresh()
+        assertEquals("main", label)
+        assertEquals(listOf("A one.txt", "A two.txt"), changes())
+    }
+
+    fun `test a damaged Graphite database doesn't stop the feature`() {
+        stack()
+        val database = repo.path.resolve(".git/.graphite_metadata.db")
+        BaseResolverTest.writeGraphite(database, mapOf("two" to ("main" to null)))
+        val bytes = Files.readAllBytes(database)
+        // The only record is at the end of the file, and starts with its length.
+        val page = bytes.size - (bytes.size % 4096).let { if (it == 0) 4096 else it }
+        val pages = (4096..page step 4096).filter { bytes[it].toInt() == 0x0D && bytes[it + 4].toInt() == 1 }
+        for (start in pages) {
+            val cell = start + bytes[start + 8].toUByte().toInt() * 256 + bytes[start + 9].toUByte().toInt()
+            byteArrayOf(0x87.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F).copyInto(bytes, cell)
+        }
+        assertNotEmpty(pages)
+        Files.write(database, bytes)
+        register()
+        pick(Base.StackParent)
+        assertEquals(listOf("A two.txt"), changes())
+        repo.commit("three", "three.txt", "1\n")
+        refresh()
+        assertEquals(listOf("A three.txt", "A two.txt"), changes())
+    }
+
+    fun `test a file moved while it has unsaved changes leaves nothing at its old path`() {
+        repo.commit("a", "dir/a.txt", "1\n")
+        register()
+        val editor = open("dir/a.txt")
+        pick(Base.Uncommitted)
+        edit(editor.document) { insertString(0, "0\n") }
+        assertEquals(listOf("M dir/a.txt"), changes())
+        WriteAction.run<Throwable> { file("dir/a.txt").move(this, VfsUtil.createDirectories("${file(repo.path).path}/other")) }
+        waitUntil("the move is listed") { service.isSettled && changes() == listOf("A other/a.txt", "D dir/a.txt") }
+
+        edit(editor.document) { insertString(0, "x\n") }
+        save(editor.document)
+        repo.commit("moved")
+        refresh()
+        assertEmpty(changes())
+    }
+
+    private fun isIgnored(path: String) = ChangeListManager.getInstance(project).isIgnoredFile(file(path))
+
+    fun `test files that Git ignores don't make it run, but a tracked one next to them does`() {
+        repo.write("ignored/build/seed.txt", "")
+        repo.write("ignored/kept/a.txt", "1\n")
+        repo.git("add", "--force", "ignored/kept/a.txt")
+        repo.commit("a")
+        register()
+        VcsDirtyScopeManager.getInstance(project).markEverythingDirty()
+        waitUntil("the IDE knows what is ignored") { isIgnored("ignored/build/seed.txt") }
+        withGitLog { log ->
+            fun runs() = log().count { "--name-status" in it || "ls-files" in it }
+            fun notice() {
+                VfsUtil.markDirtyAndRefresh(false, true, true, file("ignored"))
+                settle()
+            }
+            pick(Base.Uncommitted)
+            // The IDE only tells about files it has seen before.
+            file("ignored/build/seed.txt")
+            file("ignored/kept/a.txt")
+            notice()
+            val before = runs()
+            assertTrue(before > 0)
+            repeat(3) {
+                repo.write("ignored/build/out$it.txt", "$it")
+                repo.write("ignored/build/deep$it/out.txt", "$it")
+                notice()
+            }
+            assertEquals(0, runs() - before)
+
+            repo.write("ignored/kept/a.txt", "2 longer\n")
+            notice()
+            assertEquals(listOf("M ignored/kept/a.txt"), changes())
+        }
+    }
+
+    fun `test opening an unchanged file reads nothing from Git`() {
+        repo.commit("a", "same.txt", "1\n")
+        register()
+        withGitLog { log ->
+            pick(Base.Uncommitted)
+            fun reads() = log().count { "cat-file" in it && "same.txt" in it }
+            val editor = open("same.txt")
+            assertEquals(0, reads())
+            edit(editor.document) { insertString(0, "0\n") }
+            assertEquals("+1", shown(editor))
+            assertTrue(reads() > 0)
+        }
+    }
+
+    fun `test a large file that Git LFS keeps elsewhere has no old lines`() {
+        repo.commit("a", "a.txt", "version https://git-lfs.github.com/spec/v1\noid sha256:${"0".repeat(64)}\nsize 12\n")
+        repo.write("a.txt", "the real one\n")
+        register()
+        val editor = open("a.txt")
+        pick(Base.Uncommitted)
+        assertEquals(listOf("M a.txt"), changes())
+        assertEquals(0, decorations(editor))
+    }
+
+    fun `test names with a line break or with accents as two characters`() {
+        for (name in listOf("a\nb.txt", "cafe\u0301.txt")) repo.write(name, "1\n")
+        repo.commit("a")
+        for (name in listOf("a\nb.txt", "cafe\u0301.txt")) repo.write(name, "2\n")
+        register()
+        pick(Base.Uncommitted)
+        assertSize(2, changes())
+        assertEquals("-1:1 +1", shown(open("a\nb.txt")))
+        val accented = file(repo.path).children.single { it.name.startsWith("caf") }
+        assertEquals("-1:1 +1", shown(open(accented)))
+        assertNotNull(service.changes[accented.path])
+    }
+
+    fun `test an edit keeps every highlight and old line that it doesn't touch`() {
+        repo.commit("a", "a.txt", (1..20).joinToString("\n") { "line $it" })
+        repo.write("a.txt", (1..20).joinToString("\n") { if (it % 5 == 0) "new $it" else "line $it" })
+        register()
+        val editor = open("a.txt")
+        editor.settings.isCaretRowShown = false
+        pick(Base.Uncommitted)
+        fun highlights() = editor.markupModel.allHighlighters.toSet()
+        fun ghosts() = editor.inlayModel.getBlockElementsInRange(0, editor.document.textLength, GhostRenderer::class.java).toSet()
+        val highlights = highlights()
+        val ghosts = ghosts()
+        assertSize(4, ghosts)
+
+        edit(editor.document) { insertString(0, "first\n") }
+        assertEquals("+1 -6:line 5 ~6 -11:line 10 ~11 -16:line 15 ~16 -21:line 20 ~21", shown(editor))
+        assertEmpty(highlights - highlights())
+        assertEquals(ghosts, ghosts())
+
+        // Now one in the middle changes back to what it was.
+        val line = editor.document.text.indexOf("new 10")
+        edit(editor.document) { replaceString(line, line + 3, "line") }
+        assertEquals("+1 -6:line 5 ~6 -16:line 15 ~16 -21:line 20 ~21", shown(editor))
+        assertSize(3, ghosts())
+        assertTrue(ghosts.containsAll(ghosts()))
+        assertTrue(highlights().containsAll(highlights.filter { it.isValid }))
+    }
+
+    fun `test undo and redo, before and after a save`() {
+        repo.commit("a", "a.txt", "1\n2\n")
+        register()
+        val editor = open("a.txt")
+        pick(Base.Uncommitted)
+        val undo = UndoManager.getInstance(project)
+        val textEditor = TextEditorProvider.getInstance().getTextEditor(editor)
+
+        // Undone before the edit was compared with anything.
+        WriteCommandAction.runWriteCommandAction(project) { editor.document.insertString(0, "0\n") }
+        undo.undo(textEditor)
+        settle()
+        assertEquals("", shown(editor))
+        assertEmpty(changes())
+
+        edit(editor.document) { insertString(0, "0\n") }
+        save(editor.document)
+        waitUntil("the file is listed") { changes() == listOf("M a.txt") }
+        undo.undo(textEditor)
+        settle()
+        assertEquals("", shown(editor))
+        assertEmpty(changes())
+        undo.redo(textEditor)
+        settle()
+        assertEquals("+1", shown(editor))
+        assertEquals(listOf("M a.txt"), changes())
     }
 }

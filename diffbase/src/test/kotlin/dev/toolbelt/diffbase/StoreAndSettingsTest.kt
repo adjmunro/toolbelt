@@ -8,6 +8,7 @@ import com.intellij.openapi.options.ConfigurableEP
 import com.intellij.openapi.options.colors.ColorSettingsPage
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
+import java.lang.reflect.Modifier
 import javax.swing.JCheckBox
 
 /** What is remembered, and the settings page. */
@@ -103,7 +104,18 @@ class StoreAndSettingsTest : BasePlatformTestCase() {
         } finally {
             page.disposeUIResources()
         }
-        val state = DiffBaseSettings.Data(ghostLines = false, maxFileSizeKb = 5)
-        assertEquals(state, serialize(state)!!.deserialize(DiffBaseSettings.Data::class.java))
+    }
+
+    fun `test every setting survives a restart`() {
+        val changed = DiffBaseSettings.Data(
+            ghostLines = false, wordHighlights = false, scrollbarMarks = false, treeColours = false, ghostFiles = false, maxFileSizeKb = 5,
+        )
+        // A new setting has to be added here as well.
+        for (field in DiffBaseSettings.Data::class.java.declaredFields.filterNot { Modifier.isStatic(it.modifiers) }) {
+            assertFalse(field.name, field.get(changed) == field.get(DiffBaseSettings.Data()))
+        }
+        val file = serialize(changed)!!
+        assertSize(6, file.children)
+        assertEquals(changed, file.deserialize(DiffBaseSettings.Data::class.java))
     }
 }

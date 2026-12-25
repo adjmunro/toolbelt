@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.LogicalPosition
 import com.intellij.openapi.editor.VisualPosition
+import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.testFramework.EditorTestUtil
 
 /** Old lines take room on screen and nothing else. */
@@ -56,7 +57,8 @@ class GhostLinesTest : GitTestCase() {
     fun `test lines deleted from the end sit below the last line`() {
         val editor = open("a\nb", "a")
         val ghost = ghosts(editor).single()
-        assertEquals(listOf("a", "b"), listOf("a") + ghost.renderer.lines.map { it.line.text }.takeLast(1))
+        assertEquals("b", ghost.renderer.lines.last().line.text)
+        assertEquals(Inlay.Placement.BELOW_LINE, ghost.placement)
     }
 
     fun `test an emptied file shows all of the old one`() {
@@ -79,6 +81,33 @@ class GhostLinesTest : GitTestCase() {
         DiffBaseSettings.getInstance().update(DiffBaseSettings.Data())
         settle()
         assertSize(1, ghosts(editor))
+    }
+
+    fun `test the settings for words and for the scrollbar each hide only their part`() {
+        val editor = open("a\nval old = 1\nb\ngone\nc\n", "a\nval new = 1\nb\nc\n") as EditorEx
+        fun update(data: DiffBaseSettings.Data) {
+            DiffBaseSettings.getInstance().update(data)
+            settle()
+        }
+        val word = DiffColors.attributes(editor.colorsScheme, DiffColors.CHANGED_WORD).backgroundColor
+        fun backgrounds() = editor.markupModel.allHighlighters.mapNotNull { it.getTextAttributes(editor.colorsScheme)?.backgroundColor }
+        fun marks() = editor.markupModel.allHighlighters.count { it.getErrorStripeMarkColor(editor.colorsScheme) != null }
+        val all = backgrounds()
+        assertSize(1, all.filter { it == word })
+        // The changed line, and the place of the deleted one.
+        assertEquals(2, marks())
+
+        update(DiffBaseSettings.Data(wordHighlights = false))
+        assertEquals(all - word, backgrounds())
+        assertEquals(2, marks())
+        assertTrue(ghosts(editor).none { it.renderer.showWords })
+        update(DiffBaseSettings.Data(scrollbarMarks = false))
+        assertSameElements(backgrounds(), all)
+        assertEquals(0, marks())
+        assertTrue(ghosts(editor).all { it.renderer.showWords })
+        update(DiffBaseSettings.Data())
+        assertSameElements(backgrounds(), all)
+        assertEquals(2, marks())
     }
 
     fun `test typing elsewhere keeps the same blocks`() {

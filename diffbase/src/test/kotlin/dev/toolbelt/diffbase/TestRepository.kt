@@ -2,6 +2,7 @@ package dev.toolbelt.diffbase
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.FileTime
 import java.util.concurrent.TimeUnit
 
 /** A real Git repository on disk, driven with the real `git`, cut off from the user's own configuration. */
@@ -20,6 +21,11 @@ class TestRepository(val path: Path) {
     }
 
     fun delete(file: String) = Files.delete(path.resolve(file))
+
+    /** A new time stamp and the old content, which is what a checkout there and back leaves. */
+    fun touch(file: String) {
+        Files.setLastModifiedTime(path.resolve(file), FileTime.fromMillis(System.currentTimeMillis() + 5_000))
+    }
 
     /** Commits everything on disk and returns the hash. */
     fun commit(message: String): String {

@@ -50,6 +50,45 @@ class SqliteTableTest : UsefulTestCase() {
         assertEmpty(SqliteTable.read(bytes, "missing"))
     }
 
+    /** An impossible length must not become an array of that size: an `OutOfMemoryError` gets past every catch. */
+    fun `test damaged lengths fail cleanly`() {
+        BaseResolverTest.sqlite(database, "CREATE TABLE t (name TEXT); INSERT INTO t VALUES ('abc');")
+        val bytes = Files.readAllBytes(database)
+        val page = 4096
+        val cell = page + bytes[page + 8].toUByte().toInt() * 256 + bytes[page + 9].toUByte().toInt()
+        // Length of the record, row ID, length of its header, type and length of the only value, the value.
+        assertEquals(listOf(5, 1, 2, 19, 'a'.code), bytes.slice(cell until cell + 5).map { it.toInt() })
+        val huge = byteArrayOf(0x87.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F)
+        for (at in listOf(cell, cell + 2, cell + 3)) {
+            val damaged = bytes.copyOf()
+            // The cell is the last thing in the page, so make room for the longer number.
+            val moved = page + 2048
+            bytes.copyInto(damaged, moved, cell, at)
+            huge.copyInto(damaged, moved + at - cell)
+            bytes.copyInto(damaged, moved + at - cell + huge.size, at + 1, page + 4096)
+            damaged[page + 8] = 8
+            damaged[page + 9] = 0
+            assertTrue("byte ${at - cell}", isDamaged(damaged))
+        }
+    }
+
+    fun `test any damaged byte either fails cleanly or doesn't matter`() {
+        BaseResolverTest.sqlite(
+            database,
+            "PRAGMA page_size=512; CREATE TABLE t (name TEXT, big TEXT);" +
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 30)" +
+                "INSERT INTO t SELECT 'branch-' || i, CASE WHEN i = 7 THEN printf('%.*c', 1200, 'x') ELSE i END FROM n;",
+        )
+        val bytes = Files.readAllBytes(database)
+        var failures = 0
+        for (i in bytes.indices) for (value in listOf(0, 0x7F, 0x80, 0xFF)) {
+            val damaged = bytes.copyOf()
+            damaged[i] = value.toByte()
+            if (isDamaged(damaged)) failures++
+        }
+        assertTrue("$failures", failures > 100)
+    }
+
     private fun isDamaged(bytes: ByteArray): Boolean = try {
         SqliteTable.read(bytes, "t")
         false

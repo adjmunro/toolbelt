@@ -19,10 +19,13 @@ import com.intellij.openapi.wm.StatusBarWidgetFactory
 import com.intellij.openapi.wm.WindowManager
 import com.intellij.openapi.wm.impl.status.TextPanel
 import com.intellij.testFramework.TestActionEvent
+import com.intellij.vcs.git.actions.GitSingleRefActions
 import com.intellij.vcs.log.CommitId
 import com.intellij.vcs.log.VcsLogCommitSelection
 import com.intellij.vcs.log.VcsLogDataKeys
 import com.intellij.vcs.log.impl.HashImpl
+import git4idea.GitReference
+import git4idea.actions.branch.GitBranchActionsDataKeys
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.runBlocking
 
@@ -132,7 +135,7 @@ class ControlTest : GitTestCase() {
         assertEquals("It is gone.", missing.tooltip)
         assertEquals(AllIcons.General.Warning, missing.icon)
         val long = text(null, Base.local("feature/ABC-1234/" + "a-long-name-".repeat(6) + "end")).text
-        assertTrue(long, long.length < 50 && long.endsWith("end"))
+        assertEquals("Diff: feature/ABC-1…-long-name-a-long-name-end", long)
     }
 
     fun `test the widget follows the base and the branch`() {
@@ -189,18 +192,22 @@ class ControlTest : GitTestCase() {
         fun go(id: String): Int = run(id, context(editor)).let { editor.caretModel.logicalPosition.line }
         assertEquals(listOf(3, 5, 5), listOf(go("Next"), go("Next"), go("Next")))
         assertEquals(listOf(3, 0, 0), listOf(go("Previous"), go("Previous"), go("Previous")))
+        // From the second line of a block it goes to the block above, not to the start of its own.
+        editor.caretModel.moveToOffset(editor.document.text.indexOf("sixer"))
+        assertEquals(3, go("Previous"))
+    }
+
+    private fun log(vararg hashes: String): DataContext {
+        val selection = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(VcsLogCommitSelection::class.java)) { _, method, _ ->
+            if (method.name == "getCommits") hashes.map { CommitId(HashImpl.build(it), repository.root) } else emptyList<Any>()
+        } as VcsLogCommitSelection
+        return SimpleDataContext.builder().setParent(context()).add(VcsLogDataKeys.VCS_LOG_COMMIT_SELECTION, selection).build()
     }
 
     fun `test since this commit, from the Git log`() {
         val first = repo.head()
         repo.commit("a", "a.txt", "1\n")
         register()
-        fun log(vararg hashes: String): DataContext {
-            val selection = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(VcsLogCommitSelection::class.java)) { _, method, _ ->
-                if (method.name == "getCommits") hashes.map { CommitId(HashImpl.build(it), repository.root) } else emptyList<Any>()
-            } as VcsLogCommitSelection
-            return SimpleDataContext.builder().setParent(context()).add(VcsLogDataKeys.VCS_LOG_COMMIT_SELECTION, selection).build()
-        }
         assertFalse(run("SinceCommit", log(first, repo.head())))
         assertTrue(run("SinceCommit", log(first)))
         assertEquals(Base.Commit(first), store.active(repository.root.path, "main"))
@@ -217,22 +224,31 @@ class ControlTest : GitTestCase() {
         }
     }
 
+    /** What the branches popup gives the actions of a branch. */
+    private fun branch(name: String): DataContext {
+        val branch: GitReference = repository.branches.localBranches.single { it.name == name }
+        return SimpleDataContext.builder().setParent(context())
+            .add(GitSingleRefActions.SELECTED_REF_DATA_KEY, branch)
+            .add(GitBranchActionsDataKeys.AFFECTED_REPOSITORIES, listOf(repository)).build()
+    }
+
     fun `test highlight since fork, for a branch`() {
         stack()
         register()
-        val branch = repository.branches.localBranches.single { it.name == "main" }
-        val action = action("FromBranch") as HighlightFromBranchAction
-        val event = TestActionEvent.createEvent(action, context(), null, "", ActionUiKind.NONE, null)
-        action.actionPerformed(event, project, listOf(repository), branch)
-        settle()
+        // The current branch has not forked from itself.
+        assertFalse(run("FromBranch", branch("feat/two")))
+        assertTrue(run("FromBranch", branch("main")))
         assertEquals(Base.local("main"), store.active(repository.root.path, "feat/two"))
     }
 
     fun `test everything is hidden while the feature is off`() {
+        stack()
         register()
         switchFeature(false)
         try {
             for (id in listOf("Toggle", "Switch")) assertFalse(id, run(id, context()))
+            assertFalse(run("SinceCommit", log(repo.head())))
+            assertFalse(run("FromBranch", branch("main")))
         } finally {
             switchFeature(true)
         }

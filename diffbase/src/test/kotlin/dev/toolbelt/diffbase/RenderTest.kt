@@ -1,6 +1,7 @@
 package dev.toolbelt.diffbase
 
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.colors.EditorColorsScheme
 import com.intellij.openapi.editor.colors.impl.EditorColorsSchemeImpl
@@ -38,6 +39,31 @@ class RenderTest : GitTestCase() {
         val text = editor.document.text
         editor.selectionModel.setSelection(text.indexOf("val rows"), text.indexOf("return rows"))
         shoot("kotlin-selection", editor, 820)
+    }
+
+    fun `test the selection and the caret's row stay visible on new lines`() {
+        val editor = openDiff("a.txt", "first\nlast\n", "first\nupper line\nlower line\nlast\n")
+        editor.settings.isCaretRowShown = true
+        val scheme = editor.colorsScheme
+        val new = DiffColors.attributes(scheme, DiffColors.NEW_LINE).backgroundColor
+        val row = DiffColors.onCaretRow(new, scheme, scheme.getColor(EditorColors.CARET_ROW_COLOR))
+        assertFalse(new == row)
+        fun check(upper: Color?, lower: Color?) =
+            assertEquals(listOf(upper, lower), listOf(background(editor, "upper line"), background(editor, "lower line")))
+        fun put(text: String) = editor.caretModel.moveToOffset(editor.document.text.indexOf(text))
+        put("first")
+        check(new, new)
+        put("upper")
+        check(row, new)
+        put("lower")
+        check(new, row)
+        editor.settings.isCaretRowShown = false
+        put("upper")
+        check(new, new)
+
+        val start = editor.document.text.indexOf("lower line")
+        editor.selectionModel.setSelection(start, start + "lower line".length)
+        check(new, scheme.getColor(EditorColors.SELECTION_BACKGROUND_COLOR))
     }
 
     fun `test soft wraps and tabs`() {
@@ -115,6 +141,19 @@ class RenderTest : GitTestCase() {
             assertShows(image, DiffColors.attributes(scheme, DiffColors.OLD_LINE).backgroundColor)
             assertShows(image, DiffColors.attributes(scheme, DiffColors.NEW_LINE).backgroundColor)
         }
+    }
+
+    /** The most common colour behind [text]. */
+    private fun background(editor: EditorImpl, text: String): Color {
+        val component = editor.contentComponent
+        component.size = Dimension(820, component.preferredSize.height)
+        val image = paint(component)
+        val start = editor.offsetToXY(editor.document.text.indexOf(text))
+        val end = editor.offsetToXY(editor.document.text.indexOf(text) + text.length)
+        val pixels = (start.x * SCALE until end.x * SCALE).flatMap { x ->
+            (start.y * SCALE until (start.y + editor.lineHeight) * SCALE).map { y -> image.getRGB(x, y) }
+        }
+        return Color(pixels.groupingBy { it }.eachCount().maxBy { it.value }.key)
     }
 
     private fun assertShows(image: BufferedImage, color: Color) {

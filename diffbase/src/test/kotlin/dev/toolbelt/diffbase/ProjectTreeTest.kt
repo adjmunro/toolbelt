@@ -12,6 +12,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.PsiTestUtil
 import com.intellij.util.ui.UIUtil
 import java.nio.file.Files
+import kotlinx.coroutines.job
 
 /** Colours and deleted files in the real Project and Android views. */
 class ProjectTreeTest : GitTestCase() {
@@ -174,11 +175,25 @@ class ProjectTreeTest : GitTestCase() {
         assertEquals("class Gone", FileDocumentManager.getInstance().getDocument(file)!!.text)
         assertFalse(file.isWritable)
 
+        fun running() = service.scope.coroutineContext.job.children.toSet()
+        val others = running()
         ghost.navigate(true)
-        repeat(20) {
-            Thread.sleep(10)
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
-        }
+        waitUntil("it was opened again") { (running() - others).isEmpty() }
         assertEquals(1, opened().size)
+    }
+
+    fun `test the folder of a submodule at another commit is coloured`() {
+        val library = TestRepository(repo.path.resolveSibling("library-${repo.path.fileName}"))
+        library.commit("a", "a.txt", "1\n")
+        for (name in listOf("moved", "same")) {
+            repo.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library.path.toString(), "libs/$name")
+        }
+        repo.commit("submodules")
+        val inner = TestRepository(repo.path.resolve("libs/moved"))
+        inner.commit("b", "b.txt", "1\n")
+        val (outer, _) = register(repo, inner)
+        PsiTestUtil.addContentRoot(module, file("libs"))
+        pick(Base.Uncommitted, outer)
+        assertEquals("libs *\n  moved *", files())
     }
 }

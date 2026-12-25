@@ -34,8 +34,8 @@ data class Target(val root: VirtualFile, val commit: String, val path: String, v
 /**
  * Keeps the differences of one open document up to date and shows them in its editors.
  *
- * Fields belong to the EDT. The comparison runs in the background on a snapshot, and its result is dropped
- * if the document or the target has moved on in the meantime.
+ * Fields belong to the EDT. The comparison runs in the background on a snapshot, and is cancelled when the
+ * document or the target moves on in the meantime.
  */
 class DocumentDiff(
     private val project: Project,
@@ -116,11 +116,11 @@ class DocumentDiff(
         job = scope.launch(Dispatchers.Default) {
             previous?.join()
             delay(pause)
-            val stamp = document.modificationStamp
             val text = document.immutableCharSequence
             val result = compute(target, text, FileDocumentManager.getInstance().isDocumentUnsaved(document))
             withContext(Dispatchers.EDT + ModalityState.any().asContextElement()) {
-                if (document.modificationStamp == stamp && this@DocumentDiff.target == target) apply(result)
+                // An edit or a new target would have cancelled this, on the same thread, so the result is current.
+                apply(result)
             }
         }
     }
@@ -136,10 +136,9 @@ class DocumentDiff(
             BaseText.Skipped -> return nothing
         }
         val differences = coroutineToIndicator { LineDiff.compute(base, text, it) } ?: return nothing
-        val isListed = target.change != null
-        // A rename is a change even when the text is back to what it was.
-        val isRenamed = isListed && target.change.basePath != target.path
-        val differs = differences.isNotEmpty().takeIf { isUnsaved && !isRenamed && it != isListed }
+        // A new or renamed file is a change whatever is in it.
+        val isTextDecisive = target.change == null || target.change.basePath == target.path
+        val differs = differences.isNotEmpty().takeIf { isUnsaved && isTextDecisive }
         return Result(Decorations(differences, ghosts(base, differences, settings)), differs)
     }
 

@@ -20,6 +20,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestApplicationManager
 import dev.toolbelt.core.ToolbeltSettings
 import git4idea.GitVcs
+import git4idea.config.GitVcsApplicationSettings
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryManager
 import java.nio.file.Files
@@ -114,6 +115,20 @@ abstract class GitTestCase : HeavyPlatformTestCase() {
         opened += editor
         settle()
         return editor
+    }
+
+    /** Runs [test] with a `git` that notes every command. [before] is shell code to run first, with the command in `$*`. */
+    protected fun withGitLog(before: String = "", test: (log: () -> List<String>) -> Unit) {
+        val folder = Files.createTempDirectory("git-log")
+        val log = Files.createFile(folder.resolve("log"))
+        val script = Files.writeString(folder.resolve("git"), "#!/bin/sh\necho \"$*\" >> '$log'\n$before\nexec git \"$@\"\n")
+        script.toFile().setExecutable(true)
+        GitVcsApplicationSettings.getInstance().setPathToGit(script.toString())
+        try {
+            test { Files.readAllLines(log) }
+        } finally {
+            GitVcsApplicationSettings.getInstance().setPathToGit(null)
+        }
     }
 
     /** Edits the document without saving it. */
