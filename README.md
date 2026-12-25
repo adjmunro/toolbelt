@@ -1,0 +1,92 @@
+# Toolbelt
+
+One private plugin for Android Studio, with only the features I use from ten third-party plugins. All of its code is in this repo.
+
+It is built for Android Studio 2026.2.3 (build 262). It isn't published anywhere, and it can't be until the Bongo Cat art is replaced or the artist agrees. See [NOTICE.md](NOTICE.md).
+
+## Build
+
+You need JDK 25 and Android Studio in `~/Applications`. The build compiles and tests against that copy of Android Studio.
+
+```zsh
+./gradlew buildPlugin
+```
+
+The plugin ends up in `build/distributions/toolbelt-0.1.0.zip`. If Android Studio is somewhere else, add `-Ptoolbelt.androidStudio="/path/to/Android Studio.app"`.
+
+To try it in a separate IDE with its own settings first:
+
+```zsh
+./gradlew runIde
+```
+
+To run every check, which takes a few minutes:
+
+```zsh
+./gradlew check buildPlugin verifyPlugin
+```
+
+## Install
+
+1. In Settings, Plugins, uninstall the plugins below. If you keep one, its features show up twice.
+2. In the same place, click the cog, then "Install Plugin from Disk…", and pick the zip.
+
+| Uninstall | Toolbelt has instead |
+|---|---|
+| Rainbow Brackets | Rainbow brackets and indent guides |
+| GitToolBox | Git blame |
+| Commit Spotlight | Diff base |
+| CatalogLens, Gradle Version Catalogs | Version catalogues |
+| Gradle Project Paths | Gradle project paths |
+| KMP Expect/Actual Tracker | Expect and actual |
+| Kotlin Mismatch Hints | Type mismatch hints |
+| Csense Kotlin Checked Exceptions | Checked exceptions |
+| Typing Bongo Cat | Bongo cat |
+
+After a new Android Studio version, run `verifyPlugin` against it before you rely on the plugin. A few features use parts of the IDE that JetBrains may change without notice, and comments in the code say where.
+
+## Settings
+
+Settings, Tools, Toolbelt has a switch for each feature. Switches apply at once, without a restart. Most features have a page of their own underneath.
+
+No action has a keyboard shortcut by default. Search for its name in Keymap to add one.
+
+| Feature | What it does | Where to find it |
+|---|---|---|
+| Rainbow brackets and indent guides | Colours brackets, tags and indent guides by depth. Can fade everything outside the caret's scope | Colours: Editor, Color Scheme |
+| Git blame | Author, date and message at the end of the caret's line and in the status bar. Hold ⌥ to swap between relative and exact dates | Right-click the text |
+| Diff base | Marks files and lines that differ from uncommitted changes, a commit, a branch or the parent branch in a stack | "Switch Diff Base…", or right-click a commit in the Git log |
+| Version catalogues | Shows what `libs.x` stands for, completes TOML entries, offers newer versions, copies declarations, and runs "Why This Version?" | Gutter icons in the TOML, ⌘-click, context menu |
+| Gradle project paths | Completes, checks and links `project(":x")` | As you type, and ⌘-click |
+| Expect and actual | Lists `expect` declarations and their missing actuals, writes stubs, and copies the list as Markdown | Tool window and gutter icons |
+| Type mismatch hints | Shows only the part of a Kotlin type that differs, at the end of the line | Hover for the full types |
+| Checked exceptions | Warns about checked exceptions that Kotlin code neither catches nor declares, with fixes | ⌥⏎ on the warning |
+| Bongo cat | Taps along as you type | |
+
+## What goes over the network
+
+Only version catalogues. When a catalogue is open in an editor, it asks the Maven repositories your project declares which versions exist.
+
+- **What is sent:** the library's group and name. Never credentials.
+- **When:** only in projects you have trusted, and not while Gradle is in offline mode. One setting turns it off.
+- **Private repositories:** it stops at the first one, so a private name isn't passed on to a public server.
+- **Links:** ⌘-clicking a library opens a public website in your browser, with the library's name in the address. That includes private libraries.
+
+"Why This Version?" runs Gradle, which uses the network as it always does.
+
+## Known limits
+
+- **Update checks can stay quiet.** They need a sync first, unless your settings script stops modules from declaring their own repositories. If you use your own settings plugin, the IDE can't see which repositories it adds, so there are usually no checks.
+- **Unknown project paths aren't always flagged.** If the settings script adds modules in a way the plugin can't read, and it changed since the last sync, nothing is flagged.
+- **`InterruptedException` is ignored by default**, because every `runBlocking` declares it. Take it off the list in Settings, Toolbelt, Checked Exceptions if you want it back.
+- **Checked exceptions stay silent when in doubt.** For example, there is no warning for a lambda passed to a function that something overrides.
+- **Two catalogue hints at once.** Toolbelt hides the IDE's own hint, unless you had already chosen to show it. Turn it off in Editor, Inlay Hints.
+
+## Work on it
+
+Each feature is a module that depends only on `core`. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
+
+- [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.
+- [docs/MODULES.md](docs/MODULES.md) has the rules for writing one.
+- [docs/exceptions-deep-dive.md](docs/exceptions-deep-dive.md) explains how checked exceptions are found.
+- [PLUGINS.md](PLUGINS.md) lists the original plugins and which features I picked.

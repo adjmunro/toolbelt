@@ -26,6 +26,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Found why tests hang now and then: Android Studio's Gemini plugin copies skills into `~/.android-studio/skills` at every start, and the new files interrupt a running highlight. Gemini is now off in the test and sandbox IDEs. Its past runs added eight skill folders there, the same ones Adam's own IDE installs, so they stay | done |
 | 2026-12-25 | agent: diffbase | Fixing D1 to D9 and test gaps | running |
 | 2026-12-25 | agent: blame | Fixing B1 to B4 and test gaps | running |
+| 2026-12-25 | main | `README.md` drafted. Check it against the last three modules once they are merged | draft |
 | 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
 | 2026-12-25 | agent: catalogs | Review findings C1 to C10 and test gaps fixed, 149 tests. Main read the network code and re-ran the reviewer's probes: three still fail, and all three assert things the new rules changed on purpose | merged |
 | 2026-12-25 | agent: mismatch | Review findings M1 to M3 and test gaps fixed. 82 tests, plus the reviewer's 19 re-run by main | merged |
