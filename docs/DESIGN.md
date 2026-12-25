@@ -28,10 +28,12 @@ One Gradle repo, one module per feature, built into one plugin.
 | `exceptions` | Csense checked exceptions | 8.1 to 8.4 |
 | `zen` | | 11.1, 11.2 |
 | `palette` | | 12.1 to 12.4 |
+| `gradlefiles` | | 13 |
+| `gradlemodel` | | shared, not a feature: which Gradle builds and modules there are |
 
 Rules that keep modules independent:
 
-- A feature module depends on `core` and nothing else in the repo.
+- A feature module depends on `core` and nothing else in the repo. The one exception is `gradlemodel`, for those that need the Gradle modules. **decided 2026-12-26**
 - Each module registers its extensions in its own `META-INF/toolbelt-<module>.xml`. The root `plugin.xml` includes them.
 - Each feature has an on/off toggle in Settings, Tools, Toolbelt. Its own options sit on a child page the module registers itself. Toggles apply without a restart.
 - Deleting a module means deleting its folder, one line in `settings.gradle.kts`, one dependency and one include.
@@ -193,6 +195,30 @@ Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets
 - An empty tab says how to fill it.
 - Switching the feature off or removing the plugin sends everything back to the main window.
 
+## Gradle files view
+
+Adam asked for this on 2026-12-25: a file browser for only the Gradle files and `libs.versions.toml`, each `build.gradle.kts` labelled with its module so you can tell them apart. The details are **decided 2026-12-26**.
+
+**Where it is**
+- A tool window of its own, "Gradle Files", on the left. Not another mode of the Project view, so both can be open at once and it can sit in a palette. The IDE's own "Gradle" tool window lists tasks, which is a different thing.
+- It is only there in projects that use Gradle.
+
+**What it lists**
+- One flat list for each build, with the main build first. Included builds and `buildSrc` follow, each under its own name. No folders to open. Type to jump to a name.
+- In each build, in this order:
+  1. Files for the whole build: the settings script, version catalogues, the root build script, `gradle.properties`, `local.properties`, and the wrapper and daemon properties.
+  2. A build script for each module, sorted by path. The label is the module's path, such as `:feature:login`, with the file name in grey after it. Custom build file names count too.
+  3. Other scripts: precompiled plugins, labelled with the plugin ID they create, and scripts that others apply, labelled with their file name and folder.
+- Modules without a build script are left out. So is everything under a build folder, and sample or test scripts that belong to no build.
+
+**How it behaves**
+- Double click or Enter opens the file. It follows the IDE's own setting for opening files with a single click.
+- The row of the file you are editing is selected as you move between editors, without taking the focus. An option in the tool window's menu turns that off.
+- Names have their version control colours, as in the Project view.
+- Right-click has the IDE's own actions for a file: open in, copy path, local history, Git. Plus "Copy Module Path", which copies `:feature:login`.
+- The list is right before the first sync too, from the settings script. It keeps up with syncs, edits to the settings script, and files that come and go.
+- Everything slow happens off the EDT. The selection and the scroll position survive an update.
+
 ## Definition of done
 
 - Unit or fixture tests cover each feature's logic, and `./gradlew check buildPlugin verifyPlugin` passes.
@@ -202,9 +228,8 @@ Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets
 
 ## Next ideas
 
-Adam listed these on 2026-12-25, to come after zen mode and palettes. None is designed yet.
+Adam listed these on 2026-12-25, with the Gradle files view. Neither is designed yet.
 
-- **Gradle files view.** A file browser for only the build files and `libs.versions.toml`. Each `build.gradle.kts` is labelled with its module, so you can tell them apart.
 - **Module map.** The Gradle modules and how they depend on each other, on a canvas. Clicking a module opens its build file.
 - **Vertical map.** Pick a class or function and see everything it connects to from network and storage up to the UI, on a canvas, with unrelated code left out. From a repository you'd see the screens, the network classes and the DI module. From a screen, its domain layer, data layer and DTOs.
   - You can navigate through it, following connections from one node to the next.

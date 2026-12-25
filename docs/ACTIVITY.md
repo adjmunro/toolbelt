@@ -55,6 +55,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | main | Zen mode and palettes together, off screen: in, double Esc twice, out, a restart with both on, and closing the palette. All as expected, nothing logged | done |
 | 2026-12-26 | main | One `diffbase` test failed whenever Gradle had been started by `tools/offscreen/run.sh`: a script's background jobs ignore the signal the IDE stops Git with. The runner puts it back now | done |
 | 2026-12-26 | main | Final run under the new name: 1,084 tests pass, verifier Compatible, zip built | done |
+| 2026-12-26 | main | Adam picked the Gradle files view next. Design written. Finding the modules moves out of `projectpaths` into a shared `gradlemodel` | done |
+| 2026-12-26 | agent: gradlefiles | Build `gradlemodel` and `gradlefiles` in its own worktree | running |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
