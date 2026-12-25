@@ -7,4 +7,45 @@
         displayName="Git blame"
         description="Shows who last changed the caret's line, in the editor and the status bar."/>
   </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.toolbelt.blame.BlameStartup"/>
+    <applicationConfigurable
+        parentId="dev.toolbelt.settings"
+        id="dev.toolbelt.settings.blame"
+        displayName="Git Blame"
+        instance="dev.toolbelt.blame.BlameConfigurable"/>
+    <colorSettingsPage implementation="dev.toolbelt.blame.BlameColorSettingsPage"/>
+    <statusBarWidgetFactory
+        id="dev.toolbelt.blame"
+        implementation="dev.toolbelt.blame.BlameWidgetFactory"
+        order="first"/>
+  </extensions>
+
+  <actions>
+    <action
+        id="dev.toolbelt.blame.CopyCommitRef"
+        class="dev.toolbelt.blame.CopyCommitRefAction"
+        text="Copy Commit Ref"
+        description="Copy the full hash of the commit that last changed the caret's line">
+      <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="$Copy"/>
+    </action>
+    <action
+        id="dev.toolbelt.blame.ShowCommitInLog"
+        class="dev.toolbelt.blame.ShowCommitInLogAction"
+        text="Show Caret Line's Commit in Git Log"
+        description="Open the commit that last changed the caret's line in the Git log"/>
+    <action
+        id="dev.toolbelt.blame.ToggleInline"
+        class="dev.toolbelt.blame.ToggleInlineBlameAction"
+        text="Inline Git Blame"
+        description="Show or hide blame text at the end of the caret's line"/>
+    <!-- Right-click on the blame text itself. -->
+    <group id="dev.toolbelt.blame.InlayMenu" searchable="false">
+      <reference ref="dev.toolbelt.blame.CopyCommitRef"/>
+      <reference ref="dev.toolbelt.blame.ShowCommitInLog"/>
+      <separator/>
+      <reference ref="dev.toolbelt.blame.ToggleInline"/>
+    </group>
+  </actions>
 </idea-plugin>
