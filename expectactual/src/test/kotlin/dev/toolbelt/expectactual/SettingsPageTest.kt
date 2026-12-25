@@ -1,5 +1,7 @@
 package dev.toolbelt.expectactual
 
+import com.intellij.configurationStore.deserialize
+import com.intellij.configurationStore.serialize
 import com.intellij.testFramework.runInEdtAndWait
 import com.intellij.util.ui.UIUtil
 import javax.swing.JCheckBox
@@ -20,6 +22,16 @@ class SettingsPageTest : KmpTestCase() {
             }
         } finally {
             page.disposeUIResources()
+        }
+    }
+
+    fun `test every option survives being saved and loaded`() {
+        for (changed in listOf(
+            ExpectActualSettings.Data(gutterIcons = false),
+            ExpectActualSettings.Data(inspection = false),
+            ExpectActualSettings.Data(testSourceSets = false),
+        )) {
+            assertEquals(changed, serialize(changed)?.deserialize(ExpectActualSettings.Data::class.java))
         }
     }
 

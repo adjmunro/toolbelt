@@ -1,5 +1,6 @@
 package dev.toolbelt.expectactual
 
+import com.intellij.lang.annotation.HighlightSeverity
 import com.intellij.testFramework.common.timeoutRunBlocking
 
 class CoverageTest : KmpTestCase() {
@@ -119,6 +120,57 @@ class CoverageTest : KmpTestCase() {
             "Level: iosArm64=PRESENT, iosSimulatorArm64=INCOMPLETE",
             "Level.HIGH: iosArm64=PRESENT, iosSimulatorArm64=MISSING",
         )
+    }
+
+    fun `test a member the actual class delegates, inherits through a type argument or gets generated is there`() {
+        assertMembers("fun go()", "interface D { fun go() }\nclass I : D { override fun go() {} }\nactual class A : D by I()", missing = false)
+        assertMembers("fun go(x: String)", "open class B<T> { fun go(x: T) {} }\nactual class A : B<String>()", missing = false)
+        assertMembers("fun component1(): Int", "actual data class A(val x: Int)", missing = false)
+        assertMembers("val size: Int", "open class B { val size = 1 }\nactual class A : B()", missing = false)
+    }
+
+    fun `test an inherited member of the same name but another signature does not count`() {
+        assertMembers("fun go(x: String)", "open class B { fun go(x: Int) {} }\nactual class A : B()", missing = true)
+        assertMembers("fun go(x: String)", "open class B { fun go() {} }\nactual class A : B()", missing = true)
+        assertMembers("fun go(x: String)", "open class B { fun go(x: String?) {} }\nactual class A : B()", missing = true)
+        assertMembers("fun go(x: String)", "open class B<T> { fun go(x: T) {} }\nactual class A : B<Int>()", missing = true)
+        assertMembers("fun go()", "open class B { fun String.go() {} }\nactual class A : B()", missing = true)
+        assertMembers("var size: Int", "open class B { val size = 1 }\nactual class A : B()", missing = true)
+    }
+
+    fun `test a member written without the actual keyword is still missing`() {
+        assertMembers("fun go()", "actual class A { fun go() {} }", missing = true)
+        assertMembers("val x: Int", "actual class A(val x: Int)", missing = true)
+    }
+
+    fun `test an inherited member may use what an expect class stands for`() {
+        addFile("core/jvmCommonMain/a/Key.kt", "package a\nexpect class Key")
+        for (target in listOf("jvm", "android")) addFile("core/${target}Main/a/Key.$target.kt", "package a\nactual typealias Key = java.util.UUID")
+        assertMembers("fun go(x: Key)", "open class B { fun go(x: java.util.UUID) {} }\nactual class A : B()", missing = false)
+    }
+
+    /** Also asks the compiler, so the expected answer is not only our opinion. */
+    private fun assertMembers(member: String, actual: String, missing: Boolean) {
+        addFile("core/jvmCommonMain/a/A.kt", "package a\nexpect class A { $member }")
+        val files = listOf("jvm", "android").map { addFile("core/${it}Main/a/A.$it.kt", "package a\n$actual") }
+        assertEquals(actual, if (missing) 1 else 0, rows().count { it.owner == "A" })
+        myFixture.configureFromExistingVirtualFile(files.first())
+        val errors = myFixture.doHighlighting(HighlightSeverity.ERROR).map { it.description }
+        assertEquals("$actual $errors", missing, errors.isNotEmpty())
+    }
+
+    fun `test Room's suppressed constructor needs no actual, however the suppression is written`() {
+        // As on developer.android.com/kotlin/multiplatform/room. KSP generates the actuals.
+        val declaration = "interface Maker { fun initialize(): Any }\nexpect object Constructor : Maker { override fun initialize(): Any }"
+        val optional = "Constructor: iosArm64=OPTIONAL, iosSimulatorArm64=OPTIONAL"
+        for (id in listOf("KotlinNoActualForExpect", "NO_ACTUAL_FOR_EXPECT")) {
+            addFile("shared/iosMain/a/A.kt", "package a\n" + declaration.replace("expect", "@Suppress(\"$id\")\nexpect"))
+            assertRows(optional)
+            addFile("shared/iosMain/a/A.kt", "@file:Suppress(\"unused\", \"$id\")\npackage a\n$declaration")
+            assertRows(optional)
+        }
+        addFile("shared/iosMain/a/A.kt", "@file:Suppress(\"unused\")\npackage a\n$declaration")
+        assertRows("Constructor: iosArm64=MISSING, iosSimulatorArm64=MISSING")
     }
 
     fun `test an optional expectation is never missing`() {

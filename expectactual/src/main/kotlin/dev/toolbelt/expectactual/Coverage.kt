@@ -12,22 +12,33 @@ import com.intellij.psi.util.PsiModificationTracker
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
+import org.jetbrains.kotlin.analysis.api.symbols.KaVariableSymbol
+import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.idea.facet.KotlinFacetModificationTracker
 import org.jetbrains.kotlin.idea.stubindex.KotlinFullClassNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelPropertyFqnNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelTypeAliasFqNameIndex
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtTypeAlias
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 
 /** What one target has for one `expect`. */
 sealed interface Cell {
@@ -43,7 +54,7 @@ sealed interface Cell {
 
     data object Missing : Cell
 
-    /** No actual, and none needed: the declaration is an `@OptionalExpectation`. */
+    /** No actual, and none needed: an `@OptionalExpectation`, or the author suppressed the error. */
     data object Optional : Cell
 }
 
@@ -80,7 +91,7 @@ private fun coverageOf(expect: KtNamedDeclaration, sourceSet: SourceSet, graph: 
     val actuals = actualCandidates(expect, scope)
         .groupBy { graph[ModuleUtilCore.findModuleForPsiElement(it)] }
         .mapValues { (_, candidates) -> candidates.firstOrNull { it.actualises(expect) } }
-    val withoutActual = if (expect.annotationEntries.any { it.shortName?.asString() == "OptionalExpectation" }) Cell.Optional else Cell.Missing
+    val withoutActual = if (expect.needsNoActual()) Cell.Optional else Cell.Missing
     val found = HashMap<SourceSet, Cell>()
     val cells = sourceSet.targets.associateWith { target ->
         val provider = target.providersFor(sourceSet).firstOrNull { actuals[it] != null }
@@ -88,6 +99,19 @@ private fun coverageOf(expect: KtNamedDeclaration, sourceSet: SourceSet, graph: 
     }
     return Coverage(expect, sourceSet, cells)
 }
+
+/** Room's guide asks for the suppression, because its compiler generates the actuals during the build. */
+private fun KtNamedDeclaration.needsNoActual(): Boolean =
+    annotationEntries.any { it.shortName?.asString() == "OptionalExpectation" } ||
+        (annotationEntries + containingKtFile.annotationEntries).any { it.suppressesMissingActual() }
+
+private fun KtAnnotationEntry.suppressesMissingActual(): Boolean =
+    shortName?.asString() == "Suppress" && collectDescendantsOfType<KtLiteralStringTemplateEntry>().any { entry ->
+        MISSING_ACTUAL_IDS.any { it.equals(entry.text, ignoreCase = true) }
+    }
+
+/** The IDE's inspection, and the compiler's error. */
+private val MISSING_ACTUAL_IDS = listOf("KotlinNoActualForExpect", "NO_ACTUAL_FOR_EXPECT")
 
 private fun cellFor(expect: KtNamedDeclaration, sourceSet: SourceSet, actual: KtNamedDeclaration): Cell {
     val members = if (expect is KtClassOrObject && actual is KtClassOrObject) missingMembers(expect, actual) else emptyList()
@@ -155,7 +179,34 @@ private fun KaSession.hasMember(actual: KtClassOrObject, expect: KtNamedDeclarat
     val declared = actual.declarations.filter { it is KtNamedDeclaration && it.name == expect.name && it.isActual() }
     if (declared.any { matches(it, expect) }) return true
     if (expect is KtProperty && actual.primaryConstructorParameters.any { it.hasValOrVar() && it.name == expect.name && it.isActual() }) return true
-    // The actual class may inherit the member instead. Only then is there nothing of that name to compare.
+    // The actual class may inherit the member, delegate it, or get it generated. The compiler's matcher only takes
+    // a declaration marked `actual`, so these are compared by hand. One written in the class itself needs `actual`.
     val symbol = actual.symbol as? KaClassSymbol ?: return true
-    return symbol.memberScope.callables(name).any { it.containingDeclaration != symbol }
+    val written = actual.declarations.toSet() + actual.primaryConstructorParameters
+    val expected = (expect as KtDeclaration).symbol as? KaCallableSymbol ?: return true
+    return symbol.memberScope.callables(name).any { found ->
+        val writtenHere = found.psi in written && found.origin != KaSymbolOrigin.SOURCE_MEMBER_GENERATED
+        !writtenHere && mayStandFor(found, expected)
+    }
+}
+
+/** False only if the signatures clearly differ. When in doubt it is no use to report a member as missing. */
+private fun KaSession.mayStandFor(found: KaCallableSymbol, expected: KaCallableSymbol): Boolean {
+    if ((found is KaFunctionSymbol) != (expected is KaFunctionSymbol)) return false
+    if (expected is KaPropertySymbol && !expected.isVal && (found as? KaVariableSymbol)?.isVal == true) return false
+    val foundReceiver = found.receiverParameter?.returnType
+    val expectedReceiver = expected.receiverParameter?.returnType
+    if ((foundReceiver == null) != (expectedReceiver == null)) return false
+    if (foundReceiver != null && expectedReceiver != null && !mayBeSame(foundReceiver, expectedReceiver)) return false
+    if (found !is KaFunctionSymbol || expected !is KaFunctionSymbol) return true
+    return found.valueParameters.size == expected.valueParameters.size &&
+        found.valueParameters.zip(expected.valueParameters).all { (a, b) -> mayBeSame(a.returnType, b.returnType) }
+}
+
+/** Compares plain classes only. A type parameter, a Java type or an expect class can turn out to be the other one. */
+private fun KaSession.mayBeSame(found: KaType, expected: KaType): Boolean {
+    val a = found.fullyExpandedType as? KaClassType ?: return true
+    val b = expected.fullyExpandedType as? KaClassType ?: return true
+    if (a.classId == b.classId) return a.isMarkedNullable == b.isMarkedNullable
+    return (b.symbol as? KaClassSymbol)?.isExpect == true
 }

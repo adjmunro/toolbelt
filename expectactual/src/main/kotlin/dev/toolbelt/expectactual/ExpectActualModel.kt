@@ -10,11 +10,15 @@ import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootEvent
 import com.intellij.openapi.roots.ModuleRootListener
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.newvfs.BulkFileListener
 import com.intellij.openapi.vfs.newvfs.events.VFileContentChangeEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileCreateEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileDeleteEvent
 import com.intellij.openapi.vfs.newvfs.events.VFileEvent
+import com.intellij.openapi.vfs.newvfs.events.VFileMoveEvent
 import com.intellij.platform.ide.progress.withBackgroundProgress
 import com.intellij.platform.util.progress.reportSequentialProgress
 import kotlinx.coroutines.CancellationException
@@ -52,7 +56,8 @@ internal class ExpectActualModel(val project: Project, parent: Disposable) {
     @Volatile
     private var syncing = false
 
-    // Only touched by update(), which never runs twice at once.
+    // Only changed by update(), which never runs twice at once.
+    @Volatile
     private var graph: SourceSetGraph? = null
     private var rowsByFile: Map<VirtualFile, List<ExpectRow>> = emptyMap()
 
@@ -62,6 +67,8 @@ internal class ExpectActualModel(val project: Project, parent: Disposable) {
     init {
         val connection = project.messageBus.connect(parent)
         connection.subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+            // Only now does the project still know where a folder that is about to go belongs.
+            override fun before(events: List<VFileEvent>) = events.filter { it is VFileDeleteEvent || it is VFileMoveEvent }.forEach(::onFolderEvent)
             override fun after(events: List<VFileEvent>) = events.forEach(::onFileEvent)
         })
         connection.subscribe(ModuleRootListener.TOPIC, object : ModuleRootListener {
@@ -175,12 +182,20 @@ internal class ExpectActualModel(val project: Project, parent: Disposable) {
         // Saving writes what the document listener has already seen.
         if (event is VFileContentChangeEvent && event.isFromSave) return
         val file = event.file ?: return
-        if (file.isDirectory) {
-            rescan = true
-            wakeUp()
-        } else {
-            onFileChanged(file)
-        }
+        if (file.isDirectory) onFolderEvent(event) else onFileChanged(file)
+    }
+
+    /**
+     * A folder can bring or take any number of files, so it means a full scan. A build makes folders all the
+     * time, so only those in the source sets count. A new source root arrives as a change of the project model.
+     */
+    private fun onFolderEvent(event: VFileEvent) {
+        if (event is VFileCreateEvent && event.isEmptyDirectory) return
+        val folder = event.file?.takeIf { it.isValid && it.isDirectory } ?: return
+        val index = ProjectFileIndex.getInstance(project)
+        if (!index.isInSourceContent(folder) || graph?.get(index.getModuleForFile(folder)) == null) return
+        rescan = true
+        wakeUp()
     }
 
     private fun onFileChanged(file: VirtualFile) {

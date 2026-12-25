@@ -2,6 +2,8 @@ package dev.toolbelt.expectactual
 
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.ex.temp.TempFileSystem
 import com.intellij.testFramework.DumbModeTestUtils
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.runInEdtAndWait
@@ -11,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.measureTime
@@ -49,6 +52,29 @@ class ExpectActualModelTest : KmpTestCase() {
 
         write { expect.delete(this) }
         assertRows()
+    }
+
+    fun `test a build's folders do not start a scan, but a source folder does`() {
+        addFile("shared/iosMain/a/A.kt", "package a\nexpect fun one()")
+        val actual = addFile("shared/iosArm64Main/b/A.arm.kt", "package a\nactual fun one() {}")
+        assertRows("one(): iosArm64=PRESENT, iosSimulatorArm64=MISSING")
+        val root = TempFileSystem.getInstance().findFileByPath("/")!!
+
+        write { VfsUtil.createDirectoryIfMissing(root, "shared/build/classes/${System.nanoTime()}").createChildDirectory(this, "x").delete(this) }
+        write { VfsUtil.createDirectoryIfMissing(root, "shared/src/iosMain/kotlin/empty") }
+        assertFalse("nothing to do", scans { update() })
+
+        write { actual.parent.delete(this) }
+        assertTrue(scans { assertRows("one(): iosArm64=MISSING, iosSimulatorArm64=MISSING") })
+    }
+
+    /** Whether a full scan ran. It is the only thing that publishes SCANNING. */
+    private fun scans(action: () -> Unit): Boolean {
+        val phases = CopyOnWriteArrayList<Phase>()
+        val job = CoroutineScope(Dispatchers.Unconfined).launch { model.state.collect { phases += it.phase } }
+        action()
+        job.cancel()
+        return Phase.SCANNING in phases
     }
 
     fun `test lines above a declaration move it`() {

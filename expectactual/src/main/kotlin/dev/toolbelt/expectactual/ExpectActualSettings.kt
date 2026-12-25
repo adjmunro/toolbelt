@@ -5,14 +5,16 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.State
 import com.intellij.openapi.components.Storage
 import com.intellij.openapi.components.service
+import com.intellij.util.xmlb.annotations.OptionTag
 
 @Service
 @State(name = "ToolbeltExpectActual", storages = [Storage("toolbelt.xml")])
 class ExpectActualSettings : SerializablePersistentStateComponent<ExpectActualSettings.Data>(Data()) {
+    // Without OptionTag a val is silently left out of the saved file.
     data class Data(
-        @JvmField val gutterIcons: Boolean = true,
-        @JvmField val inspection: Boolean = true,
-        @JvmField val testSourceSets: Boolean = true,
+        @JvmField @field:OptionTag val gutterIcons: Boolean = true,
+        @JvmField @field:OptionTag val inspection: Boolean = true,
+        @JvmField @field:OptionTag val testSourceSets: Boolean = true,
     )
 
     var gutterIcons: Boolean
