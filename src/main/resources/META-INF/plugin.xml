@@ -27,5 +27,5 @@
   <xi:include href="/META-INF/toolbelt-bongocat.xml"/>
   <xi:include href="/META-INF/toolbelt-exceptions.xml"/>
   <xi:include href="/META-INF/toolbelt-zen.xml"/>
-  <xi:include href="/META-INF/toolbelt-panel.xml"/>
+  <xi:include href="/META-INF/toolbelt-palette.xml"/>
 </idea-plugin>

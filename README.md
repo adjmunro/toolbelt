@@ -1,8 +1,8 @@
 # Toolbelt
 
-One private plugin for Android Studio, with only the features I use from ten third-party plugins. All of its code is in this repo.
+One plugin for Android Studio that replaces ten others with only the features I use. All of its code is in this repo.
 
-It is built for Android Studio 2026.2.3 (build 262). It isn't published anywhere, and it can't be until the Bongo Cat art is replaced or the artist agrees. See [NOTICE.md](NOTICE.md).
+It is built for Android Studio 2026.2.3 (build 262).
 
 ## Build
 
@@ -88,7 +88,13 @@ Only version catalogues. When a catalogue is open in an editor, it asks the Mave
 
 Each feature is a module that depends only on `core`. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
 
+- [docs/FEATURES.md](docs/FEATURES.md) lists every feature that was asked for, and what is left for later.
 - [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.
 - [docs/MODULES.md](docs/MODULES.md) has the rules for writing one.
 - [docs/exceptions-deep-dive.md](docs/exceptions-deep-dive.md) explains how checked exceptions are found.
-- [PLUGINS.md](PLUGINS.md) lists the original plugins and which features I picked.
+
+## Licence and credits
+
+Toolbelt is free software under the [GNU GPL, version 3 or later](LICENSE), with extra permission to use it with Android Studio and JetBrains IDEs. The Bongo Cat pictures are not covered, because they aren't ours.
+
+[NOTICE.md](NOTICE.md) has the details, and credits the plugins whose ideas Toolbelt builds on. None of their code is in here.

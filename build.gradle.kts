@@ -19,6 +19,11 @@ dependencies {
         pluginComposedModule(implementation(project(":bongocat")))
         pluginComposedModule(implementation(project(":exceptions")))
         pluginComposedModule(implementation(project(":zen")))
-        pluginComposedModule(implementation(project(":panel")))
+        pluginComposedModule(implementation(project(":palette")))
     }
+}
+
+tasks.processResources {
+    // Whoever gets the plugin gets the licence and the credits too.
+    into("META-INF") { from("LICENSE", "NOTICE.md") }
 }

@@ -50,6 +50,13 @@ class BracketsService(private val project: Project) : Disposable {
     private val lock = Any()
     private var disposed = false
 
+    /**
+     * What the listeners below work with. While the plugin is unloaded they can still be called, when the settings
+     * service is already gone.
+     */
+    @Volatile
+    private var settings = BracketsSettings.getInstance().state
+
     private inner class DocumentPainter(
         document: Document,
         private val add: (MarkupModel, start: Int, end: Int, depth: Int) -> RangeHighlighter,
@@ -69,17 +76,17 @@ class BracketsService(private val project: Project) : Disposable {
         factory.eventMulticaster.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
                 if (event.caret == event.editor.caretModel.primaryCaret) {
-                    withCurrent(event.editor) { scope, document -> scope.caretMoved(document, BracketsSettings.getInstance().state) }
+                    withCurrent(event.editor) { scope, document -> scope.caretMoved(document, settings) }
                 }
             }
         }, this)
         factory.eventMulticaster.addVisibleAreaListener(object : VisibleAreaListener {
             override fun visibleAreaChanged(event: VisibleAreaEvent) {
-                withCurrent(event.editor) { scope, document -> scope.scrolled(document, BracketsSettings.getInstance().state) }
+                withCurrent(event.editor) { scope, document -> scope.scrolled(document, settings) }
             }
         }, this)
         project.messageBus.connect(this).subscribe(EditorColorsManager.TOPIC, EditorColorsListener {
-            for (editor in editors()) recolour(editor, BracketsSettings.getInstance().state)
+            for (editor in editors()) recolour(editor, settings)
         })
     }
 
@@ -89,7 +96,7 @@ class BracketsService(private val project: Project) : Disposable {
      */
     fun update(file: PsiFile, editor: Editor) {
         val document = editor.document
-        val settings = BracketsSettings.getInstance().state
+        val settings = BracketsSettings.getInstance().state.also { this.settings = it }
         val tabSize = editor.settings.getTabSize(project)
         fun ShownDocument.isCurrent() =
             model.stamp == document.modificationStamp && this.settings == settings && this.tabSize == tabSize
@@ -152,7 +159,7 @@ class BracketsService(private val project: Project) : Disposable {
         if (!PlatformGuides.takesGuides(editor) || shown(editor.document) == null) return
         val guides = EditorScope.getOrCreate(editor).platformGuides
         if (PlatformGuides.replacedIn(editor)) guides.hide() else guides.restore()
-        withCurrent(editor) { scope, document -> scope.refresh(document, BracketsSettings.getInstance().state) }
+        withCurrent(editor) { scope, document -> scope.refresh(document, settings) }
     }
 
     /**
@@ -196,7 +203,7 @@ class BracketsService(private val project: Project) : Disposable {
             clearAll()
         } else {
             // What the caret decides shows at once. The rest follows with the restarted daemon.
-            val settings = BracketsSettings.getInstance().state
+            val settings = BracketsSettings.getInstance().state.also { this.settings = it }
             for (editor in editors()) {
                 recolour(editor, settings)
                 // Before the restart, so that the IDE's pass finds its guides ready to be brought up to date.
