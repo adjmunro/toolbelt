@@ -16,24 +16,54 @@ data class LineHint(
 ) {
     companion object {
         fun of(mismatches: List<Mismatch>, document: Document, settings: MismatchSettings.Data): List<LineHint> = mismatches
-            .filter { settings.nullability || it.diff !is NullabilityDiffers && !it.diff.leaves.all { leaf -> leaf is NullabilityDiffers } }
+            .filter { settings.nullability || it.diff.leaves.any { leaf -> leaf !is NullabilityDiffers } }
             .groupBy { document.getLineNumber(it.anchor.coerceAtMost(document.textLength)) }
             .map { (line, found) -> of(line, found.sortedBy { it.range.startOffset }, document, settings) }
 
         private fun of(line: Int, mismatches: List<Mismatch>, document: Document, settings: MismatchSettings.Data): LineHint {
-            // Each hint gets a fair share of the line, but never so little that it says nothing.
-            val room = (settings.maxLength / mismatches.size).coerceAtLeast(MismatchSettings.LENGTHS.first)
-            val segments = mismatches.flatMapIndexed { i, mismatch ->
-                val label = if (mismatches.size > 1) (if (i > 0) " · " else "") + mismatch.label + ": " else ""
-                listOf(Segment(label, Segment.Role.CONTEXT)) + HintText(room, settings.nameParameters).write(mismatch.diff)
-            }
             return LineHint(
                 offset = document.getLineEndOffset(line),
-                segments = segments.filter { it.text.isNotEmpty() },
+                segments = write(mismatches, settings).filter { it.text.isNotEmpty() },
                 tooltip = tooltip(mismatches),
                 ranges = mismatches.map { it.range },
             )
         }
+
+        /** As many hints as fit, in the order of the code, and a count of the others. */
+        private fun write(mismatches: List<Mismatch>, settings: MismatchSettings.Data): List<Segment> {
+            for (count in mismatches.size downTo 1) {
+                if (mismatches.size == 1) break
+                val others = others(mismatches.size - count)
+                val labels = mismatches.take(count).mapIndexed { i, it -> context((if (i > 0) " · " else "") + it.label + ": ") }
+                val room = settings.maxLength - others.text.length - labels.sumOf { it.text.length }
+                val hints = share(mismatches.take(count), room, settings) ?: continue
+                return labels.zip(hints).flatMap { (label, hint) -> listOf(label) + hint } + others
+            }
+            // A single hint needs no label, and the shortest setting has no room for one.
+            val others = others(mismatches.size - 1)
+            return HintText(settings.maxLength - others.text.length, settings.nameParameters).write(mismatches.first().diff) + others
+        }
+
+        private fun others(count: Int) = context(if (count > 0) " and $count more" else "")
+
+        /** Fits the hints into [room] characters, or gives null if one of them would be left with too little to be of use. */
+        private fun share(mismatches: List<Mismatch>, room: Int, settings: MismatchSettings.Data): List<List<Segment>>? {
+            val hints = mismatches.map { HintText(Int.MAX_VALUE, settings.nameParameters).write(it.diff) }.toMutableList()
+            var left = room
+            // The shortest first, so that the longer ones get what it leaves.
+            hints.indices.sortedBy { hints[it].plainText.length }.forEachIndexed { done, i ->
+                val length = left / (hints.size - done)
+                if (hints[i].plainText.length > length) {
+                    if (length < LEAST) return null
+                    hints[i] = HintText(length, settings.nameParameters).write(mismatches[i].diff)
+                }
+                left -= hints[i].plainText.length
+            }
+            return hints
+        }
+
+        /** `needs Custo…, got Suppl…`. Any shorter and a count says as much. */
+        private const val LEAST = 24
 
         private fun tooltip(mismatches: List<Mismatch>): String {
             val html = HtmlBuilder()

@@ -121,10 +121,15 @@ class HintText(private val maxLength: Int, private val nameParameters: Boolean) 
             }
         }
         if (names.length <= maxLength) return names
-        // "needs non-null" and one very long name.
-        val last = names.last()
-        val keep = (last.text.length - (names.length - maxLength) - 1).coerceAtLeast(MIN_NAME)
-        return names.dropLast(1) + last.copy(text = last.text.take(keep) + "…")
+        // "needs non-null" and one very long name, or hardly any room. Whatever it is, it has to fit.
+        return clip(names)
+    }
+
+    private fun clip(segments: List<Segment>): List<Segment> {
+        var left = (maxLength - 1).coerceAtLeast(0)
+        val kept = segments.map { segment -> segment.copy(text = segment.text.take(left)).also { left -= it.text.length } }
+        val last = kept.indexOfLast { it.text.isNotEmpty() }
+        return kept.mapIndexed { i, it -> if (i == last) it.copy(text = it.text + "…") else it }
     }
 
     private class Writer(private val types: TypeText, private val nameParameters: Boolean) {
@@ -256,7 +261,7 @@ class HintText(private val maxLength: Int, private val nameParameters: Boolean) 
     }
 }
 
-private fun context(text: String) = Segment(text, Segment.Role.CONTEXT)
+internal fun context(text: String) = Segment(text, Segment.Role.CONTEXT)
 
 /** Everyone knows what `E` is in a `List` and which side of a `Map` is the key, so the names would be noise. */
 private val ClassNode.namesHelp: Boolean

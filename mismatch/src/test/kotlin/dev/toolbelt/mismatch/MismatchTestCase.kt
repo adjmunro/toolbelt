@@ -55,6 +55,8 @@ abstract class MismatchTestCase : BasePlatformTestCase() {
 
     protected fun hints(): List<String> = runInEdtAndGet { MismatchInlays.inlays(myFixture.editor).map { it.renderer.text } }
 
+    protected fun tooltip(): String = runInEdtAndGet { MismatchInlays.inlays(myFixture.editor).single().renderer.hint.tooltip }
+
     protected fun settings(change: MismatchSettings.Data.() -> MismatchSettings.Data) = runInEdtAndWait {
         val settings = MismatchSettings.getInstance()
         settings.update(settings.state.change())

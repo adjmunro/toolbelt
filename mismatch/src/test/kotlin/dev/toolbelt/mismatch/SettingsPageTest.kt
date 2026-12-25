@@ -28,7 +28,9 @@ class SettingsPageTest : BasePlatformTestCase() {
         try {
             val component = page.createComponent()!!
             page.reset()
-            val (nullability, names) = UIUtil.findComponentsOfType(component, JCheckBox::class.java)
+            val boxes = UIUtil.findComponentsOfType(component, JCheckBox::class.java).associateBy { it.text }
+            val nullability = boxes.getValue("Show hints when only the nullability differs")
+            val names = boxes.getValue("Name the type parameter that differs")
             val length = UIUtil.findComponentsOfType(component, JTextField::class.java).single()
             assertEquals(listOf(true, true, "80"), listOf(nullability.isSelected, names.isSelected, length.text))
             assertFalse(page.isModified)
@@ -39,9 +41,14 @@ class SettingsPageTest : BasePlatformTestCase() {
             page.apply()
             assertEquals(MismatchSettings.Data(nullability = false, nameParameters = true, maxLength = 50), MismatchSettings.getInstance().state)
 
+            nullability.isSelected = true
             names.isSelected = false
+            page.apply()
+            assertEquals(MismatchSettings.Data(nullability = true, nameParameters = false, maxLength = 50), MismatchSettings.getInstance().state)
+
+            names.isSelected = true
             page.reset()
-            assertTrue("reset drops what was not applied", names.isSelected)
+            assertFalse("reset drops what was not applied", names.isSelected)
         } finally {
             page.disposeUIResources()
         }

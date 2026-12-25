@@ -246,8 +246,37 @@ class HintsTest : MismatchTestCase() {
         fun two(a: Int, b: String) {}
         fun t(longVariableName: Double) {
             two("a", 1) ⟹ "a": needs Int, got String · 1: needs String, got Int
-            two(longVariableName, listOf("abcdefghijkl")) ⟹ longVariableN…: needs Int, got Double · listOf(…): needs String, got List<String>
+            two(longVariableName, listOf("abcdefghijkl")) ⟹ longVariableN…: needs Int, got Double · listOf(…): needs String, got List<…>
         }
+        """,
+    )
+
+    fun `test the longest hint is for the whole line`() {
+        val code = """
+            class Customer; class Supplier
+            fun f(a: Int, b: Customer, c: Int, d: Int) {}
+            fun t(s: Supplier) { f("a", s, "c", "d") }
+        """.trimIndent()
+        fun hint(length: Int): String {
+            settings { copy(maxLength = length) }
+            open(code)
+            return hints().single().also { assertTrue("${it.length} of $length: $it", it.length <= length) }
+        }
+        assertEquals(
+            "\"a\": needs Int, got String · s: needs Customer, got Supplier · \"c\": needs Int, got String · \"d\": needs Int, got String",
+            hint(200),
+        )
+        assertEquals("\"a\": needs Int, got String · s: needs Customer, got Supplier and 2 more", hint(80))
+        assertEquals("\"a\": needs Int, got String and 3 more", hint(50))
+        assertEquals("needs Int, got Str… and 3 more", hint(30))
+        assertEquals("the tooltip has them all", 4, "Needs".toRegex().findAll(tooltip()).count())
+    }
+
+    fun `test a short hint leaves its room to a longer one`() = check(
+        """
+        class Customer; class Supplier
+        fun f(a: Map<String, Map<String, Customer>>, b: Int) {}
+        fun t(x: Map<String, Map<String, Supplier>>) = f(x, null) ⟹ x: Map<…, Map<…, needs Customer got Supplier>> · null: needs non-null Int
         """,
     )
 

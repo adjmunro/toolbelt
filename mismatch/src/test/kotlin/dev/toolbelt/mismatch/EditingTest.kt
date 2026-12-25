@@ -9,10 +9,12 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.InlayProperties
+import com.intellij.openapi.editor.impl.EditorImpl
 import com.intellij.openapi.editor.markup.TextAttributes
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.util.DocumentUtil
 import com.intellij.openapi.components.service
+import com.intellij.testFramework.EditorTestUtil
 import com.intellij.testFramework.fixtures.impl.CodeInsightTestFixtureImpl
 import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
@@ -164,9 +166,21 @@ class EditingTest : MismatchTestCase() {
         assertEquals(listOf("needs User, got UserEntity"), hints())
     }
 
+    fun `test hiding the hints about nullability alone`() {
+        settings { copy(nullability = false) }
+        check(
+            """
+            fun nested(x: Map<String, List<Int?>>) { val y: Map<String, List<Int>> = x }
+            fun several(x: Pair<Int?, Int?>) { val y: Pair<Int, Int> = x }
+            fun mixed(x: Pair<Int?, Int>) { val y: Pair<Int, Long> = x } ⟹ needs Pair<Int, Long>, got Pair<Int?, Int>
+            fun plain(x: Int?) { val y: Int = x }
+            """,
+        )
+    }
+
     fun `test the tooltip has both types in full`() {
         open("fun f(x: Map<String, List<Int>>) { val y: Map<String, List<Long>> = x }")
-        val tooltip = inlays().single().renderer.hint.tooltip
+        val tooltip = tooltip()
         assertTrue(tooltip, "Map&lt;String, List&lt;Long&gt;&gt;" in tooltip)
         assertTrue(tooltip, "Map&lt;String, List&lt;Int&gt;&gt;" in tooltip)
         assertTrue(tooltip, tooltip.indexOf("Needs") < tooltip.indexOf("List&lt;Long") && tooltip.indexOf("List&lt;Long") < tooltip.indexOf("Got"))
@@ -185,6 +199,23 @@ class EditingTest : MismatchTestCase() {
         assertTrue("$ide $own $blame", ide.x + ide.width <= own.x && own.x + own.width <= blame.x)
     }
 
+    fun `test soft wraps leave the hint on its line`() {
+        open("val a: Int = \"a\"\nval b = 1")
+        val before = inlays().single()
+        assertFalse(before.properties.isSoftWrappingDisabled)
+        val (hint, blame, next) = runInEdtAndGet {
+            val editor = myFixture.editor as EditorImpl
+            // Room for the code, but not for the hint.
+            EditorTestUtil.configureSoftWraps(editor, 24)
+            MismatchInlays.show(editor, listOf(before.renderer.hint))
+            val blame = editor.addLineEnd(Int.MIN_VALUE + 1, offset = editor.document.getLineEndOffset(0), wrap = false)
+            Triple(inlays().single().bounds!!, blame.bounds!!, editor.offsetToXY(editor.document.getLineStartOffset(1)))
+        }
+        assertEquals("on the line of its code", 0, hint.y)
+        assertEquals("no line of its own", hint.height, next.y)
+        assertTrue("$hint $blame", hint.x + hint.width <= blame.x)
+    }
+
     fun `test two editors on one file`() {
         open("val a: Int = \"a\"")
         val other = runInEdtAndGet { EditorFactory.getInstance().createEditor(myFixture.editor.document, project, EditorKind.MAIN_EDITOR) }
@@ -198,9 +229,13 @@ class EditingTest : MismatchTestCase() {
         }
     }
 
-    private fun com.intellij.openapi.editor.Editor.addLineEnd(priority: Int): Inlay<*> = inlayModel.addAfterLineEndElement(
-        document.textLength,
-        InlayProperties().relatesToPrecedingText(true).priority(priority),
+    private fun com.intellij.openapi.editor.Editor.addLineEnd(
+        priority: Int,
+        offset: Int = document.textLength,
+        wrap: Boolean = true,
+    ): Inlay<*> = inlayModel.addAfterLineEndElement(
+        offset,
+        InlayProperties().relatesToPrecedingText(true).priority(priority).disableSoftWrapping(!wrap),
         object : EditorCustomElementRenderer {
             override fun calcWidthInPixels(inlay: Inlay<*>) = 20
             override fun paint(inlay: Inlay<*>, g: Graphics, region: Rectangle, attributes: TextAttributes) = Unit
