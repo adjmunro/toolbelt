@@ -50,6 +50,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Adam wants the repo under his personal account and the name `nz.adjmunro.toolbelt`. All commits already use the personal identity. To do once `zen` and `palette` are merged: `dev.toolbelt` becomes `nz.adjmunro.toolbelt` everywhere, and the plugin ID becomes `nz.adjmunro.toolbelt`. Settings files keep their names. The plugin isn't installed yet, so nothing has to migrate | open |
 | 2026-12-25 | main | Adam prefers copyleft: GPL-3.0-or-later with a permission for the IDEs, credits in `NOTICE.md`. Compared all our code with every source that was read: nothing copied. To do last, once every branch is merged: take the plugin inventory out of the history | open |
 | 2026-12-25 | main | Adam made the private repo `adjmunro/toolbelt`, now `origin`. Empty, and reached as his personal account. Push `main` only, and only after the rename and the history clean-up | open |
+| 2026-12-26 | main | Adam asked to keep the feature list. `docs/FEATURES.md` has it, with the numbers from November and what is left for later | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 

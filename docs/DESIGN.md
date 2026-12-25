@@ -1,6 +1,6 @@
 # Toolbelt design
 
-One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTICE.md) with only the features Adam uses. Feature numbers (1.1, 3.4) refer to the numbered list agreed on 2026-11-18. Items marked **decided 2026-12-24** were open and Claude settled them under Adam's "full control of all decisions".
+One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTICE.md) with only the features Adam uses. Feature numbers (1.1, 3.4) refer to [FEATURES.md](FEATURES.md). Items marked **decided 2026-12-24** were open and Claude settled them under Adam's "full control of all decisions".
 
 ## Platform
 
@@ -26,8 +26,8 @@ One Gradle repo, one module per feature, built into one plugin.
 | `mismatch` | Kotlin Mismatch Hints | 9.1 |
 | `bongocat` | Typing Bongo Cat | 10.1 |
 | `exceptions` | Csense checked exceptions | 8.1 to 8.4 |
-| `zen` | | asked for on 2026-12-25 |
-| `palette` | | asked for on 2026-12-25 |
+| `zen` | | 11.1, 11.2 |
+| `palette` | | 12.1 to 12.4 |
 
 Rules that keep modules independent:
 

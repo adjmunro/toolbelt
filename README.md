@@ -88,6 +88,7 @@ Only version catalogues. When a catalogue is open in an editor, it asks the Mave
 
 Each feature is a module that depends only on `core`. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
 
+- [docs/FEATURES.md](docs/FEATURES.md) lists every feature that was asked for, and what is left for later.
 - [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.
 - [docs/MODULES.md](docs/MODULES.md) has the rules for writing one.
 - [docs/exceptions-deep-dive.md](docs/exceptions-deep-dive.md) explains how checked exceptions are found.
