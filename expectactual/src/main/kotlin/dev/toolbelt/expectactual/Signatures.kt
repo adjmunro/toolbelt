@@ -14,7 +14,11 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 /** Joins source text on one line, without comments and with single spaces. */
-internal class OneLine(private val skip: (PsiElement) -> Boolean = { false }, private val before: (PsiElement) -> String? = { null }) {
+internal class OneLine(
+    private val skip: (PsiElement) -> Boolean = { false },
+    private val before: (PsiElement) -> String? = { null },
+    private val replace: (PsiElement) -> String? = { null },
+) {
     private val out = StringBuilder()
     private var space = false
 
@@ -47,7 +51,7 @@ internal class OneLine(private val skip: (PsiElement) -> Boolean = { false }, pr
         before(leaf)?.let { word(it) }
         val closes = leaf.node.elementType.let { it == KtTokens.COMMA || it == KtTokens.RPAR }
         if (space && !closes && out.isNotEmpty() && !out.endsWith("(") && !out.endsWith(" ")) out.append(' ')
-        out.append(leaf.text)
+        out.append(replace(leaf) ?: leaf.text)
         space = false
     }
 

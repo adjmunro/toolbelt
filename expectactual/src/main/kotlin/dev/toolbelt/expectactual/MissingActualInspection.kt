@@ -10,6 +10,7 @@ import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.codeInspection.ProblemsHolder
 import com.intellij.openapi.application.smartReadAction
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.project.guessProjectDir
 import com.intellij.platform.ide.progress.runWithModalProgressBlocking
 import com.intellij.profile.codeInspection.InspectionProjectProfileManager
 import com.intellij.psi.PsiElement
@@ -99,7 +100,13 @@ private class CreateMissingActualsFix(private val sourceSets: List<String>) : Lo
         // The stub is only indented once it is in a file.
         val formatted = KtPsiFactory(project).createFile(first.stub.text)
         CodeStyleManager.getInstance(project).reformat(formatted)
-        return IntentionPreviewInfo.CustomDiff(KotlinFileType.INSTANCE, first.file.name, "", formatted.text, true)
+        return IntentionPreviewInfo.CustomDiff(KotlinFileType.INSTANCE, pathOf(project, first.file), "", formatted.text, true)
+    }
+
+    /** The path and not only the name, because the folder may be new. */
+    private fun pathOf(project: Project, file: ActualFile): String {
+        val base = project.guessProjectDir()?.path?.trimEnd('/').orEmpty()
+        return "${file.folder}/${file.name}".removePrefix("$base/")
     }
 
     private fun expectOf(element: PsiElement?): KtNamedDeclaration? =

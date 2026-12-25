@@ -4,6 +4,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.ReadonlyStatusHandler
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiFileFactory
@@ -13,12 +14,13 @@ import com.intellij.psi.codeStyle.CodeStyleManager
 import com.intellij.psi.createSmartPointer
 import org.jetbrains.kotlin.idea.KotlinFileType
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.name.render
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
-import org.jetbrains.kotlin.name.render
+import org.jetbrains.kotlin.resolve.ImportPath
 
 /** Creates every missing actual of some expects in one undoable step. */
 internal class ActualCreator(private val project: Project) {
@@ -27,12 +29,18 @@ internal class ActualCreator(private val project: Project) {
     /** Needs a read action in smart mode, off the EDT. */
     fun plan(expects: List<KtNamedDeclaration>): List<Plan> {
         val placement = ActualPlacement(project)
+        val imports = HashMap<ActualFile, List<ImportPath>>()
         return expects.flatMap { expect ->
             val coverage = coverageOf(expect.containingKtFile).firstOrNull { it.declaration == expect } ?: return@flatMap emptyList()
             placement.sourceSetsFor(coverage).mapNotNull { target ->
                 val file = placement.fileFor(expect, coverage.sourceSet, target) ?: return@mapNotNull null
-                val stub = ActualStubWriter(forJvm = target.targets.any { it.isJvm }).write(expect)
-                Plan(target.name, file, expect.containingKtFile.packageFqName, stub, expect.containingFile.virtualFile)
+                val packageName = expect.containingKtFile.packageFqName
+                val near = expect.containingFile.virtualFile
+                val existing = near.fileSystem.findFileByPath(file.folder)?.let { existingFile(it, file, packageName) }
+                val names = TargetNames(target.module, packageName, existing, imports[file].orEmpty())
+                val stub = ActualStubWriter(forJvm = target.targets.any { it.isJvm }, names).write(expect)
+                imports.merge(file, stub.imports) { a, b -> a + b }
+                Plan(target.name, file, packageName, stub, near)
             }
         }
     }
@@ -40,6 +48,12 @@ internal class ActualCreator(private val project: Project) {
     /** On the EDT. Opens the first stub. */
     fun create(plans: List<Plan>) {
         if (plans.isEmpty()) return
+        // Asked for all at once and up front, so a refusal doesn't leave half of the stubs written.
+        val existing = plans.mapNotNull { plan ->
+            plan.near.fileSystem.findFileByPath(plan.file.folder)?.let { existingFile(it, plan.file, plan.packageName) }?.virtualFile
+        }.distinct()
+        if (existing.isNotEmpty() && ReadonlyStatusHandler.getInstance(project).ensureFilesWritable(existing).hasReadonlyFiles()) return
+
         val created = WriteCommandAction.writeCommandAction(project).withName(NAME).compute<List<SmartPsiElementPointer<KtDeclaration>>, Throwable> {
             plans.map { add(it) }
         }
@@ -69,22 +83,28 @@ internal class ActualCreator(private val project: Project) {
         }
     }
 
-    /** A file of that name in another package can't be used, so count up as the IDE's own fix does. */
     private fun findOrCreateFile(plan: Plan): KtFile {
         val folder = createFolder(plan)
+        existingFile(folder, plan.file, plan.packageName)?.let { return it }
         val directory = PsiManager.getInstance(project).findDirectory(folder) ?: error("No folder $folder")
-        val base = plan.file.name.removeSuffix(".kt")
-        for (number in 0..MAX_FILES) {
-            val name = if (number == 0) "$base.kt" else "$base$number.kt"
-            val existing = directory.findFile(name)
-            if (existing is KtFile && existing.packageFqName == plan.packageName) return existing
-            if (existing == null) {
-                val header = if (plan.packageName.isRoot) "" else "package ${plan.packageName.render()}\n"
-                val file = PsiFileFactory.getInstance(project).createFileFromText(name, KotlinFileType.INSTANCE, header)
-                return directory.add(file) as KtFile
-            }
+        val header = if (plan.packageName.isRoot) "" else "package ${plan.packageName.render()}\n"
+        val name = namesFor(plan.file).first { folder.findChild(it) == null }
+        return directory.add(PsiFileFactory.getInstance(project).createFileFromText(name, KotlinFileType.INSTANCE, header)) as KtFile
+    }
+
+    /** The file a stub joins, or null if it needs a new one. */
+    private fun existingFile(folder: VirtualFile, file: ActualFile, packageName: FqName): KtFile? {
+        for (name in namesFor(file)) {
+            val child = folder.findChild(name) ?: return null
+            (PsiManager.getInstance(project).findFile(child) as? KtFile)?.takeIf { it.packageFqName == packageName }?.let { return it }
         }
-        error("Every name like $base is taken in $folder")
+        return null
+    }
+
+    /** A file of that name in another package can't be used, so count up as the IDE's own fix does. */
+    private fun namesFor(file: ActualFile): Sequence<String> {
+        val base = file.name.removeSuffix(".kt")
+        return generateSequence(0) { it + 1 }.map { if (it == 0) "$base.kt" else "$base$it.kt" }
     }
 
     private fun createFolder(plan: Plan): VirtualFile {
@@ -102,6 +122,5 @@ internal class ActualCreator(private val project: Project) {
 
     companion object {
         const val NAME = "Create Missing Actuals"
-        private const val MAX_FILES = 16
     }
 }

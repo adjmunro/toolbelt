@@ -1,6 +1,5 @@
 package dev.toolbelt.expectactual
 
-import com.intellij.psi.PsiClass
 import com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
@@ -9,12 +8,13 @@ import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.FqName
+import org.jetbrains.kotlin.name.render
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtEnumEntry
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtModifierListOwner
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -22,10 +22,12 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPrimaryConstructor
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtTypeReference
+import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.resolve.ImportPath
@@ -37,11 +39,35 @@ internal data class ActualStub(val text: String, val imports: List<ImportPath>)
  * Writes an `actual` for an `expect` from its source text, so types keep the names and aliases the author
  * used. The Kotlin plugin has a generator too, but it is internal API and keeps every annotation.
  */
-internal class ActualStubWriter(private val forJvm: Boolean) {
+internal class ActualStubWriter(private val forJvm: Boolean, private val names: TargetNames? = null) {
     /** Needs a read action in smart mode, off the EDT. */
     fun write(expect: KtNamedDeclaration): ActualStub {
-        val text = declaration(expect)
+        val text = fileOptIn(expect) + declaration(expect)
         return ActualStub(text, importsFor(expect, text))
+    }
+
+    /** An opt-in for the whole expect file covers the declaration too, so the stub needs it on itself. */
+    private fun fileOptIn(expect: KtNamedDeclaration): String {
+        // Two OptIn annotations on one declaration are an error. modifiers() adds the file's markers to its own.
+        if (expect.annotationEntries.any { it.isOptIn() }) return ""
+        val markers = fileMarkers(expect)
+        return if (markers.isEmpty()) "" else "@OptIn(${markers.joinToString()})\n"
+    }
+
+    private fun fileMarkers(expect: KtModifierListOwner): List<String> {
+        val file = expect.containingFile as KtFile
+        val present = names?.file?.annotationEntries.orEmpty().filter { it.isOptIn() }.flatMap(::markersOf)
+        return file.annotationEntries.filter { it.isOptIn() }.flatMap(::markersOf).distinct() - present.toSet()
+    }
+
+    private fun markersOf(optIn: KtAnnotationEntry): List<String> = optIn.valueArguments.mapNotNull { text(it.getArgumentExpression()).ifEmpty { null } }
+
+    private fun KtAnnotationEntry.isOptIn() = shortName?.asString() == "OptIn"
+
+    private fun annotation(entry: KtAnnotationEntry): String {
+        if (!entry.isOptIn() || (entry.parent.parent as? KtDeclaration)?.parent !is KtFile) return text(entry)
+        val markers = markersOf(entry) + fileMarkers(entry.parent.parent as KtModifierListOwner)
+        return "@OptIn(${markers.distinct().joinToString()})"
     }
 
     private fun declaration(declaration: KtDeclaration): String = when (declaration) {
@@ -112,7 +138,7 @@ internal class ActualStubWriter(private val forJvm: Boolean) {
 
     /** Annotations and keywords, with `actual` after the visibility, where the coding conventions put it. */
     private fun modifiers(declaration: KtModifierListOwner): String {
-        val annotations = declaration.annotationEntries.filter { it.shortName?.asString() !in DROPPED_ANNOTATIONS }.map { text(it) }.toMutableList()
+        val annotations = declaration.annotationEntries.filter { it.shortName?.asString() !in DROPPED_ANNOTATIONS }.map(::annotation).toMutableList()
         val words = modifierWords(declaration)
         if (forJvm && "value" in words && declaration.annotationEntries.none { it.shortName?.asString() == "JvmInline" }) annotations += "@JvmInline"
         val (visibility, others) = words.partition { it in VISIBILITIES }
@@ -127,7 +153,7 @@ internal class ActualStubWriter(private val forJvm: Boolean) {
     /** From `fun` or `val` to the end, without default arguments. */
     private fun header(declaration: KtDeclaration): String {
         val modifiers = declaration.modifierList
-        return OneLine(skip = { it === modifiers || isAccessor(it) || isDefaultValue(it) }).add(declaration).toString()
+        return OneLine(skip = { it === modifiers || isAccessor(it) || isDefaultValue(it) }, replace = ::fullName).add(declaration).toString()
     }
 
     private fun text(element: PsiElement?): String =
@@ -135,7 +161,25 @@ internal class ActualStubWriter(private val forJvm: Boolean) {
             skip = ::isDefaultValue,
             // `val` in a constructor declares a member, which needs its own `actual`.
             before = { leaf -> "actual".takeIf { (leaf.parent as? KtParameter)?.valOrVarKeyword === leaf } },
+            replace = ::fullName,
         ).add(element).toString()
+
+    /** The full name, where the short one would mean something else in the actual's file. */
+    private fun fullName(leaf: PsiElement): String? {
+        val reference = leaf.parent as? KtSimpleNameExpression ?: return null
+        if (names == null || !reference.isFirstInName()) return null
+        val name = resolved(reference) ?: return null
+        val written = reference.getReferencedName()
+        return if (names.isTaken(written, name, importOf(reference, name) != null)) name.render() else null
+    }
+
+    private fun KtSimpleNameExpression.isFirstInName(): Boolean = when (val parent = parent) {
+        is KtUserType -> parent.qualifier == null
+        is KtQualifiedExpression -> parent.receiverExpression === this
+        else -> true
+    }
+
+    private fun resolved(reference: KtSimpleNameExpression): FqName? = reference.mainReference.resolve()?.let(::fqNameOf)
 
     private fun isAccessor(element: PsiElement) = element is KtPropertyAccessor
 
@@ -146,23 +190,23 @@ internal class ActualStubWriter(private val forJvm: Boolean) {
 
     /** The expect file's own imports that the stub uses. A star import becomes the exact name. */
     private fun importsFor(expect: KtNamedDeclaration, text: String): List<ImportPath> {
-        val file = expect.containingKtFile
         val words = WORD.findAll(text).mapTo(HashSet()) { it.value }
-        val explicit = file.importDirectives.mapNotNull { it.importPath }.filter { !it.isAllUnder && it.importedName?.asString() in words }
-        val stars = file.importDirectives.mapNotNull { it.importPath }.filter { it.isAllUnder }.map { it.fqName }
-        val fromStars = if (stars.isEmpty()) emptyList() else expect.collectDescendantsOfType<KtSimpleNameExpression>()
-            .filter { it.getReferencedName() in words }
-            .mapNotNull { name -> (name.mainReference.resolve())?.let(::fqNameOf) }
-            .filter { it.parentOrNull() in stars && explicit.none { path -> path.importedName == it.shortName() } }
-            .map { ImportPath(it, false) }
-        return (explicit + fromStars).distinct()
+        val optIns = expect.containingKtFile.annotationEntries.filter { it.isOptIn() }
+        return (listOf(expect) + optIns).flatMap { it.collectDescendantsOfType<KtSimpleNameExpression>() }
+            .filter { it.getReferencedName() in words && it.isFirstInName() }
+            .mapNotNull { reference ->
+                val name = resolved(reference)
+                importOf(reference, name)?.takeIf { name == null || names?.isTaken(reference.getReferencedName(), name, true) != true }
+            }
+            .distinct()
     }
 
-    private fun fqNameOf(element: PsiElement): FqName? = when (element) {
-        is KtConstructor<*> -> element.containingClassOrObject?.fqName
-        is KtNamedDeclaration -> element.fqName
-        is PsiClass -> element.qualifiedName?.let(::FqName)
-        else -> null
+    /** The import in the expect's file that [reference] relies on, or null if it needs none. */
+    private fun importOf(reference: KtSimpleNameExpression, name: FqName?): ImportPath? {
+        val paths = reference.containingKtFile.importDirectives.mapNotNull { it.importPath }
+        val written = reference.getReferencedName()
+        return paths.firstOrNull { !it.isAllUnder && it.importedName?.asString() == written }
+            ?: name?.takeIf { paths.any { path -> path.isAllUnder && path.fqName == it.parentOrNull() } }?.let { ImportPath(it, false) }
     }
 
     private fun FqName.parentOrNull(): FqName? = if (isRoot) null else parent()

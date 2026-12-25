@@ -1,5 +1,6 @@
 package dev.toolbelt.expectactual
 
+import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.module.ModuleUtilCore
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ModuleRootManager
@@ -12,7 +13,6 @@ import org.jetbrains.jps.model.java.JavaSourceRootType
 import org.jetbrains.jps.model.module.JpsModuleSourceRootType
 import org.jetbrains.kotlin.config.SourceKotlinRootType
 import org.jetbrains.kotlin.config.TestSourceKotlinRootType
-import org.jetbrains.kotlin.idea.base.externalSystem.KotlinBuildSystemFacade
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 
@@ -133,17 +133,15 @@ internal class ActualPlacement(private val project: Project) {
             .map { VfsUtilCore.urlToPath(it.url) }
         return folders.maxByOrNull { path ->
             (if (path.contains("/${sourceSet.name}/")) 2 else 0) + (if (path.endsWith("/kotlin")) 1 else 0)
-        } ?: declaredSourceRoot(sourceSet)
+        } ?: defaultSourceRoot(sourceSet)
     }
 
     /**
-     * Gradle's own list, for a source set whose folder isn't in the project model yet. The facade is internal
-     * API, but it is the only place that keeps source folders that don't exist on disk.
+     * Kotlin's default folder, for a source set with none in the project model, which leaves out folders that
+     * don't exist. It can't see a custom folder. Only an internal API can, and the fix's preview shows the path.
      */
-    private fun declaredSourceRoot(sourceSet: SourceSet): String? {
-        val folders = KotlinBuildSystemFacade.getInstance().findSourceSet(sourceSet.module)?.sourceDirectories.orEmpty()
-        return (folders.firstOrNull { it.endsWith("kotlin") } ?: folders.firstOrNull())?.toString()?.replace('\\', '/')
-    }
+    private fun defaultSourceRoot(sourceSet: SourceSet): String? =
+        ExternalSystemApiUtil.getExternalProjectPath(sourceSet.module)?.let { "${it.replace('\\', '/')}/src/${sourceSet.name}/kotlin" }
 
     private fun VirtualFile.hasActuals(): Boolean = ktFile(this)?.declarations.orEmpty().any { it.isActual() }
 
