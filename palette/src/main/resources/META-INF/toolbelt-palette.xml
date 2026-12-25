@@ -1,0 +1,104 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="dev.toolbelt.ide">
+    <feature
+        id="palette"
+        displayName="Palettes"
+        description="Separate windows that hold several tool windows, with tabs. Drag them together or apart."/>
+  </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.toolbelt.palette.PaletteStartup"/>
+    <notificationGroup id="Toolbelt palettes" displayType="BALLOON"/>
+  </extensions>
+
+  <actions>
+    <!-- In the menu bar, because there may be no toolbar on screen. -->
+    <group id="Toolbelt.Palette.Menu" text="Palettes" popup="true">
+      <action
+          id="Toolbelt.Palette.New"
+          class="dev.toolbelt.palette.NewPaletteAction"
+          text="New Palette"
+          description="Open a window for several tool windows"/>
+      <separator/>
+      <group id="Toolbelt.Palette.List" class="dev.toolbelt.palette.PaletteListGroup"/>
+      <separator/>
+      <action
+          id="Toolbelt.Palette.NextTab"
+          class="dev.toolbelt.palette.NextTabAction"
+          text="Next Palette Tab"
+          description="Show the next set of tool windows"/>
+      <action
+          id="Toolbelt.Palette.PreviousTab"
+          class="dev.toolbelt.palette.PreviousTabAction"
+          text="Previous Palette Tab"
+          description="Show the previous set of tool windows"/>
+      <action
+          id="Toolbelt.Palette.Close"
+          class="dev.toolbelt.palette.ClosePaletteAction"
+          text="Close Palette"
+          description="Close the window and send its tool windows back to the main window"/>
+      <add-to-group group-id="WindowMenu" anchor="after" relative-to-action="LayoutsGroup"/>
+    </group>
+
+    <group id="Toolbelt.Palette.Tabs">
+      <action
+          id="Toolbelt.Palette.NewTab"
+          class="dev.toolbelt.palette.NewTabAction"
+          text="New Palette Tab"
+          description="Add a tab for another set of tool windows">
+        <override-text place="popup" text="New Tab"/>
+      </action>
+      <action
+          id="Toolbelt.Palette.RenameTab"
+          class="dev.toolbelt.palette.RenameTabAction"
+          text="Rename Palette Tab…"
+          description="Rename the tab that is showing">
+        <override-text place="popup" text="Rename…"/>
+      </action>
+      <action
+          id="Toolbelt.Palette.MoveTabLeft"
+          class="dev.toolbelt.palette.MoveTabLeftAction"
+          text="Move Palette Tab Left"
+          description="Move the tab that is showing one place to the left">
+        <override-text place="popup" text="Move Left"/>
+      </action>
+      <action
+          id="Toolbelt.Palette.MoveTabRight"
+          class="dev.toolbelt.palette.MoveTabRightAction"
+          text="Move Palette Tab Right"
+          description="Move the tab that is showing one place to the right">
+        <override-text place="popup" text="Move Right"/>
+      </action>
+      <action
+          id="Toolbelt.Palette.CloseTab"
+          class="dev.toolbelt.palette.CloseTabAction"
+          text="Close Palette Tab"
+          description="Close the tab and send its tool windows back to the main window. Closing the last tab closes the palette">
+        <override-text place="popup" text="Close Tab"/>
+      </action>
+    </group>
+
+    <!--
+      A tool window has three menus. The one on its header takes ToolWindowContextMenu, its options menu takes the View Mode
+      group, and the menu bar has a group for the active one. The menu on its button can't be added to.
+    -->
+    <action
+        id="Toolbelt.Palette.MoveIn"
+        class="dev.toolbelt.palette.MoveInAction"
+        text="Move to Palette"
+        description="Show this tool window in a palette">
+      <add-to-group group-id="ToolWindowContextMenu" anchor="last"/>
+      <add-to-group group-id="TW.ViewModeGroup" anchor="last"/>
+      <add-to-group group-id="ActiveToolwindowGroup" anchor="before" relative-to-action="TW.ViewModeGroup"/>
+    </action>
+    <action
+        id="Toolbelt.Palette.MoveOut"
+        class="dev.toolbelt.palette.MoveOutAction"
+        text="Move Back to Main Window"
+        description="Take this tool window out of every palette and show it where it was">
+      <add-to-group group-id="ToolWindowContextMenu" anchor="last"/>
+      <add-to-group group-id="TW.ViewModeGroup" anchor="last"/>
+      <add-to-group group-id="ActiveToolwindowGroup" anchor="before" relative-to-action="TW.ViewModeGroup"/>
+    </action>
+  </actions>
+</idea-plugin>
