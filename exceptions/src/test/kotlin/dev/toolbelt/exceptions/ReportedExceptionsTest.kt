@@ -142,6 +142,20 @@ class ReportedExceptionsTest : CheckedExceptionsTestCase() {
         )
     }
 
+    fun `test a name that is read and written lists each exception once`() {
+        myFixture.addFileToProject(
+            "Bean.java",
+            """
+            import java.io.*;
+            public class Bean {
+                public int getThing() throws IOException { return 1; }
+                public void setThing(int i) throws IOException, java.sql.SQLException {}
+            }
+            """.trimIndent(),
+        )
+        assertEquals(listOf("Unhandled IOException, SQLException"), messages("fun a(b: Bean) { b.thing++ }"))
+    }
+
     fun `test Kotlin accessors`() = check(
         """
         import java.io.*

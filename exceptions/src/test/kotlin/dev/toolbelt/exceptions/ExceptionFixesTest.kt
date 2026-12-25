@@ -455,10 +455,20 @@ class ExceptionFixesTest : CheckedExceptionsTestCase() {
     fun `test the fixes have previews`() {
         open("fun f() {\n    val x = lazy { io() }\n}")
         myFixture.editor.caretModel.moveToOffset(warnings().single().startOffset)
-        for (name in listOf(surround, "Ignore IOException in this project", "Lambda of 'lazy' runs in place")) {
-            val info = IntentionPreviewPopupUpdateProcessor.getPreviewInfo(project, myFixture.findSingleIntention(name), myFixture.file, myFixture.editor)
-            assertNotSame(name, IntentionPreviewInfo.EMPTY, info)
-        }
-        assertEmpty("a preview changes nothing", IgnoredExceptions.getInstance(project).patterns)
+        fun preview(name: String) = myFixture.getIntentionPreviewText(myFixture.findSingleIntention(name))
+        val wrapped = "import java.io.IOException\n\nfun f() {\n    val x = lazy {\n        try {\n            io()\n        } catch (e: IOException) {\n" +
+            "            TODO(\"Handle IOException\")\n        }\n    }\n}"
+        assertEquals(wrapped, preview(surround))
+        fun html(name: String) = (IntentionPreviewPopupUpdateProcessor.getPreviewInfo(
+            project, myFixture.findSingleIntention(name), myFixture.file, myFixture.editor,
+        ) as IntentionPreviewInfo.Html).content().toString()
+        assertEquals(
+            "Adds this to the ignored exceptions in Settings, Tools, Toolbelt, Checked Exceptions:<br/><code>java.io.IOException</code>",
+            html("Ignore IOException in this project"),
+        )
+        assertEquals("Adds this line to .callthough.throws in the project root:<br/><code>kotlin.lazy initializer</code>", html("Lambda of 'lazy' runs in place"))
+        assertEquals("Adds this line to .ignore.throws in the project root:<br/><code>kotlin.lazy initializer</code>", html("Lambda of 'lazy' handles exceptions"))
+        assertEquals("a preview changes nothing", listOf("java.lang.InterruptedException"), IgnoredExceptions.getInstance(project).patterns)
+        for (note in LambdaNote.entries) assertNull("a preview writes nothing", myFixture.findFileInTempDir(note.fileName))
     }
 }

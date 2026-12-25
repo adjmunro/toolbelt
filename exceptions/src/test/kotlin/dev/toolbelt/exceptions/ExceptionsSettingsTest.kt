@@ -44,11 +44,11 @@ class ExceptionsSettingsTest : CheckedExceptionsTestCase() {
     fun `test the ignore list`() {
         for (pattern in listOf("java.io.IOException", "java.io.*", "java.**", "java.io.**")) {
             ignore(pattern)
-            check(quiet)
+            assertEquals(pattern, emptyList<String>(), messages(quiet))
         }
         for (pattern in listOf("java.lang.Exception", "java.lang.Throwable", "kotlin.Exception", "java.*", "java.io.FileNotFoundException", "ja.**")) {
             ignore(pattern)
-            check(warned)
+            assertEquals(pattern, listOf("Unhandled IOException"), messages(quiet))
         }
         ignore("java.io.IOException")
         check("fun f() { throw java.io.FileNotFoundException() }")
@@ -58,8 +58,33 @@ class ExceptionsSettingsTest : CheckedExceptionsTestCase() {
 
     fun `test the ignore fix`() {
         applyFix("Ignore IOException in this project", quiet, quiet)
-        assertEquals(listOf("java.io.IOException"), IgnoredExceptions.getInstance(project).patterns)
+        val expected = listOf("java.lang.InterruptedException", "java.io.IOException")
+        assertEquals(expected, IgnoredExceptions.getInstance(project).patterns)
         assertEmpty(warnings())
+        IgnoredExceptions.getInstance(project).add("java.io.IOException")
+        assertEquals("the second time changes nothing", expected, IgnoredExceptions.getInstance(project).patterns)
+    }
+
+    fun `test InterruptedException is ignored until the user takes it off the list`() {
+        val code = "import kotlinx.coroutines.*\nfun f() { runBlocking { }; Thread.sleep(1) }"
+        assertEmpty(messages(code))
+        ignore()
+        assertEquals(listOf("Unhandled InterruptedException", "Unhandled InterruptedException"), messages(code))
+    }
+
+    fun `test an emptied ignore list is still empty after a restart`() {
+        fun restarted(): List<String> {
+            val saved = serialize(IgnoredExceptions.getInstance(project).state)
+            // With nothing saved the IDE calls noStateLoaded() and the defaults stay.
+            val after = IgnoredExceptions()
+            if (saved != null) after.loadState(saved.deserialize(IgnoredExceptions.Data::class.java))
+            return after.patterns
+        }
+        assertEquals("never changed", listOf("java.lang.InterruptedException"), restarted())
+        ignore()
+        assertEquals("emptied", emptyList<String>(), restarted())
+        ignore("java.io.IOException")
+        assertEquals("replaced", listOf("java.io.IOException"), restarted())
     }
 
     fun `test suppression with either ID`() {
@@ -127,6 +152,13 @@ class ExceptionsSettingsTest : CheckedExceptionsTestCase() {
         assertEquals("later b\na.b c\n", dotfile(LambdaNote.CATCHES_EVERYTHING))
     }
 
+    fun `test the lambda fixes add a line to a dotfile without a final newline`() {
+        myFixture.addFileToProject(".ignore.throws", "a.b c")
+        applyFix("Lambda of 'later' handles exceptions", LATER, LATER)
+        assertEquals("a.b c\nlater b\n", dotfile(LambdaNote.CATCHES_EVERYTHING))
+        assertEmpty(warnings())
+    }
+
     fun `test Csense's annotations`() {
         for (packageName in listOf("csense.kotlin.annotations.exceptions", "org.csenseoss.kotlin.annotations.exceptions")) {
             myFixture.addFileToProject("$packageName.kt", "package $packageName\nannotation class RethrowsExceptions\nannotation class CatchesExceptions")
@@ -186,7 +218,7 @@ class ExceptionsSettingsTest : CheckedExceptionsTestCase() {
             UIUtil.findComponentsOfType(component, JTextArea::class.java).single().text = " java.io.* \n\njava.sql.SQLException"
             UIUtil.findComponentsOfType(component, JCheckBox::class.java).single { it.text == "Check test sources" }.isSelected = true
             assertTrue(page.isModified)
-            assertEmpty("nothing changes before Apply", IgnoredExceptions.getInstance(project).patterns)
+            assertEquals("nothing changes before Apply", listOf("java.lang.InterruptedException"), IgnoredExceptions.getInstance(project).patterns)
             page.apply()
         } finally {
             page.disposeUIResources()

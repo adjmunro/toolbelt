@@ -61,6 +61,9 @@ class ExceptionsSettings : SerializablePersistentStateComponent<ExceptionsSettin
     }
 }
 
+/** Every `runBlocking` and `Thread.sleep` declares it. In the list where the user can see it and take it out. */
+private val DEFAULT_IGNORED = listOf("java.lang.InterruptedException")
+
 /** Kept in `.idea`, so a team can commit it. */
 @Service(Service.Level.PROJECT)
 @State(name = "ToolbeltIgnoredExceptions", storages = [Storage("toolbeltExceptions.xml")])
@@ -68,7 +71,7 @@ class IgnoredExceptions : SerializablePersistentStateComponent<IgnoredExceptions
     data class Data(
         @JvmField
         @field:XCollection(propertyElementName = "ignored", elementName = "exception", valueAttributeName = "name")
-        val patterns: List<String> = emptyList(),
+        val patterns: List<String> = DEFAULT_IGNORED,
     )
 
     var patterns: List<String>

@@ -27,15 +27,18 @@ class LambdaTest : CheckedExceptionsTestCase() {
         checkInPlace("synchronized(lock) { io() }")
     }
 
-    fun `test runBlocking, which declares InterruptedException itself`() = check(
-        """
-        import java.io.*
-        import kotlinx.coroutines.*
-        fun a() { <w>runBlocking</w> { <w>io</w>() } }
-        @Throws(IOException::class, InterruptedException::class) fun b() { runBlocking { io() } }
-        fun c() { try { runBlocking { launch { io() } } } catch (e: IOException) {} catch (e: InterruptedException) {} }
-        """,
-    )
+    fun `test runBlocking, which declares InterruptedException itself`() {
+        IgnoredExceptions.getInstance(project).patterns = emptyList()
+        check(
+            """
+            import java.io.*
+            import kotlinx.coroutines.*
+            fun a() { <w>runBlocking</w> { <w>io</w>() } }
+            @Throws(IOException::class, InterruptedException::class) fun b() { runBlocking { io() } }
+            fun c() { try { runBlocking { launch { io() } } } catch (e: IOException) {} catch (e: InterruptedException) {} }
+            """,
+        )
+    }
 
     fun `test inline functions`() {
         checkInPlace("list.map { io() }")
