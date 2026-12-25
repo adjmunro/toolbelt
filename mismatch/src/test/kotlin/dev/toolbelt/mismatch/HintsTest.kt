@@ -46,6 +46,24 @@ class HintsTest : MismatchTestCase() {
         """,
     )
 
+    fun `test destructuring names the variable`() = check(
+        """
+        class C { operator fun component1() = 1; operator fun component2() = "" }
+        fun value(c: C) { val (a: String, b: Int) = c } ⟹ a: needs String, got Int · b: needs Int, got String
+        fun loop(l: List<C>) { for ((a: String, b: Int) in l) {} } ⟹ a: needs String, got Int · b: needs Int, got String
+        fun lambda(l: List<C>) { l.forEach { (a, b: Int) -> } } ⟹ needs Int, got String
+        fun nested(l: List<C>) {
+            val (outer) = run {
+                for ((
+                    a: String, ⟹ needs String, got Int
+                    b: String,
+                ) in l) {}
+                C()
+            }
+        }
+        """,
+    )
+
     fun `test overrides`() = check(
         """
         open class Base<T> {
@@ -215,6 +233,9 @@ class HintsTest : MismatchTestCase() {
         }
         fun b(flag: Boolean): Long = if (flag) 1 else "a" ⟹ needs Long, got String
         fun c(flag: Boolean): Int = if (flag) "a" else "b" ⟹ needs Int, got String
+        fun take(x: Long) {}
+        fun literal(flag: Boolean) = take(if (flag) 1 else "a") ⟹ needs Long, got String
+        fun negative(flag: Boolean) = take(if (flag) -1 else "a") ⟹ needs Long, got String
         fun d(x: Int?): String = x ?: "a" ⟹ needs String, got Int
         fun e(x: String?): String = x ?: 1 ⟹ needs String, got Int
         """,

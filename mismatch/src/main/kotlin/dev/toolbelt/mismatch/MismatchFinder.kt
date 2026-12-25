@@ -1,7 +1,6 @@
 package dev.toolbelt.mismatch
 
 import com.intellij.psi.PsiElement
-import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
@@ -20,6 +19,7 @@ import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
@@ -247,10 +247,16 @@ object MismatchFinder {
         else -> null
     } ?: psi
 
-    /** The error sits on the whole right-hand side. Point at the variable that takes the component. */
+    /**
+     * The error sits on the value that is taken apart, or for a lambda on the variable itself. Point at the
+     * variable. Only the nearest declaration will do: the value may contain others, or be inside another one.
+     */
     private fun component(psi: PsiElement, function: String): PsiElement {
         val index = function.removePrefix("component").toIntOrNull() ?: return psi
-        return PsiTreeUtil.getParentOfType(psi, KtDestructuringDeclaration::class.java)?.entries?.getOrNull(index - 1) ?: psi
+        val parent = psi.parent
+        val declaration = parent as? KtDestructuringDeclaration
+            ?: (parent.parent as? KtForExpression)?.takeIf { it.loopRange == psi }?.destructuringDeclaration
+        return declaration?.entries?.getOrNull(index - 1) ?: psi
     }
 
     private val WHITESPACE = Regex("\\s+")
