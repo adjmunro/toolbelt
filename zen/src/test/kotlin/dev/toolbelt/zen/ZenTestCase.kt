@@ -1,0 +1,168 @@
+package dev.toolbelt.zen
+
+import com.intellij.ide.IdeEventQueue
+import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.wm.RegisterToolWindowTask
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowAnchor
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.openapi.wm.WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
+import com.intellij.openapi.wm.impl.DesktopLayout
+import com.intellij.openapi.wm.impl.ToolWindowManagerImpl
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.replaceService
+import com.intellij.toolWindow.ToolWindowPane
+import dev.toolbelt.core.ToolbeltSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.awt.AWTEvent
+import java.awt.event.KeyEvent
+import java.awt.event.WindowEvent
+import java.nio.file.Files
+import javax.swing.JFrame
+import javax.swing.JPanel
+import javax.swing.SwingConstants
+
+/**
+ * Runs against the IDE's real tool window manager, not the stand-in that tests get by default, in a frame that
+ * is never shown. Caps lock is a variable here: a test must not touch the real key.
+ */
+abstract class ZenTestCase : BasePlatformTestCase() {
+    private val shownAtFirst = Bars(toolbar = true, navigationBar = true, statusBar = true, buttonStrips = true, tabs = SwingConstants.TOP)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var session: Disposable
+    private lateinit var before: Bars
+    protected lateinit var frame: JFrame
+    internal lateinit var zen: ZenMode
+    protected lateinit var manager: ToolWindowManagerImpl
+    protected var capsLock = false
+
+    internal val bars get() = Bars.current()
+    internal val everythingHidden = Bars(toolbar = false, navigationBar = false, statusBar = false, buttonStrips = false, tabs = SwingConstants.TOP)
+    internal val settings get() = ZenSettings.getInstance()
+
+    override fun setUp() {
+        super.setUp()
+        before = Bars.current()
+        setBars(shownAtFirst)
+        CapsLock.replaceReader(testRootDisposable) { capsLock }
+        project.getService(ZenToolWindows::class.java).loadState(ZenToolWindows.Data())
+        startToolWindows()
+        startIde()
+    }
+
+    override fun tearDown() {
+        try {
+            leave()
+            Disposer.dispose(session)
+            scope.cancel()
+            settings.loadState(ZenSettings.Data())
+            ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
+            setBars(before)
+            frame.dispose()
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    private fun startToolWindows() {
+        frame = JFrame()
+        manager = ToolWindowManagerImpl(project, scope)
+        manager.setLayoutOnInit(DesktopLayout())
+        project.replaceService(ToolWindowManager::class.java, manager, testRootDisposable)
+        val pane = ToolWindowPane.create(frame, WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID)
+        frame.contentPane.add(pane)
+        val done = scope.launch {
+            manager.doInit(pane, project.messageBus.connect(testRootDisposable), Job().apply { complete() }, null)
+        }
+        waitFor("the tool window manager") { done.isCompleted }
+    }
+
+    private fun startIde() {
+        session = Disposer.newDisposable()
+        zen = ZenMode(scope)
+        Disposer.register(session, zen)
+        ApplicationManager.getApplication().replaceService(ZenMode::class.java, zen, session)
+        val resumed = scope.launch { zen.awaitResumed() }
+        waitFor("zen mode to find out where it was") { resumed.isCompleted }
+    }
+
+    /** As if the IDE had been killed and started again. Settings stay as they are, because zen mode never hears of it. */
+    protected fun killAndRestart() {
+        Disposer.dispose(session)
+        startIde()
+        projectOpens()
+    }
+
+    protected fun projectOpens() {
+        val done = scope.launch { ZenStartup().execute(project) }
+        waitFor("the startup activity") { done.isCompleted }
+        settle()
+    }
+
+    protected fun enter() {
+        zen.set(true)
+        waitFor("zen mode to start") { zen.isOn }
+        settle()
+    }
+
+    protected fun leave() {
+        zen.set(false)
+        waitFor("zen mode to end") { !zen.isOn && !Files.exists(ZenFile.path) }
+        settle()
+    }
+
+    protected fun toolWindow(id: String, anchor: ToolWindowAnchor, split: Boolean = false, visible: Boolean = true): ToolWindow {
+        val toolWindow = manager.registerToolWindow(RegisterToolWindowTask(id = id, anchor = anchor, component = JPanel(), sideTool = split))
+        if (visible) toolWindow.show()
+        return toolWindow
+    }
+
+    protected fun visible(): Set<String> = manager.toolWindows.filter { it.isVisible }.mapTo(sortedSetOf()) { it.id }
+
+    /** Tool windows that opened without the focus are dealt with at once, so only other work needs this. */
+    protected fun settle() = PlatformTestUtil.dispatchAllEventsInIdeEventQueue()
+
+    protected fun waitFor(what: String, condition: () -> Boolean) =
+        PlatformTestUtil.waitWithEventsDispatching("Waited in vain for $what", condition, 20)
+
+    protected fun send(event: AWTEvent) = IdeEventQueue.getInstance().dispatchEvent(event)
+
+    protected fun pressCapsLock() {
+        capsLock = !capsLock
+        key(if (capsLock) KeyEvent.KEY_PRESSED else KeyEvent.KEY_RELEASED, KeyEvent.VK_CAPS_LOCK)
+    }
+
+    protected fun switchToTheIde() = send(WindowEvent(frame, WindowEvent.WINDOW_ACTIVATED))
+
+    protected fun key(id: Int, code: Int, char: Char = KeyEvent.CHAR_UNDEFINED, modifiers: Int = 0, at: Long = System.currentTimeMillis()): KeyEvent =
+        KeyEvent(frame.rootPane, id, at, modifiers, code, char).also(::send)
+
+    internal fun setBars(bars: Bars) {
+        val ui = UISettings.getInstance()
+        ui.showNewMainToolbar = bars.toolbar
+        ui.showNavigationBar = bars.navigationBar
+        ui.showStatusBar = bars.statusBar
+        ui.hideToolStripes = !bars.buttonStrips
+        ui.editorTabPlacement = bars.tabs
+        ui.fireUISettingsChanged()
+        assertEquals(bars, Bars.current())
+    }
+}
+
+internal fun CapsLock.Companion.replaceReader(parent: Disposable, read: () -> Boolean) {
+    val capsLock = ApplicationManager.getApplication().getService(CapsLock::class.java)
+    val old = capsLock.read
+    capsLock.read = read
+    Disposer.register(parent) { capsLock.read = old }
+}
