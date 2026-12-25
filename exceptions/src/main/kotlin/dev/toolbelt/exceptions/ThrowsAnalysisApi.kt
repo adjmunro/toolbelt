@@ -29,6 +29,7 @@ import org.jetbrains.kotlin.analysis.api.types.lowerBoundIfFlexible
 import org.jetbrains.kotlin.platform.konan.NativePlatform
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtConstructorDelegationCall
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtForExpression
@@ -53,10 +54,16 @@ internal fun PsiType.toKotlinType(useSite: PsiElement): KaType? = asKaType(useSi
 context(_: KaSession)
 internal fun KaType.interfaceMethod(): KaNamedFunctionSymbol? = lowerBoundIfFlexible().expandedSymbol?.functionalInterfaceFunction
 
-/** The `expect` declarations this `actual` implements. */
+/**
+ * The `expect` declarations this `actual` implements. Only for the project's own code: for a library function
+ * the platform looks through the source jars, and throws if one has an `expect` of that name.
+ */
 context(_: KaSession)
-internal fun KaCallableSymbol.expectedDeclarations(): List<KaCallableSymbol> =
-    getExpectsForActual().filterIsInstance<KaCallableSymbol>()
+internal fun KaCallableSymbol.expectedDeclarations(): List<KaCallableSymbol> {
+    val declaration = psi as? KtDeclaration ?: return emptyList()
+    if (declaration.containingKtFile.isCompiled) return emptyList()
+    return getExpectsForActual().filterIsInstance<KaCallableSymbol>()
+}
 
 /** Every function a `for` loop calls behind the scenes. */
 context(_: KaSession)
