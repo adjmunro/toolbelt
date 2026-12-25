@@ -129,10 +129,16 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
         toolWindows().forEach { it.leave() }
     }
 
-    /** The plugin is about to go, so nothing can be left for later. */
+    /**
+     * The plugin is about to go, so nothing can be left for later. That includes saving: otherwise a crash before
+     * the IDE next saves its settings would bring the hidden state back, with nobody to undo it.
+     */
     fun leaveForGood() {
         wanted = false
+        if (!isOn) return
         turnOff()
+        ProjectManager.getInstance().openProjects.forEach { it.save() }
+        ApplicationManager.getApplication().saveSettings()
         ZenFile.delete()
     }
 

@@ -18,7 +18,10 @@ import com.intellij.openapi.wm.WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
 import com.intellij.openapi.wm.ex.ToolWindowManagerEx
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener.ToolWindowManagerEventType
+import com.intellij.util.xmlb.annotations.Attribute
+import com.intellij.util.xmlb.annotations.Tag
 import com.intellij.util.xmlb.annotations.XCollection
+import kotlin.math.abs
 
 /**
  * One project's tool windows in zen mode. EDT only.
@@ -34,6 +37,18 @@ internal class ZenToolWindows(private val project: Project) :
         @JvmField
         @field:XCollection(propertyElementName = "hidden", elementName = "toolWindow", valueAttributeName = "id")
         val hidden: List<String> = emptyList(),
+        /** Sizes from before zen mode. */
+        @JvmField
+        @field:XCollection(propertyElementName = "sizes")
+        val sizes: List<Size> = emptyList(),
+    )
+
+    /** As the IDE has them, in fractions of the window and of the side that two tool windows share. */
+    @Tag("size")
+    data class Size(
+        @JvmField @field:Attribute val id: String = "",
+        @JvmField @field:Attribute val weight: Float = 0f,
+        @JvmField @field:Attribute val sideWeight: Float = 0f,
     )
 
     /** Where a tool window sits. The IDE shows one at a time in each. */
@@ -61,14 +76,38 @@ internal class ZenToolWindows(private val project: Project) :
     fun leave() {
         val manager = manager ?: return
         opened.clear()
-        reveal(manager)
+        restoreSizes(manager)
+        reveal(manager, secondFirst = true)
         // What is left either lost its place to a tool window the user has opened since, or isn't there yet.
         for (id in state.hidden) {
             if (manager.getToolWindow(id) != null) continue
             // The IDE shows it when it turns up, as it would have without zen mode.
             manager.getLayout().getInfo(id)?.isVisible = true
         }
-        remember(emptyList())
+        updateState { Data() }
+    }
+
+    /**
+     * The window has a different height in zen mode, and the IDE rounds sizes to whole pixels in between. Without
+     * this, the divider between two tool windows creeps along by a pixel each time.
+     */
+    private fun restoreSizes(manager: ToolWindowManagerEx) {
+        val changed = state.sizes.mapNotNull { before ->
+            val now = manager.getLayout().getInfo(before.id) ?: return@mapNotNull null
+            // More than rounding means that the user has moved a divider.
+            fun restored(before: Float, now: Float) = if (abs(before - now) < 0.01f) before else now
+            val weight = restored(before.weight, now.weight)
+            val sideWeight = restored(before.sideWeight, now.sideWeight)
+            if (weight == now.weight && sideWeight == now.sideWeight) null else Size(before.id, weight, sideWeight)
+        }
+        if (changed.isEmpty()) return
+        // The IDE only takes in a size when it shows the tool window.
+        hide(manager, visible(manager).keys)
+        for (size in changed) {
+            val info = manager.getLayout().getInfo(size.id) ?: continue
+            info.weight = size.weight
+            info.sideWeight = size.sideWeight
+        }
     }
 
     fun projectOpened() {
@@ -80,6 +119,9 @@ internal class ZenToolWindows(private val project: Project) :
         // divider was. The other way round it works it out again from rounded sizes, and it moves by a few pixels.
         val inOrder = ids.sortedByDescending { manager.getToolWindow(it)?.isSplitMode == true }
         remember(inOrder + (state.hidden - ids.toSet()))
+        val known = state.sizes.mapTo(HashSet()) { it.id }
+        val new = (ids - known).mapNotNull { id -> manager.getLayout().getInfo(id)?.let { Size(id, it.weight, it.sideWeight) } }
+        if (new.isNotEmpty()) updateState { it.copy(sizes = it.sizes + new) }
         change {
             // Otherwise closing one tool window brings back an earlier one from the same place.
             manager.clearSideStack()
@@ -89,10 +131,14 @@ internal class ZenToolWindows(private val project: Project) :
         open = visible(manager)
     }
 
-    private fun reveal(manager: ToolWindowManagerEx) {
+    /**
+     * With [secondFirst], of two that share a side the second one comes back first. The IDE then sets the divider
+     * from their saved sizes, and not from where it last was.
+     */
+    private fun reveal(manager: ToolWindowManagerEx, secondFirst: Boolean = false) {
         val waiting = mutableListOf<String>()
         change {
-            for (id in state.hidden.sortedBy { manager.getToolWindow(it)?.isSplitMode == true }) {
+            for (id in state.hidden.sortedBy { (manager.getToolWindow(it)?.isSplitMode == true) != secondFirst }) {
                 val toolWindow = manager.getToolWindow(id)
                 if (toolWindow == null || !toolWindow.isAvailable) {
                     waiting += id
@@ -160,7 +206,7 @@ internal class ZenToolWindows(private val project: Project) :
     }
 
     private fun remember(hidden: List<String>) {
-        if (hidden != state.hidden) updateState { Data(hidden) }
+        if (hidden != state.hidden) updateState { it.copy(hidden = hidden) }
     }
 
     private fun change(action: () -> Unit) {
