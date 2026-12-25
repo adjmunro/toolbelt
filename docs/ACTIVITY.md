@@ -25,10 +25,10 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality. Diffbase: 3 must-fix, 6 should-fix. Blame: 2 must-fix, 2 should-fix. Probes and trial fixes (`6b417c7`) in worktree `agent-a1535f8320a44b9c7` | done |
 | 2026-12-25 | main | Found why tests hang now and then: Android Studio's Gemini plugin copies skills into `~/.android-studio/skills` at every start, and the new files interrupt a running highlight. Gemini is now off in the test and sandbox IDEs. Its past runs added eight skill folders there, the same ones Adam's own IDE installs, so they stay | done |
 | 2026-12-25 | agent: diffbase | Fixing D1 to D9 and test gaps | running |
-| 2026-12-25 | agent: blame | Fix B1 to B4 and test gaps | queued |
+| 2026-12-25 | agent: blame | Fixing B1 to B4 and test gaps | running |
 | 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
 | 2026-12-25 | agent: catalogs | Review findings C1 to C10 and test gaps fixed, 149 tests. Main read the network code and re-ran the reviewer's probes: three still fail, and all three assert things the new rules changed on purpose | merged |
-| 2026-12-25 | agent: mismatch | Fixing review findings M1 to M3 and test gaps | running |
+| 2026-12-25 | agent: mismatch | Review findings M1 to M3 and test gaps fixed. 82 tests, plus the reviewer's 19 re-run by main | merged |
 | 2026-12-25 | agent: bongo-vet | Branch `worktree-bongocat`, 34 tests, images checked by main. | merged |
 | 2026-12-25 | agent: review 4 | `exceptions`, `expectactual` and `bongocat`, with test-quality. Exceptions: 4 must-fix. Expectactual: 2 must-fix, 5 should-fix. Bongo Cat: 1 optional. Probes in worktree `agent-ae4f8d04559511526` | done |
 | 2026-12-25 | agent: exceptions | Review findings E1 to E9 fixed, and InterruptedException ignored by default. 129 tests, plus the reviewer's 16 re-run by main. AnkiDroid went from 178 warnings to 170, all InterruptedException | merged |
