@@ -1,21 +1,45 @@
 package dev.toolbelt.zen
 
-import com.intellij.codeInsight.lookup.LookupManager
+import com.intellij.codeInsight.daemon.impl.IntentionsUI
+import com.intellij.codeInsight.daemon.impl.IntentionsUIImpl
+import com.intellij.codeInsight.highlighting.HighlightManager
+import com.intellij.codeInsight.template.TemplateManager
+import com.intellij.codeInsight.template.impl.ConstantNode
+import com.intellij.codeInsight.template.impl.TemplateManagerImpl
 import com.intellij.find.EditorSearchSession
 import com.intellij.ide.IdeEventQueue
+import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.editor.Caret
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
+import com.intellij.openapi.editor.actionSystem.EditorActionHandler
+import com.intellij.openapi.editor.actionSystem.EditorActionHandlerBean
+import com.intellij.openapi.editor.colors.EditorColors
+import com.intellij.openapi.editor.markup.RangeHighlighter
+import com.intellij.openapi.extensions.ExtensionPointName
+import com.intellij.openapi.extensions.LoadingOrder
+import com.intellij.openapi.extensions.PluginId
+import com.intellij.openapi.ui.popup.IdePopupEventDispatcher
+import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
+import com.intellij.testFramework.replaceService
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
 import java.awt.KeyboardFocusManager
+import java.awt.Window
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.util.stream.Stream
+import javax.swing.JDialog
 import javax.swing.JPanel
+import javax.swing.JPopupMenu
+import javax.swing.MenuSelectionManager
 
 /** Which presses of Esc count. The IDE's own handling of Esc runs for real, in an editor that thinks it has the focus. */
 class DoubleEscapeTest : ZenTestCase() {
@@ -23,6 +47,7 @@ class DoubleEscapeTest : ZenTestCase() {
 
     /** Nothing here is on screen, so nothing can have the real focus. */
     private var focusOwner: Component? = null
+    private var focusedWindow: Window? = null
 
     override fun setUp() {
         super.setUp()
@@ -32,6 +57,7 @@ class DoubleEscapeTest : ZenTestCase() {
         val real = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         KeyboardFocusManager.setCurrentKeyboardFocusManager(object : DefaultKeyboardFocusManager() {
             override fun getFocusOwner(): Component? = this@DoubleEscapeTest.focusOwner
+            override fun getFocusedWindow(): Window? = this@DoubleEscapeTest.focusedWindow
         })
         Disposer.register(testRootDisposable) { KeyboardFocusManager.setCurrentKeyboardFocusManager(real) }
         enter()
@@ -52,9 +78,15 @@ class DoubleEscapeTest : ZenTestCase() {
 
     fun `test two slow ones don't count`() {
         escape()
-        pause()
+        wait(350)
         escape()
         assertFalse(zen.isRevealed)
+
+        pause()
+        escape()
+        wait(200)
+        escape()
+        assertTrue("a leisurely pair is fine", zen.isRevealed)
     }
 
     fun `test another key or a click in between`() {
@@ -76,6 +108,15 @@ class DoubleEscapeTest : ZenTestCase() {
             key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC)
             assertFalse(zen.isRevealed)
         }
+        key(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE, ESC)
+
+        pause()
+        escape()
+        repeat(9) {
+            key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC)
+            assertTrue("a tap and then a hold is one pair", zen.isRevealed)
+        }
+        key(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE, ESC)
     }
 
     fun `test shift Esc is another shortcut`() {
@@ -106,25 +147,138 @@ class DoubleEscapeTest : ZenTestCase() {
         assertTrue("the two after it count", zen.isRevealed)
     }
 
-    fun `test one while the completion list is open`() {
-        myFixture.completeBasic()
-        assertNotNull(myFixture.lookup)
+    fun `test one that only hides a light bulb counts`() {
+        // A real bulb needs a window on screen. This one does the same: Esc is on while it shows, and does nothing.
+        project.replaceService(IntentionsUI::class.java, object : IntentionsUIImpl(project) {
+            override fun hide() {
+                LightBulb.isShowing = false
+            }
+        }, testRootDisposable)
+        val bean = EditorActionHandlerBean()
+        bean.action = IdeActions.ACTION_EDITOR_ESCAPE
+        bean.implementationClass = LightBulb::class.java.name
+        bean.setPluginDescriptor(PluginManagerCore.getPlugin(PluginId.getId("dev.toolbelt.ide"))!!)
+        ExtensionPointName<EditorActionHandlerBean>("com.intellij.editorActionHandler").point
+            .registerExtension(bean, LoadingOrder.LAST, testRootDisposable)
+
+        LightBulb.isShowing = true
+        assertTrue(escape().isConsumed)
+        escape()
+        assertTrue(zen.isRevealed)
+
+        pause()
+        LightBulb.isShowing = true
+        editor.selectionModel.setSelection(0, 5)
+        escape()
+        escape()
+        assertTrue("but clearing a selection is still a job", zen.isRevealed)
+    }
+
+    class LightBulb(private val next: EditorActionHandler) : EditorActionHandler() {
+        override fun doExecute(editor: Editor, caret: Caret?, dataContext: DataContext?) = next.execute(editor, caret, dataContext)
+
+        override fun isEnabledForCaret(editor: Editor, caret: Caret, dataContext: DataContext?) =
+            isShowing || next.isEnabled(editor, caret, dataContext)
+
+        companion object {
+            var isShowing = false
+        }
+    }
+
+    fun `test one that clears highlighted usages`() {
+        val marks = mutableListOf<RangeHighlighter>()
+        HighlightManager.getInstance(project)
+            .addOccurrenceHighlight(editor, 0, 3, EditorColors.SEARCH_RESULT_ATTRIBUTES, HighlightManager.HIDE_BY_ESCAPE, marks)
 
         escape()
-        // The list isn't on screen here, so Esc doesn't reach it.
-        LookupManager.getInstance(project).hideActiveLookup()
+        assertFalse("Esc still does its job", marks.single().isValid)
         escape()
         assertFalse(zen.isRevealed)
         escape()
         assertTrue("the two after it count", zen.isRevealed)
     }
 
-    fun `test one that only hides a hint such as the light bulb counts`() {
-        IdeEventQueue.getInstance().addDispatcher(consumeEscape { }, testRootDisposable)
+    fun `test one that ends a live template`() {
+        TemplateManagerImpl.setTemplateTesting(testRootDisposable)
+        val templates = TemplateManager.getInstance(project)
+        val template = templates.createTemplate("", "")
+        template.addVariable("A", ConstantNode("x"), true)
+        template.addTextSegment(" ")
+        template.addVariable("B", ConstantNode("y"), true)
+        templates.startTemplate(editor, template)
+        editor.selectionModel.removeSelection()
+        assertNotNull(templates.getActiveTemplate(editor))
 
         escape()
-        assertTrue(escape().isConsumed)
+        assertNull("Esc still does its job", templates.getActiveTemplate(editor))
+        escape()
+        assertFalse(zen.isRevealed)
+        escape()
+        assertTrue("the two after it count", zen.isRevealed)
+    }
 
+    fun `test one that goes to a popup`() {
+        val popup = object : IdePopupEventDispatcher {
+            override fun dispatch(event: AWTEvent) = false
+            override fun getComponent(): Component = object : JPanel() {
+                override fun isShowing() = true
+            }
+            override fun getPopupStream(): Stream<JBPopup> = Stream.empty()
+            override fun requestFocus() = false
+            override fun close() = false
+            override fun setRestoreFocusSilently() = Unit
+        }
+        val popups = IdeEventQueue.getInstance().popupManager
+        popups.push(popup)
+        try {
+            escape()
+        } finally {
+            popups.remove(popup)
+        }
+        onlyTheNextTwoCount()
+    }
+
+    fun `test one that goes to a menu`() {
+        MenuSelectionManager.defaultManager().selectedPath = arrayOf(JPopupMenu())
+        escape()
+        MenuSelectionManager.defaultManager().clearSelectedPath()
+        onlyTheNextTwoCount()
+    }
+
+    fun `test one that goes to a dialog`() {
+        val dialog = JDialog(frame, true)
+        focusedWindow = dialog
+        escape()
+        focusedWindow = null
+        dialog.dispose()
+        onlyTheNextTwoCount()
+    }
+
+    fun `test one that something other than an editor uses`() {
+        focusOwner = JPanel()
+        IdeEventQueue.getInstance().addDispatcher(consumeEscape { }, testRootDisposable)
+        repeat(4) {
+            escape()
+            assertFalse(zen.isRevealed)
+        }
+    }
+
+    fun `test one that closes what had the focus, such as a diff`() {
+        val diff = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.DIFF)
+        try {
+            focusOwner = diff.contentComponent
+            escape()
+            focusOwner = editor.contentComponent
+            onlyTheNextTwoCount()
+        } finally {
+            EditorFactory.getInstance().releaseEditor(diff)
+        }
+    }
+
+    private fun onlyTheNextTwoCount() {
+        escape()
+        assertFalse(zen.isRevealed)
+        escape()
         assertTrue(zen.isRevealed)
     }
 

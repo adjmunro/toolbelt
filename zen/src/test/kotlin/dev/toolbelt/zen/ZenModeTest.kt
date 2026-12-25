@@ -1,10 +1,14 @@
 package dev.toolbelt.zen
 
+import com.intellij.configurationStore.runInAllowSaveMode
 import com.intellij.ide.plugins.IdeaPluginDescriptorImpl
 import com.intellij.ide.plugins.PluginManagerCore
 import com.intellij.ide.ui.UISettings
 import com.intellij.ide.ui.UISettingsListener
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.PathManager
 import com.intellij.openapi.extensions.PluginId
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
@@ -13,7 +17,9 @@ import com.intellij.openapi.wm.ToolWindowAnchor.RIGHT
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
-import com.intellij.util.ui.UIUtil
+import com.intellij.testFramework.EditorTestUtil
+import com.intellij.testFramework.LoggedErrorProcessor
+import com.intellij.testFramework.TestActionEvent
 import dev.toolbelt.core.FeatureBean
 import dev.toolbelt.core.ToolbeltSettings
 import java.nio.file.Files
@@ -92,13 +98,16 @@ class ZenModeTest : ZenTestCase() {
 
     fun `test after a crash zen mode is still on, and leaving still puts everything back`() {
         toolWindow("Project", LEFT)
-        val before = bars
+        // No two neighbours alike, so none can be mixed up.
+        val before = Bars(toolbar = true, navigationBar = false, statusBar = true, buttonStrips = false, tabs = SwingConstants.LEFT)
+        setBars(before)
+        settings.change { it.copy(hideTabs = true) }
         enter()
 
         killAndRestart()
         assertTrue(zen.isOn)
         assertEmpty(visible())
-        assertEquals(everythingHidden, bars)
+        assertEquals(everythingHidden.copy(tabs = UISettings.TABS_NONE), bars)
         killAndRestart()
 
         leave()
@@ -135,21 +144,12 @@ class ZenModeTest : ZenTestCase() {
 
     fun `test clicking again while the record is being written`() {
         val before = bars
-        zen.set(true)
-        while (!Files.exists(ZenFile.path)) {
-            UIUtil.dispatchAllInvocationEvents()
-            Thread.sleep(1)
-        }
-        assertFalse(zen.isOn)
+        enterHalfway()
 
         zen.set(false)
         zen.set(true)
         waitFor("zen mode to start") { zen.isOn }
-        // Long enough for the second request to be dealt with too.
-        repeat(50) {
-            settle()
-            Thread.sleep(2)
-        }
+        giveItTime()
 
         leave()
         assertEquals(before, bars)
@@ -258,11 +258,281 @@ class ZenModeTest : ZenTestCase() {
         toolWindow("Project", LEFT)
         zen.toggleRevealed()
 
-        projectOpens()
+        // Before the change that toggleRevealed has asked for.
+        project.getService(ZenToolWindows::class.java).projectOpened()
         assertEmpty(visible())
 
         leave()
         assertEquals(setOf("Project"), visible())
+    }
+
+    fun `test calling it off while the record is being written hides nothing`() {
+        toolWindow("Project", LEFT)
+        val before = bars
+        enterHalfway()
+
+        leave()
+        giveItTime()
+
+        assertFalse(zen.isOn)
+        assertEquals(before, bars)
+        assertEquals(setOf("Project"), visible())
+    }
+
+    fun `test the IDE is told to redraw its bars, once each way`() {
+        val seen = mutableListOf<Boolean>()
+        ApplicationManager.getApplication().messageBus.connect(testRootDisposable)
+            .subscribe(UISettingsListener.TOPIC, UISettingsListener { seen += it.showNavigationBar })
+
+        enter()
+        assertEquals(listOf(false), seen)
+        leave()
+        assertEquals(listOf(false, true), seen)
+    }
+
+    fun `test what you change in zen mode stays, also after a crash`() {
+        setBars(bars.copy(statusBar = false))
+        enter()
+
+        userChanges {
+            showStatusBar = true
+            editorTabPlacement = SwingConstants.LEFT
+        }
+        killAndRestart()
+        assertEquals(SwingConstants.LEFT, bars.tabs)
+        leave()
+
+        assertEquals(Bars(toolbar = true, navigationBar = true, statusBar = true, buttonStrips = true, tabs = SwingConstants.LEFT), bars)
+    }
+
+    fun `test a bar you turn off while everything is showing stays off`() {
+        settings.change { it.copy(revealBars = true) }
+        enter()
+        zen.toggleRevealed()
+        settle()
+
+        userChanges {
+            showStatusBar = false
+            hideToolStripes = true
+        }
+        zen.toggleRevealed()
+        settle()
+        zen.toggleRevealed()
+        settle()
+        assertFalse(bars.statusBar)
+
+        leave()
+        assertEquals(Bars(toolbar = true, navigationBar = true, statusBar = false, buttonStrips = false, tabs = SwingConstants.TOP), bars)
+    }
+
+    fun `test distraction free mode ends zen mode before it saves anything`() {
+        toolWindow("Project", LEFT)
+        val before = bars
+        enter()
+        try {
+            toggleDistractionFreeMode()
+            assertFalse(zen.isOn)
+        } finally {
+            toggleDistractionFreeMode()
+        }
+
+        assertEquals(before, bars)
+    }
+
+    fun `test distraction free mode that ends in zen mode`() {
+        // It has a toolbar setting of its own, and doesn't touch this one.
+        val before = bars
+        toggleDistractionFreeMode()
+        try {
+            enter()
+        } finally {
+            toggleDistractionFreeMode()
+        }
+        killAndRestart()
+        leave()
+
+        assertEquals(before, bars)
+    }
+
+    private fun toggleDistractionFreeMode() {
+        val action = ActionManager.getInstance().getAction("ToggleDistractionFreeMode")
+        action.actionPerformed(TestActionEvent.createTestEvent(action, SimpleDataContext.getProjectContext(project)))
+        settle()
+    }
+
+    fun `test zen mode can start after a failure to write the record`() {
+        val inTheWay = ZenFile.path.resolve("in the way")
+        Files.createDirectories(inTheWay)
+        var failed = false
+        try {
+            withErrorsLogged({ failed = true }) {
+                zen.set(true)
+                waitFor("the write to fail") { failed }
+                giveItTime()
+            }
+        } finally {
+            Files.delete(inTheWay)
+            Files.delete(ZenFile.path)
+        }
+        assertFalse(zen.isOn)
+
+        enter()
+        assertEquals(everythingHidden, bars)
+    }
+
+    fun `test a record that can't be read counts as everything showing`() {
+        val before = bars
+        enter()
+        Files.write(ZenFile.path, byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x80.toByte()))
+
+        killAndRestart()
+        assertTrue(zen.isOn)
+        leave()
+
+        assertEquals(before, bars)
+    }
+
+    private fun withErrorsLogged(onError: () -> Unit, action: () -> Unit) =
+        LoggedErrorProcessor.executeWith<Throwable>(object : LoggedErrorProcessor() {
+            override fun processError(category: String, message: String, details: Array<out String>, t: Throwable?): Set<Action> {
+                onError()
+                return Action.NONE
+            }
+        }) { action() }
+
+    fun `test the plugin going while zen mode is being switched leaves no record`() {
+        val before = bars
+        enter()
+        zen.set(false)
+        unloadPlugin()
+        assertFalse("on the way out", Files.exists(ZenFile.path))
+        giveItTime()
+
+        enterHalfway()
+        unloadPlugin()
+        assertFalse("on the way in", Files.exists(ZenFile.path))
+        giveItTime()
+        assertFalse(Files.exists(ZenFile.path))
+        assertFalse(zen.isOn)
+        assertEquals(before, bars)
+    }
+
+    fun `test the plugin going before any project has opened puts the bars back`() {
+        val before = bars
+        enter()
+
+        killAndRestartAtOnce()
+        unloadPlugin()
+        assertEquals(before, bars)
+        assertFalse(Files.exists(ZenFile.path))
+
+        awaitResumed()
+        settle()
+        assertFalse(zen.isOn)
+        assertEquals(before, bars)
+    }
+
+    fun `test the plugin switched off with a restart puts everything back`() {
+        val before = bars
+        enter()
+        val id = PluginId.getId("dev.toolbelt.ide")
+        PluginManagerCore.disablePlugin(id)
+        try {
+            ZenExitListener().appClosing()
+        } finally {
+            PluginManagerCore.enablePlugin(id)
+        }
+
+        assertEquals(before, bars)
+        assertFalse(Files.exists(ZenFile.path))
+    }
+
+    fun `test the listeners for the plugin going are registered`() {
+        val declared = (PluginManagerCore.getPlugin(PluginId.getId("dev.toolbelt.ide")) as IdeaPluginDescriptorImpl)
+            .appContainerDescriptor.listeners.map { it.listenerClassName }
+
+        assertContainsElements(declared, ZenUnloadListener::class.java.name, ZenExitListener::class.java.name)
+    }
+
+    private fun unloadPlugin() =
+        ZenUnloadListener().beforePluginUnload(PluginManagerCore.getPlugin(PluginId.getId("dev.toolbelt.ide"))!!, false)
+
+    fun `test the settings are on disk before the record goes`() {
+        runInAllowSaveMode(true) {
+            enter()
+            ApplicationManager.getApplication().saveSettings()
+            assertTrue("HIDE_TOOL_STRIPES" in savedSettings())
+            leave()
+            assertFalse("HIDE_TOOL_STRIPES" in savedSettings())
+
+            enter()
+            ApplicationManager.getApplication().saveSettings()
+            assertTrue("HIDE_TOOL_STRIPES" in savedSettings())
+            unloadPlugin()
+            assertFalse("HIDE_TOOL_STRIPES" in savedSettings())
+        }
+    }
+
+    private fun savedSettings(): String =
+        PathManager.getConfigDir().resolve("options/ui.lnf.xml").let { if (Files.exists(it)) Files.readString(it) else "" }
+
+    fun `test a tool window that isn't there yet when zen mode ends comes back when it is`() {
+        val commit = toolWindow("Commit", LEFT)
+        toolWindow("Gradle", RIGHT)
+        enter()
+        // As while a project opens.
+        commit.isAvailable = false
+        @Suppress("DEPRECATION")
+        manager.unregisterToolWindow("Gradle")
+        leave()
+
+        commit.isAvailable = true
+        settle()
+        assertEquals(setOf("Commit"), visible())
+        toolWindow("Gradle", RIGHT, visible = false)
+        assertTrue("registered as showing", manager.getLayout().getInfo("Gradle")!!.isVisible)
+    }
+
+    fun `test an undocked tool window`() {
+        toolWindow("Project", LEFT, visible = false).apply {
+            setType(ToolWindowType.SLIDING, null)
+            show()
+        }
+        enter()
+        assertEmpty(visible())
+        leave()
+        assertEquals(setOf("Project"), visible())
+    }
+
+    fun `test one that lost its place for good doesn't turn up later`() {
+        toolWindow("Project", LEFT)
+        toolWindow("Commit", LEFT, visible = false)
+        enter()
+        manager.getToolWindow("Commit")!!.activate(null)
+        settle()
+        leave()
+
+        manager.getToolWindow("Commit")!!.hide()
+        projectOpens()
+        assertEmpty(visible())
+    }
+
+    fun `test an editor that gets its width back shows the start of the line again`() {
+        myFixture.configureByText("a.txt", "x".repeat(300))
+        val editor = myFixture.editor
+        val toolWindows = project.getService(ZenToolWindows::class.java)
+        fun offsetAfter(caret: Int, oldWidth: Int): Int {
+            editor.caretModel.moveToOffset(caret)
+            editor.scrollingModel.scrollHorizontally(50)
+            toolWindows.scrollBack(editor, oldWidth)
+            return editor.scrollingModel.horizontalScrollOffset
+        }
+        EditorTestUtil.setEditorVisibleSize(editor, 100, 10)
+        val width = editor.scrollingModel.visibleArea.width
+
+        assertEquals(0, offsetAfter(caret = 20, oldWidth = width / 2))
+        assertEquals("not if that hides the caret", 50, offsetAfter(caret = 250, oldWidth = width / 2))
+        assertEquals("not if it is no wider", 50, offsetAfter(caret = 20, oldWidth = width))
     }
 
     fun `test a bar you bring back yourself stays`() {

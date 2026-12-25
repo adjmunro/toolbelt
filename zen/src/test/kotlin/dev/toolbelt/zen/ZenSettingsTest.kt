@@ -25,9 +25,15 @@ class ZenSettingsTest : ZenTestCase() {
             val boxes = UIUtil.findComponentsOfType(panel, JCheckBox::class.java)
             assertEquals(listOf(true, false, false), boxes.map { it.isSelected })
 
-            boxes.forEach { it.isSelected = !it.isSelected }
+            // One at a time, so two that are swapped can't go unnoticed.
+            boxes[0].isSelected = false
             page.apply()
-
+            assertEquals(ZenSettings.Data(doubleEscape = false), settings.state)
+            boxes[1].isSelected = true
+            page.apply()
+            assertEquals(ZenSettings.Data(doubleEscape = false, revealBars = true), settings.state)
+            boxes[2].isSelected = true
+            page.apply()
             assertEquals(ZenSettings.Data(doubleEscape = false, revealBars = true, hideTabs = true), settings.state)
         } finally {
             page.disposeUIResources()
@@ -75,7 +81,9 @@ class ZenSettingsTest : ZenTestCase() {
     fun `test both are gone when the feature is off`() {
         ToolbeltSettings.getInstance().setEnabled(ZenFeature.id, false)
 
-        assertFalse(updated(menuItem("dev.toolbelt.zen.Toggle")).presentation.isEnabledAndVisible)
+        val toggle = updated(menuItem("dev.toolbelt.zen.Toggle")).presentation
+        assertFalse(toggle.isVisible)
+        assertFalse(toggle.isEnabled)
         assertFalse(updated(menuItem("dev.toolbelt.zen.Reveal")).presentation.isEnabledAndVisible)
     }
 

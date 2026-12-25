@@ -1,5 +1,6 @@
 package dev.toolbelt.zen
 
+import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
 import com.intellij.openapi.wm.ToolWindowAnchor.LEFT
 import com.intellij.openapi.wm.ToolWindowAnchor.RIGHT
@@ -50,6 +51,64 @@ class RevealTest : ZenTestCase() {
         doubleEscape()
         settle()
         killAndRestart()
+        assertEmpty(visible())
+    }
+
+    fun `test double Esc still toggles once in the second round of zen mode`() {
+        toolWindow("Project", LEFT)
+        enter()
+        leave()
+        enter()
+
+        doubleEscape()
+        settle()
+        assertEquals(setOf("Project"), visible())
+    }
+
+    fun `test showing them leaves the focus alone`() {
+        toolWindow("Project", LEFT)
+        enter()
+        doubleEscape()
+        settle()
+        assertFalse("the IDE's own sign that it gets the focus", manager.getLayout().getInfo("Project")!!.isActiveOnStart)
+    }
+
+    fun `test a bar that was off before stays off, whichever it is`() {
+        settings.change { it.copy(revealBars = true) }
+        val all = bars
+        for (before in listOf(all.copy(toolbar = false), all.copy(navigationBar = false), all.copy(statusBar = false), all.copy(buttonStrips = false))) {
+            setBars(before)
+            enter()
+            doubleEscape()
+            settle()
+            assertEquals(before, bars)
+            leave()
+        }
+    }
+
+    fun `test one that goes away for a while`() {
+        val run = toolWindow("Run", BOTTOM)
+        enter()
+        run.isAvailable = false
+        repeat(2) {
+            doubleEscape()
+            settle()
+        }
+        run.isAvailable = true
+        settle()
+
+        doubleEscape()
+        settle()
+        assertEquals(setOf("Run"), visible())
+    }
+
+    fun `test hiding one brings nothing back, even if the IDE is set to`() {
+        Registry.get("ide.enable.toolwindow.stack").setValue(true, testRootDisposable)
+        toolWindow("Project", LEFT)
+        toolWindow("Commit", LEFT, visible = false).activate(null)
+        assertEquals(setOf("Commit"), visible())
+
+        enter()
         assertEmpty(visible())
     }
 

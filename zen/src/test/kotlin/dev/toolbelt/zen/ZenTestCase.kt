@@ -16,6 +16,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.toolWindow.ToolWindowPane
+import com.intellij.util.ui.UIUtil
 import dev.toolbelt.core.ToolbeltSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,11 +87,25 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         waitFor("the tool window manager") { done.isCompleted }
     }
 
-    private fun startIde() {
+    /** Kills the IDE and starts it again, without waiting for zen mode to find out where it was. */
+    protected fun killAndRestartAtOnce() {
+        Disposer.dispose(session)
+        newSession()
+    }
+
+    private fun newSession() {
         session = Disposer.newDisposable()
         zen = ZenMode(scope)
         Disposer.register(session, zen)
         ApplicationManager.getApplication().replaceService(ZenMode::class.java, zen, session)
+    }
+
+    private fun startIde() {
+        newSession()
+        awaitResumed()
+    }
+
+    protected fun awaitResumed() {
         val resumed = scope.launch { zen.awaitResumed() }
         waitFor("zen mode to find out where it was") { resumed.isCompleted }
     }
@@ -114,6 +129,30 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         zen.set(true)
         waitFor("zen mode to start") { zen.isOn }
         settle()
+    }
+
+    /** Stops when the record is on disk and nothing is hidden yet. */
+    protected fun enterHalfway() {
+        zen.set(true)
+        val deadline = System.nanoTime() + 20_000_000_000
+        while (!Files.exists(ZenFile.path)) {
+            assertTrue("No record", System.nanoTime() < deadline)
+            UIUtil.dispatchAllInvocationEvents()
+            Thread.sleep(1)
+        }
+        assertFalse(zen.isOn)
+    }
+
+    /** As the View menu does it. */
+    protected fun userChanges(change: UISettings.() -> Unit) {
+        UISettings.getInstance().change()
+        UISettings.getInstance().fireUISettingsChanged()
+    }
+
+    /** Long enough for a request that should come to nothing. */
+    protected fun giveItTime() = repeat(50) {
+        settle()
+        Thread.sleep(2)
     }
 
     protected fun leave() {
