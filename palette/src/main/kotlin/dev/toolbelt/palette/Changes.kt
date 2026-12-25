@@ -126,6 +126,18 @@ internal fun PaletteState.shown(cargo: Cargo): List<String> = when (cargo) {
     is Cargo.Whole -> palette(cargo.palette)?.front?.let { shown(Cargo.Tab(it.id)) }.orEmpty()
 }
 
+internal fun PaletteState.contents(cargo: Cargo): List<String> = when (cargo) {
+    is Cargo.ToolWindow -> listOf(cargo.id)
+    is Cargo.Tab -> tab(cargo.id)?.root.cells.map { it.id }
+    is Cargo.Whole -> palette(cargo.palette)?.tabs.orEmpty().flatMap { it.root.cells }.map { it.id }
+}
+
+/** Whether it is a tab with more than one tool window. Then the main window has no single place for it. */
+internal fun PaletteState.isSeveral(cargo: Cargo): Boolean = cargo is Cargo.Tab && contents(cargo).size > 1
+
+/** A new place in the main window, last on that side. Docked, even if it had a window of its own before. */
+internal fun Home.dockedAt(side: Side, split: Boolean): Home = Home().let { copy(pane = it.pane, side = side, split = split, order = it.order, type = internalType) }
+
 /** Whether nothing would be left behind. Then its palette only has to move. */
 internal fun PaletteState.isAll(cargo: Cargo): Boolean = when (cargo) {
     is Cargo.ToolWindow -> cargo.from != null && isAll(Cargo.Tab(cargo.from)) && tab(cargo.from)?.root.cells.size == 1

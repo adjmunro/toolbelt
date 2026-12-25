@@ -114,8 +114,10 @@ internal fun PaletteState.withoutOldHomes(): PaletteState = copy(homes = homes.f
  *
  * One that no front tab shows waits in its cell, hidden. Opened from anywhere, it appears there and not in the main
  * window first.
+ *
+ * [guess] says where one goes home to that has no home on record.
  */
-internal fun PaletteState.wanted(now: Map<String, Place>): Map<String, Place> = buildMap {
+internal fun PaletteState.wanted(now: Map<String, Place>, guess: (String) -> Home): Map<String, Place> = buildMap {
     for ((id, place) in now) {
         val tab = cellFor(id)
         val home = home(id)
@@ -125,8 +127,7 @@ internal fun PaletteState.wanted(now: Map<String, Place>): Map<String, Place> = 
             val old = home ?: Home()
             put(id, Place(Home(id, paneOf(tab, id), weight = old.weight, sideWeight = old.sideWeight), shows && place.ready, place.ready))
         } else if (place.inPalette || home != null) {
-            // Without a record, the IDE's own default is the best guess.
-            val back = home ?: Home(id)
+            val back = home ?: guess(id)
             put(id, if (place.floats && place.inPalette) place.copy(home = back.copy(type = place.home.type)) else place.copy(home = back, visible = false))
         }
     }

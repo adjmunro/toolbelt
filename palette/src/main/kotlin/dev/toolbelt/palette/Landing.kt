@@ -18,6 +18,8 @@ internal class Site(
     val content: Rectangle = bounds,
     /** The tool windows on show. */
     val cells: Map<String, Rectangle> = emptyMap(),
+    /** For the main window: what the tool window would take up on that side, or in its old place. */
+    val dockArea: (Side?, Boolean) -> Rectangle = { _, _ -> content },
 ) {
     sealed interface Window {
         data class OfPalette(val id: Int) : Window
@@ -53,15 +55,16 @@ private const val MARK = 80
 
 /**
  * [sites] has the topmost window first, and not the one that is being dragged. [moving] is that window's own rectangle,
- * if a whole window is dragged. [source] is the tool window or front tab that is dragged out of a palette.
+ * if a whole window is dragged. [source] is the tool window or front tab that is dragged out of a palette. With [several]
+ * tool windows, the main window can only send each back to its old place.
  */
-internal fun land(pointer: Point, sites: List<Site>, moving: Rectangle? = null, source: Source? = null): Outcome {
+internal fun land(pointer: Point, sites: List<Site>, moving: Rectangle? = null, source: Source? = null, several: Boolean = false): Outcome {
     for (site in sites) {
         if (!site.bounds.contains(pointer)) continue
         if (site.window is Site.Window.Main) {
-            // A window can just as well be meant to lie on top of the main one.
-            if (moving != null) break
-            return Outcome.Lands(dock(pointer, site))
+            // A window can just as well be meant to lie on top of the main one. And the toolbar and the status bar take nothing.
+            if (moving != null || !site.content.contains(pointer)) break
+            return Outcome.Lands(dock(pointer, site, several))
         }
         return inside(pointer, site, source?.takeIf { it.window == site.window })
     }
@@ -90,19 +93,17 @@ private fun inside(pointer: Point, site: Site, source: Source?): Outcome {
 }
 
 /** The main window has the places that the IDE offers there. In the middle, a tool window goes to its old one. */
-private fun dock(pointer: Point, site: Site): Landing {
-    val at = site.content
-    val x = (pointer.x - at.x).toDouble() / at.width
-    val y = (pointer.y - at.y).toDouble() / at.height
+private fun dock(pointer: Point, site: Site, several: Boolean): Landing {
+    fun at(side: Side?, split: Boolean) = Landing(site.window, Spot.Dock(side, split), if (several) site.content else site.dockArea(side, split))
+    val x = (pointer.x - site.content.x).toDouble() / site.content.width
+    val y = (pointer.y - site.content.y).toDouble() / site.content.height
     val (side, distance) = listOf(Side.LEFT to x, Side.RIGHT to 1 - x, Side.BOTTOM to 1 - y).minBy { it.second }
-    if (distance >= EDGE) return Landing(site.window, Spot.Dock(null, false), at)
-    val second = if (side == Side.BOTTOM) x > 0.5 else y > 0.5
-    val half = at.part(side, EDGE.toFloat()).part(if (side == Side.BOTTOM) (if (second) Side.RIGHT else Side.LEFT) else (if (second) Side.BOTTOM else Side.TOP), 0.5f)
-    return Landing(site.window, Spot.Dock(side, second), half)
+    return if (several || distance >= EDGE) at(null, false) else at(side, split = if (side == Side.BOTTOM) x > 0.5 else y > 0.5)
 }
 
 /** Edge against edge. They have to be close, and next to each other for at least half of the shorter one. */
-private fun against(moving: Rectangle, sites: List<Site>): Landing? = sites.filter { it.window !is Site.Window.Main }.firstNotNullOfOrNull { site ->
+private fun against(moving: Rectangle, sites: List<Site>): Landing? = sites.withIndex().firstNotNullOfOrNull { (index, site) ->
+    if (site.window is Site.Window.Main) return@firstNotNullOfOrNull null
     val at = site.bounds
     val tall = min(at.y + at.height, moving.y + moving.height) - max(at.y, moving.y)
     val wide = min(at.x + at.width, moving.x + moving.width) - max(at.x, moving.x)
@@ -116,6 +117,9 @@ private fun against(moving: Rectangle, sites: List<Site>): Landing? = sites.filt
     )
     val (side, gap) = gaps.minByOrNull { it.second } ?: return@firstNotNullOfOrNull null
     if (gap > REACH) return@firstNotNullOfOrNull null
+    // Behind another window, the user can't see that there is an edge.
+    val edge = at.edgeNextTo(side, moving)
+    if (sites.take(index).any { it.bounds.contains(edge) }) return@firstNotNullOfOrNull null
     // The two become one window as large as both.
     val joined = Rectangle(at)
     if (side.isVertical) joined.height += moving.height else joined.width += moving.width
@@ -125,7 +129,19 @@ private fun against(moving: Rectangle, sites: List<Site>): Landing? = sites.filt
     Landing(site.window, Spot.Beside(side, null, share), at.part(side, EDGE.toFloat()), joined)
 }
 
-private fun Rectangle.part(side: Side, share: Float): Rectangle {
+/** The middle of the stretch where [other] lies along [side], just inside. */
+private fun Rectangle.edgeNextTo(side: Side, other: Rectangle): Point {
+    val x = (max(x, other.x) + min(x + width, other.x + other.width)) / 2
+    val y = (max(y, other.y) + min(y + height, other.y + other.height)) / 2
+    return when (side) {
+        Side.LEFT -> Point(this.x, y)
+        Side.RIGHT -> Point(this.x + width - 1, y)
+        Side.TOP -> Point(x, this.y)
+        Side.BOTTOM -> Point(x, this.y + height - 1)
+    }
+}
+
+internal fun Rectangle.part(side: Side, share: Float): Rectangle {
     val w = (width * share).toInt()
     val h = (height * share).toInt()
     return when (side) {

@@ -4,7 +4,7 @@ import junit.framework.TestCase
 import java.awt.Point
 import java.awt.Rectangle
 
-/** A palette at 1000,100 of 600 by 440 with a strip of 40 and two tool windows side by side, and the main window at 0,0. */
+/** A palette at 1000,100 of 600 by 440 with a strip of 40 and two tool windows side by side, and the main window at 0,0 with a toolbar and a status bar. */
 class LandingTest : TestCase() {
     private val window = Site.Window.OfPalette(1)
     private val left = Rectangle(1000, 140, 300, 400)
@@ -13,7 +13,7 @@ class LandingTest : TestCase() {
         window, Rectangle(1000, 100, 600, 440), Rectangle(1000, 100, 600, 40),
         listOf(Rectangle(1080, 104, 100, 32), Rectangle(1184, 104, 100, 32)), Rectangle(1000, 140, 600, 400), mapOf("a" to left, "b" to right),
     )
-    private val main = Site(Site.Window.Main, Rectangle(0, 0, 900, 800))
+    private val main = Site(Site.Window.Main, Rectangle(0, 0, 900, 900), content = Rectangle(0, 40, 900, 800), dockArea = { side, split -> Rectangle(side?.ordinal ?: 9, if (split) 1 else 0, 5, 5) })
     private val sites = listOf(palette, main)
 
     fun `test the nearest quarter of a tool window is an edge and its middle a tab`() {
@@ -49,12 +49,41 @@ class LandingTest : TestCase() {
     }
 
     fun `test the main window has a dock on three sides, and sends the rest home`() {
-        assertEquals(Spot.Dock(Side.LEFT, false) to Rectangle(0, 0, 225, 400), at(50, 200))
-        assertEquals(Spot.Dock(Side.LEFT, true), at(50, 500).first)
-        assertEquals(Spot.Dock(Side.RIGHT, false), at(880, 200).first)
-        assertEquals(Spot.Dock(Side.BOTTOM, false), at(300, 780).first)
-        assertEquals(Spot.Dock(Side.BOTTOM, true) to Rectangle(450, 600, 450, 200), at(600, 780))
-        assertEquals(Spot.Dock(null, false), at(450, 100).first)
+        fun docked(x: Int, y: Int) = at(x, y).also { (spot, area) ->
+            val dock = spot as Spot.Dock
+            assertEquals("the preview is what the main window says", main.dockArea(dock.side, dock.split), area)
+        }.first
+        assertEquals(Spot.Dock(Side.LEFT, false), docked(50, 200))
+        assertEquals("on the strip of buttons too", Spot.Dock(Side.LEFT, true), docked(0, 500))
+        assertEquals(Spot.Dock(Side.RIGHT, false), docked(880, 200))
+        assertEquals(Spot.Dock(Side.BOTTOM, false), docked(300, 820))
+        assertEquals(Spot.Dock(Side.BOTTOM, true), docked(600, 820))
+        assertEquals(Spot.Dock(null, false), docked(450, 140))
+    }
+
+    fun `test the toolbar and the status bar take nothing`() {
+        assertEquals(Outcome.Free, land(Point(450, 20), sites))
+        assertEquals(Outcome.Free, land(Point(20, 870), sites))
+        val behind = Site(Site.Window.OfPalette(2), Rectangle(0, 0, 900, 900), Rectangle(0, 0, 900, 30))
+        assertEquals("nor does what is behind them", Outcome.Free, land(Point(450, 20), listOf(main, behind)))
+    }
+
+    fun `test several tool windows go back to their old places wherever they are dropped`() {
+        for (at in listOf(Point(50, 200), Point(450, 140), Point(880, 700))) {
+            val landing = (land(at, sites, several = true) as Outcome.Lands).landing
+            assertEquals(Spot.Dock(null, false) to main.content, landing.spot to landing.area)
+        }
+    }
+
+    fun `test a palette behind another window doesn't take part`() {
+        val moving = Rectangle(1605, 150, 300, 400)
+        val at = Point(1700, 160)
+        val over = Site(Site.Window.OfToolWindow("x"), Rectangle(1500, 90, 105, 500))
+        assertTrue(land(at, listOf(palette), moving) is Outcome.Lands)
+        assertEquals("the window in front has that edge", Site.Window.OfToolWindow("x"), (land(at, listOf(over, palette), moving) as Outcome.Lands).landing.window)
+        val across = Site(Site.Window.Main, Rectangle(900, 0, 900, 900), content = Rectangle(900, 40, 900, 800))
+        assertEquals(Outcome.Free, land(at, listOf(across, palette), moving))
+        assertTrue("but it may lie on top of the main window itself", land(at, listOf(palette, across), moving) is Outcome.Lands)
     }
 
     fun `test a whole window can lie on top of the main one`() {

@@ -17,6 +17,8 @@ import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import javax.accessibility.AccessibleContext
 import javax.accessibility.AccessibleRole
+import javax.accessibility.AccessibleState
+import javax.accessibility.AccessibleStateSet
 import javax.swing.JPanel
 
 /** The tabs along the top of a palette. [Dragging] moves them, and the window with them. */
@@ -134,6 +136,7 @@ internal class TabStrip(private val actions: Actions) : JPanel(null) {
                 accessibleContext = object : AccessibleJPanel() {
                     override fun getAccessibleRole(): AccessibleRole = AccessibleRole.PAGE_TAB
                     override fun getAccessibleName(): String = this@Tab.name
+                    override fun getAccessibleStateSet(): AccessibleStateSet = super.getAccessibleStateSet().apply { if (isSelected) add(AccessibleState.SELECTED) }
                 }
             }
             return accessibleContext

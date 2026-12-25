@@ -1,5 +1,6 @@
 package dev.toolbelt.palette
 
+import com.intellij.openapi.wm.ToolWindowType
 import junit.framework.TestCase
 import java.awt.Rectangle
 
@@ -125,6 +126,11 @@ class ChangesTest : TestCase() {
     }
 
     private fun PaletteState.everything() = palettes.flatMap { it.tabs }.flatMap { it.root.cells }.map { it.id }.toSortedSet()
+
+    fun `test docking at an edge gives a tool window a new home`() {
+        val home = Home("a", "dock-window-1", Side.LEFT, true, 3, 0.4f, 0.6f, ToolWindowType.WINDOWED, ToolWindowType.DOCKED, button = false)
+        assertEquals(home.copy(pane = "root", side = Side.BOTTOM, split = false, order = -1, type = ToolWindowType.DOCKED), home.dockedAt(Side.BOTTOM, false))
+    }
 
     // The rest
 

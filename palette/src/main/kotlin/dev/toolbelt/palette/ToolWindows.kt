@@ -1,11 +1,21 @@
 package dev.toolbelt.palette
 
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.wm.ToolWindowAnchor
+import com.intellij.openapi.wm.ToolWindowEP
+import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
 import com.intellij.openapi.wm.WindowInfo
+import com.intellij.openapi.wm.impl.DesktopLayout
 import com.intellij.openapi.wm.impl.ToolWindowImpl
 import com.intellij.openapi.wm.impl.ToolWindowManagerImpl
+import com.intellij.openapi.wm.impl.WindowInfoImpl
 import com.intellij.openapi.wm.safeToolWindowPaneId
+import com.intellij.toolWindow.ToolWindowDefaultLayoutManager
+import com.intellij.toolWindow.ToolWindowPane
+import com.intellij.ui.ExperimentalUI
+import java.awt.Rectangle
+import javax.swing.JComponent
 
 /**
  * Reads and changes where the IDE has its tool windows. EDT only.
@@ -90,16 +100,88 @@ internal class ToolWindows(private val manager: ToolWindowManagerImpl) {
             manager.showToolWindow(id)
         } else if (home.button && target.ready && !target.inPalette) {
             // Only a change of place makes a button, so give the IDE one to do.
+            val others = neighbours(id, pane, home.side)
             info.order = order + 1
             manager.setVisibleOnLargeStripe(id, true)
             manager.setToolWindowAnchor(id, home.side.anchor, order)
+            // That moves up everything from there on, even if the place was free. The next one to come home would then find
+            // its own place taken by one that belongs after it.
+            if (others.none { it.value == order }) for ((other, itsOrder) in others) {
+                val moved = manager.getLayout().getInfo(other)?.takeIf { it.order != itsOrder } ?: continue
+                moved.order = itsOrder
+                if (manager.isToolWindowRegistered(other)) manager.setVisibleOnLargeStripe(other, moved.isShowStripeButton)
+            }
         } else {
             manager.setVisibleOnLargeStripe(id, home.button)
         }
     }
 
-    private fun nextOrder(pane: String, side: Side): Int =
-        manager.getLayout().getInfos().values.filter { it.safeToolWindowPaneId == pane && it.anchor == side.anchor }.maxOfOrNull { it.order + 1 } ?: 0
+    private fun nextOrder(pane: String, side: Side): Int = neighbours(null, pane, side).values.maxOfOrNull { it + 1 } ?: 0
+
+    /** The others on that side, with their places in the row of buttons. */
+    private fun neighbours(id: String?, pane: String, side: Side): Map<String, Int> = manager.getLayout().getInfos()
+        .filter { (other, info) -> other != id && info.safeToolWindowPaneId == pane && info.anchor == side.anchor }.mapValues { it.value.order }
+
+    /**
+     * Where a tool window goes that is in a palette nobody knows. A layout that was saved while a palette was open says so in
+     * every project it is used in. The cells of a palette are all on the left, so its place there means nothing.
+     */
+    fun defaultHome(id: String): Home {
+        val info = ToolWindowDefaultLayoutManager.getInstance().getFactoryDefaultLayoutCopy().getInfo(id)
+        if (info != null) return Home(id, side = info.anchor.side, split = info.isSplit, order = info.order, button = info.isShowStripeButton)
+        val registered = ToolWindowEP.EP_NAME.extensionList.firstOrNull { it.id == id } ?: return Home(id)
+        return Home(id, side = registered.anchor?.let(ToolWindowAnchor::fromText)?.side ?: Side.LEFT, split = registered.side || registered.secondary)
+    }
+
+    // The main window, for the preview
+
+    private val mainPane: ToolWindowPane get() = manager.getToolWindowPane(WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID)
+
+    /** The editor, the tool windows around it and the strips of buttons, but not the toolbar or the status bar. */
+    val dockBounds: Rectangle get() = ((mainPane.parent as? JComponent) ?: mainPane).boundsOnScreen()
+
+    /** What [home] would take up in the main window, or everything between the strips if it isn't docked there. */
+    fun dockArea(home: Home): Rectangle {
+        val pane = mainPane
+        val all = pane.boundsOnScreen()
+        if (home.type != ToolWindowType.DOCKED || home.pane != WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID) return all
+        fun shown(side: Side) = manager.toolWindowIdSet.mapNotNull(::toolWindow)
+            .filter { it.isVisible && it.type == ToolWindowType.DOCKED && it.anchor == side.anchor && manager.getToolWindowPane(it) === pane }
+
+        fun sizeOf(side: Side) = shown(side).firstOrNull()?.let(pane::getComponentSize)
+        val area = Rectangle(all)
+        val whole = pane.rootPane.size
+        // One that shares its side with another takes over the size that this side has.
+        val sharing = shown(home.side).firstOrNull { it.isSplitMode != home.split }
+        val now = if (sharing == null) null else sizeOf(home.side)
+        val wide = UISettings.getInstance().wideScreenSupport
+        if (home.side.isVertical) {
+            area.height = now?.height ?: (whole.height * weightOf(home)).toInt()
+            if (home.side == Side.BOTTOM) area.y = all.y + all.height - area.height
+            if (wide) {
+                val left = sizeOf(Side.LEFT)?.width ?: 0
+                area.x += left
+                area.width -= left + (sizeOf(Side.RIGHT)?.width ?: 0)
+            }
+        } else {
+            area.width = now?.width ?: (whole.width * weightOf(home)).toInt()
+            if (home.side == Side.RIGHT) area.x = all.x + all.width - area.width
+            if (!wide) area.height -= sizeOf(Side.BOTTOM)?.height ?: 0
+        }
+        if (sharing == null) return area
+        val other = sharing.windowInfo.sideWeight
+        val first = if (home.split) other / (other + home.sideWeight) else home.sideWeight
+        val part = if (home.side.isVertical) (if (home.split) Side.RIGHT else Side.LEFT) else if (home.split) Side.BOTTOM else Side.TOP
+        return area.part(part, if (home.split) 1 - first else first)
+    }
+
+    /** As the IDE does it when it opens a tool window. */
+    private fun weightOf(home: Home): Float {
+        val settings = UISettings.getInstance()
+        val own = if (ExperimentalUI.isNewUI()) settings.rememberSizeForEachToolWindowNewUI else settings.rememberSizeForEachToolWindowOldUI
+        val weight = if (own) home.weight else manager.getLayout().getUnifiedAnchorWeight(home.side.anchor)
+        return if (weight <= 0 || weight >= 1) WindowInfoImpl.DEFAULT_WEIGHT else weight
+    }
 
     fun toolWindow(id: String): ToolWindowImpl? = manager.getToolWindow(id) as? ToolWindowImpl
 
@@ -113,7 +195,13 @@ internal class ToolWindows(private val manager: ToolWindowManagerImpl) {
     fun wantsFocus(id: String): Boolean = manager.getLayout().getInfo(id)?.isActiveOnStart == true
 
     /** What "Hide All Tool Windows" will bring back when it is used again. Null if it isn't in effect. */
-    val hiddenByHideAll: Any? get() = manager.layoutToRestoreLater
+    val hiddenByHideAll: DesktopLayout? get() = manager.layoutToRestoreLater
+
+    /** Does what the action would have done, had it not found the tool windows of a palette still to hide. */
+    fun undoHideAll(layout: DesktopLayout) {
+        manager.setLayout(layout.copy())
+        manager.layoutToRestoreLater = null
+    }
 }
 
 private val ToolWindowAnchor.side: Side

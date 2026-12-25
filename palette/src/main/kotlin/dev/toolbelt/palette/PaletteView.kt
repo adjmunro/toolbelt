@@ -76,11 +76,13 @@ internal class PaletteView(private val frame: JFrame, private val manager: ToolW
         for (view in tabs.values) view.isVisible = view === front
         hint.isVisible = front == null
         hint.explain(hasHidden = shown?.root != null)
-        strip.update(palette.tabs.map { it.id to it.label() }, palette.selected)
+        updateStrip(palette)
         revalidate()
         repaint()
         frame.validate()
     }
+
+    fun updateStrip(palette: Palette) = strip.update(palette.tabs.map { it.id to it.label() }, palette.selected)
 
     fun focusHint() {
         hint.requestFocusInWindow()

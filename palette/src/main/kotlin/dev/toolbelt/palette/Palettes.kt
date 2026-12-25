@@ -1,5 +1,6 @@
 package dev.toolbelt.palette
 
+import com.intellij.ide.actions.ActivateToolWindowAction
 import com.intellij.ide.plugins.DynamicPluginListener
 import com.intellij.ide.plugins.IdeaPluginDescriptor
 import com.intellij.notification.NotificationGroupManager
@@ -8,6 +9,7 @@ import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.ModalityState
 import com.intellij.openapi.components.Service
@@ -24,9 +26,12 @@ import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener.ToolWindowManagerEventType
 import com.intellij.openapi.wm.impl.ToolWindowManagerImpl
 import com.intellij.util.ui.UIUtil
+import com.intellij.openapi.wm.impl.DesktopLayout
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.annotations.TestOnly
 import java.awt.Component
 import java.awt.Rectangle
+import java.beans.PropertyChangeListener
 import javax.swing.JFrame
 
 /**
@@ -52,7 +57,12 @@ internal class Palettes(private val project: Project) : Disposable {
 
     /** Kept while the project is open, for a tool window that an old layout puts back in a palette that has closed. */
     private val formerHomes = HashMap<String, Home>()
-    private var hiddenByHideAll: Any? = null
+    private var hiddenByHideAll: DesktopLayout? = null
+
+    private val titles = HashMap<String, Presentation>()
+    private val titleListener = PropertyChangeListener { event ->
+        if (event.propertyName == Presentation.PROP_TEXT) for ((id, open) in windows) state.palette(id)?.let(open.view::updateStrip)
+    }
 
     private var arranging = false
     private var syncPending = false
@@ -61,10 +71,20 @@ internal class Palettes(private val project: Project) : Disposable {
     /** Between "about to save and close the project" and its end. */
     private var packed = false
 
+    /** A later IDE doesn't have what this needs. Nothing is tried again until the feature is switched off and on. */
+    private var broken = false
+
     val dragging = Dragging(this)
 
     @TestOnly
     var factory: PaletteWindow.Factory = FramePaletteWindow
+
+    /** A test has a project to itself. */
+    @TestOnly
+    fun forget() {
+        formerHomes.clear()
+        before = emptyMap()
+    }
 
     var state: PaletteState
         get() = store.state
@@ -78,18 +98,17 @@ internal class Palettes(private val project: Project) : Disposable {
         PaletteFeature.onToggle(this) { enabled ->
             UIUtil.invokeLaterIfNeeded {
                 if (project.isDisposed) return@invokeLaterIfNeeded
-                if (enabled) restore() else putAway()
+                if (enabled) restore() else guarded { putAway() }
+                broken = broken && enabled
             }
         }
         val app = ApplicationManager.getApplication().messageBus.connect(this)
         app.subscribe(DynamicPluginListener.TOPIC, object : DynamicPluginListener {
-            override fun beforePluginUnload(pluginDescriptor: IdeaPluginDescriptor, isUpdate: Boolean) {
-                if (pluginDescriptor.pluginClassLoader === Palettes::class.java.classLoader) putAway()
-            }
+            override fun beforePluginUnload(pluginDescriptor: IdeaPluginDescriptor, isUpdate: Boolean) = beforeUnload(pluginDescriptor)
         })
         app.subscribe(ProjectCloseListener.TOPIC, object : ProjectCloseListener {
             override fun projectClosingBeforeSave(project: Project) {
-                if (project === this@Palettes.project) packUp()
+                if (project === this@Palettes.project) guarded { packUp() }
             }
         })
         project.messageBus.connect(this).subscribe(ToolWindowManagerListener.TOPIC, Listener())
@@ -99,26 +118,30 @@ internal class Palettes(private val project: Project) : Disposable {
     // Opening and closing
 
     /** When the project opens, or the feature is switched on. */
-    fun restore() {
-        if (!PaletteFeature.isEnabled || windows.isNotEmpty()) return
-        state = state.repaired()
-        // After a crash the IDE's layout still says that tool windows are in a palette, and as there is none yet, it has
-        // put them in the main window. They would be left behind there if the palette turned up now.
+    fun restore() = guarded {
+        val tools = tools
+        if (!PaletteFeature.isEnabled || windows.isNotEmpty() || tools == null) return@guarded
+        // The homes on record are for tool windows that are still in a palette, as after a crash. The others may have been
+        // moved since, while palettes were switched off.
+        val places = tools.places()
+        state = state.repaired().let { it.copy(homes = it.homes.filter { home -> places[home.id]?.inPalette == true }) }
+        // Then the IDE's layout says that they are in a palette, and as there is none yet, it has put them in the main
+        // window. They would be left behind there if the palette turned up now.
         sendStraysHome()
-        if (state.open.isNotEmpty()) attempt(focus = false) { it }
+        if (state.open.isNotEmpty()) settle(focus = false)
     }
 
     /** With nothing else to show, a project that never had a palette starts from the last ones used anywhere. */
     fun open() {
         val last = LastPalettes.getInstance().state.palettes
-        attempt { if (it.palettes.isEmpty() && last.isNotEmpty()) PaletteState(last).repaired() else it.withNewPalette() }
+        change { if (it.palettes.isEmpty() && last.isNotEmpty()) PaletteState(last).repaired() else it.withNewPalette() }
         state.recent.firstOrNull()?.let(::focus)
     }
 
     fun reopen(palette: Int) {
         val open = windows[palette]
         if (open != null) return toFront(open.window.frame)
-        attempt { it.update(palette) { p -> p.copy(open = true) }.withUsed(palette) }
+        change { it.update(palette) { p -> p.copy(open = true) }.withUsed(palette) }
         state.palette(palette)?.let(::focus)
     }
 
@@ -126,14 +149,12 @@ internal class Palettes(private val project: Project) : Disposable {
 
     private fun closing(palette: Int) {
         if (palette !in windows) return
-        if (packed || project.isDisposed) {
-            // The project closes, and everything is home already.
-            Disposer.dispose(windows.remove(palette)!!.view)
-            return
-        }
-        rememberBounds()
-        state = state.withClosed(palette)
-        settle()
+        // If the project closes, everything is home already.
+        if (broken || packed || project.isDisposed) Disposer.dispose(windows.remove(palette)!!.view) else close(palette)
+    }
+
+    fun beforeUnload(plugin: IdeaPluginDescriptor) {
+        if (plugin.pluginClassLoader === Palettes::class.java.classLoader) guarded { putAway() }
     }
 
     /** The feature or the plugin goes. What is open comes back with it. */
@@ -154,12 +175,12 @@ internal class Palettes(private val project: Project) : Disposable {
         if (windows.isEmpty()) return
         rememberBounds()
         packed = true
-        arranging { tools?.arrange(state.copy(palettes = emptyList()).wanted(tools?.places().orEmpty())) }
+        tools?.let { arranging { it.arrange(state.copy(palettes = emptyList()).wanted(it.places(), it::defaultHome)) } }
         // Closing can still be called off, if the project can't be saved.
         ApplicationManager.getApplication().invokeLater({
             if (packed) {
                 packed = false
-                settle()
+                guarded { settle() }
             }
         }, ModalityState.nonModal(), project.disposed)
     }
@@ -169,24 +190,42 @@ internal class Palettes(private val project: Project) : Disposable {
         val tools = tools ?: return
         val strays = tools.places().filterValues { it.inPalette }
         if (strays.isEmpty()) return
-        val known = state.homes.ifEmpty { strays.keys.mapNotNull(formerHomes::get) }
-        arranging { tools.arrange(PaletteState(homes = known).wanted(strays)) }
+        val known = strays.keys.mapNotNull { state.home(it) ?: formerHomes[it] }
+        arranging { tools.arrange(PaletteState(homes = known).wanted(strays, tools::defaultHome)) }
     }
 
-    /** All of this rests on internals of the IDE, and a later version may have changed them. */
-    private fun attempt(focus: Boolean = true, update: (PaletteState) -> PaletteState) {
+    /**
+     * For everything that touches the IDE. All of it rests on internals that a later version may have changed, and then it
+     * can't work at all. Any other mistake costs only what was being done.
+     */
+    fun guarded(action: () -> Unit) {
+        if (broken) return
         val old = state
         try {
-            change(focus, update)
-        } catch (e: Throwable) {
-            if (e is ControlFlowException) throw e
-            logger<Palettes>().warn("A palette can't open", e)
+            action()
+        } catch (e: LinkageError) {
+            giveUp(old, e)
+        } catch (e: Exception) {
+            if (e is ControlFlowException || e is CancellationException) throw e
+            state = old
+            runCatching { settle() }
+            logger<Palettes>().error("Something went wrong with the palettes", e)
+        }
+    }
+
+    private fun giveUp(old: PaletteState, error: LinkageError) {
+        broken = true
+        logger<Palettes>().warn("Palettes don't work in this IDE", error)
+        // This can be in the middle of a mouse event, which is no place to move tool windows.
+        ApplicationManager.getApplication().invokeLater({
             runCatching { putAway() }
-            store.save(old.copy(palettes = old.palettes.map { it.copy(open = false) }, homes = emptyList()))
+            for (open in windows.values.toList()) runCatching { open.window.close() }
+            windows.clear()
+            store.save(PaletteState(old.palettes.map { it.copy(open = false) }))
             NotificationGroupManager.getInstance().getNotificationGroup("Toolbelt palettes")
                 .createNotification("Palettes can't open in this version of the IDE", NotificationType.WARNING)
                 .notify(project)
-        }
+        }, ModalityState.nonModal(), project.disposed)
     }
 
     // What the user can do
@@ -219,7 +258,9 @@ internal class Palettes(private val project: Project) : Disposable {
     /** Closing the last one closes the palette, and keeps it to be opened again. */
     fun closeTab(tab: Int) {
         val palette = state.paletteOf(tab) ?: return
-        if (palette.tabs.size == 1) close(palette.id) else change { it.withoutTab(tab) }
+        if (palette.tabs.size == 1) return close(palette.id)
+        change { it.withoutTab(tab) }
+        state.palette(palette.id)?.let(::focusIfActive)
     }
 
     fun rename(tab: Int) {
@@ -240,8 +281,8 @@ internal class Palettes(private val project: Project) : Disposable {
     fun isInPalette(toolWindow: String): Boolean = state.holds(toolWindow)
 
     fun moveIn(toolWindow: String) {
-        attempt { it.withToolWindow(toolWindow) }
-        if (isInPalette(toolWindow)) tools?.activate(toolWindow)
+        change { it.withToolWindow(toolWindow) }
+        if (!broken) tools?.activate(toolWindow)
     }
 
     /** Takes it out of every tab, and shows it where it was. */
@@ -250,14 +291,14 @@ internal class Palettes(private val project: Project) : Disposable {
     /** [bounds] is the place on the screen for the palette that it ends up in, if that changes. */
     fun drop(cargo: Cargo, target: Target, bounds: Rectangle? = null) {
         val moving = state.shown(cargo)
-        if (target is Target.Main && target.side != null) {
+        if (target is Target.Main && target.side != null && !state.isSeveral(cargo)) {
             // It gets a new home, at the end of that side.
-            val home = Home(side = target.side, split = target.split)
-            state = state.copy(homes = state.homes.map { if (it.id in moving) it.copy(side = home.side, split = home.split, order = home.order, pane = home.pane) else it })
+            state = state.copy(homes = state.homes.map { if (it.id in moving) it.dockedAt(target.side, target.split) else it })
         }
         // If it is all its palette has, that one moves.
         val whole = if (state.isAll(cargo)) state.source(cargo) else null
-        attempt { it.drop(cargo, target) }
+        change { it.drop(cargo, target) }
+        if (broken) return
         if (target is Target.Main) {
             moving.forEach { tools?.activate(it) }
             return
@@ -286,7 +327,7 @@ internal class Palettes(private val project: Project) : Disposable {
 
     // Keeping up
 
-    private fun change(focus: Boolean = true, update: (PaletteState) -> PaletteState) {
+    private fun change(focus: Boolean = true, update: (PaletteState) -> PaletteState) = guarded {
         rememberBounds()
         state = update(state)
         settle(focus)
@@ -312,7 +353,7 @@ internal class Palettes(private val project: Project) : Disposable {
 
         val losing = windows.flatMapTo(mutableSetOf()) { (id, open) -> open.view.losing(state.palette(id)?.takeIf { it.open }) }
         arranging {
-            tools.arrange(state.wanted(now), losing) {
+            tools.arrange(state.wanted(now, tools::defaultHome), losing) {
                 for ((id, open) in windows) open.view.removeOutdated(state.palette(id)?.takeIf { it.open })
                 for (palette in open) windows.getValue(palette.id).view.update(palette, state::cellFor)
             }
@@ -324,6 +365,16 @@ internal class Palettes(private val project: Project) : Disposable {
         }
         state = state.withoutOldHomes()
         before = tools.places()
+        watchTitles(open.flatMap { palette -> palette.tabs.flatMap { it.root.cells } }.mapTo(mutableSetOf()) { it.id })
+    }
+
+    /** Tool windows can be renamed, and unnamed tabs go by them. The IDE only tells the action that opens the tool window. */
+    private fun watchTitles(ids: Set<String>) {
+        for (id in titles.keys - ids) titles.remove(id)?.removePropertyChangeListener(titleListener)
+        for (id in ids - titles.keys) {
+            val action = ActionManager.getInstance().getAction(ActivateToolWindowAction.Manager.getActionIdForToolWindow(id)) ?: continue
+            titles[id] = action.templatePresentation.also { it.addPropertyChangeListener(titleListener) }
+        }
     }
 
     private fun newWindow(palette: Int, manager: ToolWindowManagerImpl): Open {
@@ -341,23 +392,37 @@ internal class Palettes(private val project: Project) : Disposable {
         }
     }
 
-    private fun sync() {
-        val tools = tools ?: return
-        if (packed) return
-        if (windows.isEmpty()) return sendStraysHome()
-        val hidden = tools.hiddenByHideAll
-        val change = when {
-            replaced -> Change.REPLACED
-            hidden != null && hidden !== hiddenByHideAll -> Change.ALL_HIDDEN
-            else -> Change.MOVED
+    private fun sync() = guarded {
+        val tools = tools ?: return@guarded
+        if (packed) return@guarded
+        if (windows.isEmpty()) {
+            replaced = false
+            return@guarded sendStraysHome()
         }
-        hiddenByHideAll = hidden
-        replaced = false
-        val absorbed = state.absorb(before, tools.places(), change)
+        val absorbed = state.absorb(before, tools.places(), whatChanged(tools))
         val wantsFocus = absorbed.opened?.let(tools::wantsFocus) == true
         state = absorbed.state
         settle()
         if (wantsFocus) tools.activate(absorbed.opened!!)
+    }
+
+    private fun whatChanged(tools: ToolWindows): Change {
+        val last = hiddenByHideAll
+        val hidden = tools.hiddenByHideAll
+        val hiddenAgain = hidden != null && hidden !== last
+        hiddenByHideAll = hidden
+        // The action brings everything back once there is nothing left to hide. But it always finds the tool windows in a
+        // palette, so with only those on show it is up to us.
+        if (hiddenAgain && last != null && before.values.none { it.visible && !it.inPalette && !it.floats }) {
+            arranging { tools.undoHideAll(last) }
+            hiddenByHideAll = null
+            replaced = true
+        }
+        return when {
+            replaced -> Change.REPLACED.also { replaced = false }
+            hiddenAgain -> Change.ALL_HIDDEN
+            else -> Change.MOVED
+        }
     }
 
     private fun syncSoon() {
@@ -397,7 +462,15 @@ internal class Palettes(private val project: Project) : Disposable {
     fun paletteIn(frame: Component?): Int? = windows.entries.firstOrNull { it.value.window.frame === frame }?.key
     fun toolWindow(id: String) = tools?.toolWindow(id)
     val toolWindowIds: Set<String> get() = manager?.toolWindowIdSet.orEmpty()
-    val isActive: Boolean get() = PaletteFeature.isEnabled && manager != null && !packed
+    val isActive: Boolean get() = PaletteFeature.isEnabled && manager != null && !packed && !broken
+    val dockBounds: Rectangle? get() = tools?.dockBounds
+
+    /** What the only tool window in [cargo] would take up in the main window, on that side or in its old place. */
+    fun dockArea(cargo: Cargo, side: Side?, split: Boolean): Rectangle {
+        val home = state.contents(cargo).firstOrNull()?.let(state::home) ?: Home()
+        return tools!!.dockArea(if (side == null) home else home.dockedAt(side, split))
+    }
+
     val ideProject: Project get() = project
 
     fun title(toolWindow: String): String = tools?.toolWindow(toolWindow)?.stripeTitle ?: toolWindow
@@ -446,7 +519,8 @@ internal class Palettes(private val project: Project) : Disposable {
 
     override fun dispose() {
         // Unloading the plugin has put them away by now, and closing the project has closed them.
-        if (!project.isDisposed) putAway()
+        if (!project.isDisposed) guarded { putAway() }
+        watchTitles(emptySet())
     }
 
     companion object {

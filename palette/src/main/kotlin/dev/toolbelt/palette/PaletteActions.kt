@@ -12,7 +12,7 @@ import com.intellij.openapi.wm.ToolWindowManager
 
 /** What an action can work with, or null where there is nothing for it to do. */
 private fun palettes(e: AnActionEvent): Palettes? =
-    e.project?.takeIf { !it.isDefault && PaletteFeature.isEnabled }?.let(Palettes::getInstance)
+    e.project?.takeIf { !it.isDefault && PaletteFeature.isEnabled }?.let(Palettes::getInstance)?.takeIf { it.isActive }
 
 internal class NewPaletteAction : DumbAwareAction() {
     override fun getActionUpdateThread(): ActionUpdateThread = ActionUpdateThread.EDT

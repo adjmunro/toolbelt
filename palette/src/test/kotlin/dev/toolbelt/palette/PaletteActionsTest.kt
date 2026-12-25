@@ -11,6 +11,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.Presentation
 import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.keymap.KeymapManager
 
 class PaletteActionsTest : PaletteTestCase() {
     fun `test the actions are in the menus of a tool window and in the menu bar`() {
@@ -70,6 +71,12 @@ class PaletteActionsTest : PaletteTestCase() {
 
         perform("New")
         assertEquals("[*(Project | Terminal)] [*Gradle] [*-]", shown)
+    }
+
+    fun `test no action has a shortcut of its own`() {
+        val ids = ActionManager.getInstance().getActionIdList("Toolbelt.Palette.")
+        assertTrue("$ids", ids.size > 10)
+        assertEquals(emptyList<String>(), ids.filter { KeymapManager.getInstance().activeKeymap.getShortcuts(it).isNotEmpty() })
     }
 
     fun `test there is nothing to see with the feature off`() {

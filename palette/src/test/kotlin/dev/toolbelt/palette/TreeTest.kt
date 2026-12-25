@@ -38,8 +38,13 @@ class TreeTest : TestCase() {
         val tree = tree("((a / b) | c)")!!.withShare(emptyList(), 0.7f).withShare(listOf(0), 0.2f)
         assertEquals(0.7f, tree.share)
         assertEquals(0.2f, tree.parts[0].share)
-        assertEquals("sizes and hiding don't change the arrangement", tree("((a / b) | c)")!!.shape(), tree.withVisible("b", false).shape())
+    }
+
+    fun `test sizes and hiding don't change the arrangement`() {
+        val tree = tree("((a / b) | c)")!!
+        assertEquals(tree.shape(), tree.withShare(listOf(0), 0.2f).withVisible("b", false).shape())
         assertFalse(tree.shape() == tree("((a | b) | c)")!!.shape())
+        assertFalse(tree.shape() == tree("((a / c) | b)")!!.shape())
     }
 
     fun `test a broken tree is repaired`() {

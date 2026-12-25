@@ -1,14 +1,27 @@
 package dev.toolbelt.palette
 
+import com.intellij.ide.plugins.IdeaPluginDescriptor
 import com.intellij.notification.Notification
 import com.intellij.notification.Notifications
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.ui.Splitter
 import com.intellij.openapi.wm.ToolWindowAnchor
 import com.intellij.openapi.wm.ToolWindowType
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener
 import com.intellij.openapi.wm.ex.ToolWindowManagerListener.ToolWindowManagerEventType
+import com.intellij.testFramework.LoggedErrorProcessor
+import com.intellij.ui.components.JBPanelWithEmptyText
+import com.intellij.util.ui.StatusText
 import com.intellij.util.ui.UIUtil
+import java.awt.Component
 import java.awt.Rectangle
+import java.lang.reflect.Proxy
+import javax.swing.JComponent
 
 class PalettesTest : PaletteTestCase() {
     fun `test tool windows share a palette and leave the main window`() {
@@ -100,12 +113,21 @@ class PalettesTest : PaletteTestCase() {
 
         manager.hideToolWindow("Terminal", false)
         flush()
-        assertNull("the text says how to go on", (windows.single().content as PaletteView).front)
+        assertEquals("The tool windows in this tab are hidden", hint().text)
 
         manager.getToolWindow("Project")!!.activate(null)
         flush()
         assertEquals("[*(Project | ~Terminal)]", shown)
         assertEquals("palette", where("Project"))
+    }
+
+    fun `test two hidden ones that share a split give all of it away`() {
+        start(listOf("(Project | (Terminal / Gradle))"))
+        manager.hideToolWindow("Terminal", false)
+        manager.hideToolWindow("Gradle", false)
+        flush()
+        windows.single().layout()
+        assertEquals(600, cellShowing("Project")!!.width)
     }
 
     fun `test removing its button is no different from hiding it`() {
@@ -215,6 +237,15 @@ class PalettesTest : PaletteTestCase() {
         assertEquals("main RIGHT hidden", where("Gradle"))
     }
 
+    fun `test replacing the layout before a palette opens doesn't blind it to the next change`() {
+        manager.setLayout(manager.getLayout().copy().apply { getInfo("Problems")!!.isVisible = true })
+        flush()
+        start(listOf("(Project | Gradle)"))
+        manager.hideToolWindow("Gradle", false)
+        flush()
+        assertEquals("[*(Project | ~Gradle)]", shown)
+    }
+
     fun `test restoring a layout from before leaves the palette alone`() {
         val old = manager.getLayout().copy()
         old.getInfo("Project")!!.anchor = ToolWindowAnchor.RIGHT
@@ -240,21 +271,27 @@ class PalettesTest : PaletteTestCase() {
         assertWhere("Gradle" to "main RIGHT hidden", "Project" to "main LEFT hidden")
     }
 
-    fun `test hiding all tool windows to see more code keeps the palette as it is`() {
+    fun `test hiding all tool windows to see more code keeps the palette, and doing it again brings the others back`() {
         start(listOf("(Project | Gradle)"))
         manager.getToolWindow("Problems")!!.show()
         flush()
 
-        // What the action does. It asks the IDE for the frame that has the focus, and there is none here.
-        val layout = manager.getLayout().copy()
-        listOf("Problems", "Gradle", "Project").forEach { manager.hideToolWindow(it, false) }
-        manager.layoutToRestoreLater = layout
-        flush()
-
+        hideAll()
         assertWhere("Problems" to "main BOTTOM hidden", "Gradle" to "palette", "Project" to "palette")
         manager.hideToolWindow("Gradle", false)
         flush()
         assertEquals("hiding one by hand still works", "[*(Project | ~Gradle)]", shown)
+
+        hideAll()
+        assertWhere("Problems" to "main BOTTOM", "Project" to "palette", "Gradle" to "palette hidden")
+        assertNull("it is over", manager.layoutToRestoreLater)
+
+        hideAll()
+        assertEquals("main BOTTOM hidden", where("Problems"))
+        manager.getToolWindow("Structure")!!.show()
+        flush()
+        hideAll()
+        assertWhere("Structure" to "main LEFT split hidden", "Problems" to "main BOTTOM hidden")
     }
 
     fun `test closing a tab sends back what no other tab has`() {
@@ -321,23 +358,150 @@ class PalettesTest : PaletteTestCase() {
         assertWhere("Gradle" to "main RIGHT hidden", "Project" to "main LEFT hidden", "Terminal" to "main BOTTOM hidden")
     }
 
-    fun `test it says so when this IDE can't open one`() {
+    fun `test it says so once when this IDE lacks something, and lets go of everything`() {
+        val told = listenForNotifications()
+        start(listOf("Gradle"))
+        palettes.factory = PaletteWindow.Factory { _, _ -> throw NoSuchMethodError("moved in 263") }
+
+        palettes.drop(Cargo.ToolWindow("Project"), Target.NewPalette(Bounds(1, 2, 300, 400)))
+        flush()
+        assertEquals(listOf("Palettes can't open in this version of the IDE"), told)
+        assertWhere("Project" to "main LEFT hidden", "Gradle" to "main RIGHT hidden")
+        assertFalse(windows.single().isOpen)
+
+        palettes.moveIn("Project")
+        manager.getToolWindow("Terminal")!!.show()
+        flush()
+        assertWhere("Project" to "main LEFT hidden", "Terminal" to "main BOTTOM")
+        assertEquals("it doesn't try again by itself", 1, told.size)
+    }
+
+    fun `test any other mistake is logged and leaves the open palettes alone`() {
+        val told = listenForNotifications()
+        start(listOf("Gradle"))
+        val factory = palettes.factory
+        palettes.factory = PaletteWindow.Factory { _, _ -> throw IllegalStateException("a bug") }
+        val error = LoggedErrorProcessor.executeAndReturnLoggedError { palettes.open() }
+
+        assertEquals("a bug", error.message)
+        assertEquals("[*Gradle]", shown)
+        assertTrue(windows.single().isOpen)
+        assertEquals("palette", where("Gradle"))
+        assertEquals(emptyList<String>(), told)
+        palettes.factory = factory
+        palettes.moveIn("Project")
+        assertEquals("[*(Gradle | Project)]", shown)
+    }
+
+    private fun listenForNotifications(): List<String> {
         val told = mutableListOf<String>()
         project.messageBus.connect(testRootDisposable).subscribe(Notifications.TOPIC, object : Notifications {
             override fun notify(notification: Notification) {
                 told += notification.content
             }
         })
-        palettes.factory = PaletteWindow.Factory { _, _ -> throw NoSuchMethodError("moved in 263") }
+        return told
+    }
 
-        palettes.moveIn("Project")
+    fun `test the buttons in the main window keep their order when tool windows come home`() {
+        for (id in listOf("A", "B", "C", "D")) register(id, ToolWindowAnchor.RIGHT)
+        val before = listOf("Gradle", "A", "B", "C", "D")
+        assertEquals(before, buttons(ToolWindowAnchor.RIGHT))
+        repeat(3) {
+            palettes.moveIn("Gradle")
+            palettes.moveIn("B")
+            palettes.close(palettes.state.open.single().id)
+            assertEquals("closing", before, buttons(ToolWindowAnchor.RIGHT))
+        }
+
+        listOf("Gradle", "B").forEach(palettes::moveIn)
+        listOf("Gradle", "B").forEach(palettes::moveOut)
         flush()
+        assertEquals("moving back", before, buttons(ToolWindowAnchor.RIGHT))
 
-        assertEquals(listOf("Palettes can't open in this version of the IDE"), told)
-        assertEquals("main LEFT hidden", where("Project"))
+        listOf("Gradle", "B", "D").forEach(palettes::moveIn)
+        project.aboutToSaveAndClose()
+        assertEquals("closing the project", before, buttons(ToolWindowAnchor.RIGHT))
+    }
+
+    fun `test a layout that was saved in another project with a palette open puts each on its usual side`() {
+        val layout = manager.getLayout().copy()
+        for (id in listOf("Terminal", "Gradle")) layout.getInfo(id)!!.apply {
+            toolWindowPaneId = paneOf(7, id)
+            anchor = ToolWindowAnchor.LEFT
+        }
+        manager.setLayout(layout)
+        flush()
+        assertWhere("Terminal" to "main BOTTOM hidden", "Gradle" to "main RIGHT hidden")
+
+        start(listOf("Project"))
+        manager.setLayout(layout.copy())
+        flush()
+        assertWhere("Terminal" to "main BOTTOM hidden", "Gradle" to "main RIGHT hidden", "Project" to "palette")
+    }
+
+    fun `test one moved in the main window while palettes were off goes home to its new place`() {
         toggle(false)
+        val old = palettes(listOf("(Project | Gradle)")).copy(homes = listOf(Home("Gradle", side = Side.RIGHT, order = 0), Home("Project", order = 0)))
+        PaletteStore.getInstance(project).loadState(old)
+        manager.setToolWindowAnchor("Gradle", ToolWindowAnchor.BOTTOM)
         toggle(true)
-        assertEquals("it doesn't try again by itself", 1, told.size)
+        assertEquals("palette", where("Gradle"))
+        palettes.close(1)
+        assertEquals("main BOTTOM hidden", where("Gradle"))
+    }
+
+    fun `test one that had a window of its own docks when it is dropped at an edge`() {
+        manager.getToolWindow("Gradle")!!.setType(ToolWindowType.WINDOWED, null)
+        start(listOf("(Project | Gradle)"))
+        palettes.drop(Cargo.ToolWindow("Gradle", 1), Target.Main(Side.LEFT))
+        flush()
+        assertEquals("main LEFT", where("Gradle"))
+        assertEquals(ToolWindowType.DOCKED, manager.getToolWindow("Gradle")!!.type)
+    }
+
+    fun `test a tab with several tool windows sends each to its old place, wherever it is dropped`() {
+        start(listOf("*(Project | (Gradle / Terminal))", "Problems"))
+        palettes.drop(Cargo.Tab(1), Target.Main(Side.LEFT))
+        flush()
+        assertWhere("Project" to "main LEFT", "Gradle" to "main RIGHT", "Terminal" to "main BOTTOM")
+        assertEquals("[*Problems]", shown)
+    }
+
+    fun `test unloading the plugin sends everything home, and loading it again brings it back`() {
+        start(listOf("(Project | Gradle)"))
+        // Not through the topic. The rest of the IDE would take it seriously, and shut its indexes down.
+        fun plugin(loader: ClassLoader?) = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(IdeaPluginDescriptor::class.java)) { _, method, _ ->
+            loader.takeIf { method.name == "getPluginClassLoader" }
+        } as IdeaPluginDescriptor
+        palettes.beforeUnload(plugin(null))
+        assertEquals("another plugin", "palette", where("Gradle"))
+
+        palettes.beforeUnload(plugin(Palettes::class.java.classLoader))
+        assertWhere("Gradle" to "main RIGHT hidden", "Project" to "main LEFT hidden")
+        assertTrue(windows.none { it.isOpen })
+        assertEquals("[*(Project | Gradle)]", shown)
+
+        palettes.restore()
+        assertWhere("Gradle" to "palette", "Project" to "palette")
+    }
+
+    fun `test after a crash tool windows go home even if no palette opens again`() {
+        start(listOf("(Project | Gradle)"))
+        val saved = palettes.state
+        val layout = manager.getLayout().copy()
+        palettes.close(1)
+        manager.setLayout(layout)
+        PaletteStore.getInstance(project).loadState(saved.copy(palettes = saved.palettes.map { it.copy(open = false) }))
+
+        palettes.restore()
+        assertWhere("Gradle" to "main RIGHT hidden", "Project" to "main LEFT hidden")
+    }
+
+    fun `test an empty tab says how to fill it`() {
+        start(listOf("-"))
+        assertEquals("This tab is empty", hint().text)
+        assertTrue("${hint()}", "Drag a tool window here" in hint().toString() && "Move to Palette" in hint().toString())
     }
 
     fun `test a project without a palette starts from the last ones used`() {
@@ -374,15 +538,11 @@ class PalettesTest : PaletteTestCase() {
         start(listOf("(Project | Gradle)"))
         val cell = cellShowing("Project")
         manager.hideToolWindow("Gradle", false)
-        palettes.moveIn("Terminal")
-        assertNotSame("this one does", cell, cellShowing("Project"))
-
-        val now = cellShowing("Project")
         palettes.addTab(1)
         palettes.select(1)
         manager.getToolWindow("Gradle")!!.show()
         flush()
-        assertSame(now, cellShowing("Project"))
+        assertSame(cell, cellShowing("Project"))
     }
 
     fun `test sizes in a palette don't change those in the main window`() {
@@ -399,6 +559,20 @@ class PalettesTest : PaletteTestCase() {
         assertEquals(0.25f, manager.getLayout().getUnifiedAnchorWeight(ToolWindowAnchor.LEFT))
         palettes.close(1)
         assertEquals(0.2f, manager.getLayout().getInfo("Terminal")!!.weight)
+    }
+
+    /** The text in the middle of the window, if that is what the user sees. */
+    private fun hint(): StatusText = UIUtil.findComponentsOfType(windows.last().content, JBPanelWithEmptyText::class.java)
+        .single { text -> generateSequence<Component>(text) { it.parent }.takeWhile { it !== windows.last().frame }.all { it.isVisible } }.emptyText
+
+    private fun buttons(side: ToolWindowAnchor) = manager.getLayout().getInfos().values
+        .filter { it.anchor == side && it.toolWindowPaneId in listOf(null, "root") }.sortedBy { it.order }.map { it.id }
+
+    /** The IDE's own action. */
+    private fun hideAll() {
+        val action = ActionManager.getInstance().getAction("HideAllWindows")
+        action.actionPerformed(AnActionEvent.createEvent(action, SimpleDataContext.getProjectContext(project), null, ActionPlaces.MAIN_MENU, ActionUiKind.NONE, null))
+        flush()
     }
 
     /** With the order as a rank. The IDE renumbers the buttons it makes room between. */

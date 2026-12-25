@@ -6,6 +6,7 @@ import com.intellij.ui.InplaceButton
 import com.intellij.util.ui.UIUtil
 import java.awt.Component
 import java.awt.event.MouseEvent
+import javax.accessibility.AccessibleState
 
 /** Everything in the strip but dragging, which is in [DraggingTest]. */
 class TabStripTest : PaletteTestCase() {
@@ -23,12 +24,17 @@ class TabStripTest : PaletteTestCase() {
         manager.getToolWindow("Gradle")!!.show()
         flush()
         assertEquals(listOf("Project", "Terminal, Gradle", "New Tab"), names)
+        // The IDE's action for a tool window outlives the test, and only a new name is news to it.
+        val name = "Gradle ${System.nanoTime()}"
+        manager.getToolWindow("Gradle")!!.stripeTitle = name
+        assertEquals(listOf("Project", "Terminal, $name", "New Tab"), names)
     }
 
     fun `test a click selects`() {
         click(strip.tabs[0])
         assertEquals("[*Project, (Terminal | Gradle), -]", shown.replace("~", ""))
         assertEquals(listOf(true, false, false), strip.tabs.map { it.isSelected })
+        assertEquals("for a screen reader", listOf(true, false, false), strip.tabs.map { AccessibleState.SELECTED in it.accessibleContext.accessibleStateSet.toArray() })
     }
 
     fun `test the buttons add and close tabs`() {
