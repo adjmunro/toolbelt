@@ -321,6 +321,10 @@ class ZenModeTest : ZenTestCase() {
         settle()
         assertFalse(bars.statusBar)
 
+        // And back, twice, without an update of our own in between.
+        userChanges { showNavigationBar = false }
+        userChanges { showNavigationBar = true }
+
         leave()
         assertEquals(Bars(toolbar = true, navigationBar = true, statusBar = false, buttonStrips = false, tabs = SwingConstants.TOP), bars)
     }

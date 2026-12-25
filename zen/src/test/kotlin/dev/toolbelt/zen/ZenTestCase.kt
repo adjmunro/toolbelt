@@ -50,6 +50,8 @@ abstract class ZenTestCase : BasePlatformTestCase() {
     internal val settings get() = ZenSettings.getInstance()
 
     override fun setUp() {
+        // A run that was killed may have left one, and then the IDE under test starts in zen mode.
+        ZenFile.path.toFile().deleteRecursively()
         super.setUp()
         before = Bars.current()
         setBars(shownAtFirst)

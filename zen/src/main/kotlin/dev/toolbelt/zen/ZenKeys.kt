@@ -33,9 +33,7 @@ internal class ZenKeys(private val zen: ZenMode) {
     private enum class Place { TOOL_WINDOW, EDITOR, OTHER }
 
     /** An Esc, as things were before the IDE dealt with it. */
-    private class Press(val place: Place, val focus: Component?, val editor: Editor?) {
-        val header = editor?.headerComponent
-    }
+    private class Press(val place: Place, val focus: Component?)
 
     /** The first Esc, or null if there hasn't been one that counts. */
     private var first: Press? = null
@@ -81,35 +79,30 @@ internal class ZenKeys(private val zen: ZenMode) {
             press.place == Place.TOOL_WINDOW -> this.first = press
             // The focus has come from a tool window, so this is the second one, whatever else it does.
             first?.place == Place.TOOL_WINDOW -> zen.toggleRevealed()
-            didSomething(e, press) -> Unit
+            // Hiding a light bulb consumes it too.
+            e.isConsumed && !(press.place == Place.EDITOR && EscapeWithNothingToDo.happened) -> Unit
             // The first one may have closed what had the focus then, such as a diff.
             first != null && first.focus === press.focus -> zen.toggleRevealed()
             else -> this.first = press
         }
     }
 
-    private fun didSomething(e: KeyEvent, press: Press): Boolean {
-        val editor = press.editor ?: return e.isConsumed
-        // Hiding a light bulb consumes it too, and there nearly always is one.
-        return e.isConsumed && !EscapeWithNothingToDo.happened || editor.isDisposed || editor.headerComponent !== press.header
-    }
-
     private fun press(): Press? {
         if (IdeEventQueue.getInstance().isPopupActive || MenuSelectionManager.defaultManager().selectedPath.isNotEmpty()) return null
         val keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager()
         if ((keyboard.focusedWindow as? Dialog)?.isModal == true) return null
-        val focus = keyboard.focusOwner ?: return Press(Place.OTHER, null, null)
+        val focus = keyboard.focusOwner ?: return Press(Place.OTHER, null)
         for (project in ProjectManager.getInstance().openProjects) {
             val manager = ToolWindowManager.getInstance(project)
             for (id in manager.toolWindowIdSet) {
                 val toolWindow = manager.getToolWindow(id) ?: continue
-                if (toolWindow.isVisible && SwingUtilities.isDescendingFrom(focus, toolWindow.component)) return Press(Place.TOOL_WINDOW, focus, null)
+                if (toolWindow.isVisible && SwingUtilities.isDescendingFrom(focus, toolWindow.component)) return Press(Place.TOOL_WINDOW, focus)
             }
         }
         val editor = EditorFactory.getInstance().allEditors.firstOrNull { it.contentComponent === focus }
         // A terminal can also sit in an editor tab.
         if (editor?.editorKind == EditorKind.CONSOLE) return null
-        return Press(if (editor == null) Place.OTHER else Place.EDITOR, focus, editor)
+        return Press(if (editor == null) Place.OTHER else Place.EDITOR, focus)
     }
 
     private companion object {
