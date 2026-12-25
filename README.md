@@ -20,6 +20,8 @@ To try it in a separate IDE with its own settings first:
 ./gradlew runIde
 ```
 
+That IDE keeps its settings in `.intellijPlatform/sandbox`, with one exception. If Google's usage statistics question comes up, the answer goes into your own `~/.android`.
+
 To run every check, which takes a few minutes:
 
 ```zsh
@@ -55,7 +57,7 @@ No action has a keyboard shortcut by default. Search for its name in Keymap to a
 |---|---|---|
 | Rainbow brackets and indent guides | Colours brackets, tags and indent guides by depth. Can fade everything outside the caret's scope | Colours: Editor, Color Scheme |
 | Git blame | Author, date and message at the end of the caret's line and in the status bar. Hold ⌥ to swap between relative and exact dates | Right-click the text |
-| Diff base | Marks files and lines that differ from uncommitted changes, a commit, a branch or the parent branch in a stack | "Switch Diff Base…", or right-click a commit in the Git log |
+| Diff base | Marks the files and lines you changed since the last commit, or since a commit, a branch or the parent branch in a stack. Off until you pick one | "Diff: off" in the status bar, or right-click a commit in the Git log |
 | Version catalogues | Shows what `libs.x` stands for, completes TOML entries, offers newer versions, copies declarations, and runs "Why This Version?" | Gutter icons in the TOML, ⌘-click, context menu |
 | Gradle project paths | Completes, checks and links `project(":x")` | As you type, and ⌘-click |
 | Expect and actual | Lists `expect` declarations and their missing actuals, writes stubs, and copies the list as Markdown | Tool window and gutter icons |

@@ -19,15 +19,16 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-24 | agent: exceptions-dive | `docs/exceptions-deep-dive.md`, design accepted. Fixture probe in scratchpad `probe-gradle` | dive done |
 | 2026-12-25 | agent: catalogs | Branch `worktree-agent-aaaaef530e32545be` (also carries brackets), 76 tests pass, images checked by main | merged |
 | 2026-12-25 | agent: mismatch | Branch `worktree-agent-aa047ba24b1f4f0c3`, 65 tests pass, images checked by main | merged |
-| 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | open |
+| 2026-12-25 | main | To fix in blame: `BlameController.kt:199` priority `Int.MIN_VALUE` overflows when negated, use `Int.MIN_VALUE + 1` | done |
 | 2026-12-25 | agent: expectactual | Branch `worktree-agent-a3a874dafe5d1f0b9`, 54 tests pass, images checked by main. Squash the two WIP commits | merged |
 | 2026-12-25 | agent: exceptions-dive | Branch `worktree-exceptions`, 99 tests pass. On real code: OkHttp 43 warnings, AnkiDroid 178, none looked wrong. Decided: ignore `InterruptedException` by default through the visible ignore list, because every `runBlocking` declares it. To do with its review fixes | merged |
 | 2026-12-25 | agent: review 2 | `diffbase` and `blame`, with test-quality. Diffbase: 3 must-fix, 6 should-fix. Blame: 2 must-fix, 2 should-fix. Probes and trial fixes (`6b417c7`) in worktree `agent-a1535f8320a44b9c7` | done |
 | 2026-12-25 | main | Found why tests hang now and then: Android Studio's Gemini plugin copies skills into `~/.android-studio/skills` at every start, and the new files interrupt a running highlight. Gemini is now off in the test and sandbox IDEs. Its past runs added eight skill folders there, the same ones Adam's own IDE installs, so they stay | done |
 | 2026-12-25 | agent: diffbase | Review findings D1 to D9 and test gaps fixed. 141 tests, plus the reviewer's 20 re-run by main: one fails on purpose, because the write-ahead-log check is one level up | merged |
-| 2026-12-25 | main | All nine modules merged. Full checks, then a sandbox run | running |
+| 2026-12-25 | main | All nine modules merged. `check buildPlugin verifyPlugin` passes: 875 tests, verifier Compatible | done |
+| 2026-12-25 | main | Sandbox run with a small Gradle project and a small multiplatform one, both synced. It found one bug: `exceptions` failed in any file that calls a function such as `listOf` when a library has its sources attached. Fixed, with a test that failed before. The runs after that logged no errors | done |
 | 2026-12-25 | agent: blame | Review findings B1 to B4 and test gaps fixed. 70 tests, plus the reviewer's 9 re-run by main | merged |
-| 2026-12-25 | main | `README.md` drafted. Check it against the last three modules once they are merged | draft |
+| 2026-12-25 | main | `README.md` written and checked against all nine modules | done |
 | 2026-12-25 | agent: review 3 | `catalogs` and `mismatch`, with test-quality. Catalogs: 7 must-fix, mostly what it sends over the network. Mismatch: 3 should-fix. Probes in worktree `agent-a4015e3e819cc0070` | done |
 | 2026-12-25 | agent: catalogs | Review findings C1 to C10 and test gaps fixed, 149 tests. Main read the network code and re-ran the reviewer's probes: three still fail, and all three assert things the new rules changed on purpose | merged |
 | 2026-12-25 | agent: mismatch | Review findings M1 to M3 and test gaps fixed. 82 tests, plus the reviewer's 19 re-run by main | merged |
@@ -36,7 +37,22 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | agent: exceptions | Review findings E1 to E9 fixed, and InterruptedException ignored by default. 129 tests, plus the reviewer's 16 re-run by main. AnkiDroid went from 178 warnings to 170, all InterruptedException | merged |
 | 2026-12-25 | agent: expectactual | Review findings A1 to A7 and test gaps fixed, internal API gone. 77 tests, plus the reviewer's 9 re-run by main | merged |
 | 2026-12-25 | main | Bongo Cat: cancellation rethrown, four tests added, each checked against a planted fault. 38 tests | merged |
-| 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | open |
+| 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | done |
+
+The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
+
+## Still to check by hand
+
+Tests and the scripted sandbox runs can't press keys or click, so nobody has seen these in a real IDE yet.
+
+- **Blame:** holding ⌥, clicking the status bar text, and the update after a commit in a terminal.
+- **Diff base:** the switcher popup, the Git log menu, and the Android project view.
+- **Version catalogues:** choosing a newer version from the gutter icon, and "Why This Version?".
+- **Gradle project paths:** Groovy scripts and composite builds after a sync.
+- **Expect and actual:** the tool window on a real project. With Room, the database constructor should say "optional" before the first build.
+- **Checked exceptions:** how much it warns about in your own apps.
+- **Bongo cat:** all of it, with your own keyboard layout or input method.
+- **The plugin:** installing and removing it without a restart.
 
 ## Order of work
 
