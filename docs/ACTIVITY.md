@@ -41,7 +41,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Adam asked for a zen mode and a combined tool window panel. Checked that the platform allows both, wrote the design, added empty `zen` and `panel` modules | done |
 | 2026-12-25 | agent: zen | Branch `worktree-agent-a9c2868d9bc58d3b5`, 49 tests pass, seen working off screen, pictures checked by main | in review |
 | 2026-12-25 | agent: review 5 | `zen`, with test-quality | running |
-| 2026-12-25 | agent: panel | First version, one window with six fixed slots, on `worktree-agent-af01cbecca2652672` at `83df8a6`. Worked in a real IDE. Adam then asked for several, snapped by mouse, so it is being rebuilt as `palette` with a free split tree | running |
+| 2026-12-25 | agent: palette | First built as one window with six fixed slots (`panel`, `83df8a6`). Adam then asked for several, snapped by mouse, so it was rebuilt as `palette` with a free split tree. Branch `worktree-agent-af01cbecca2652672` at `fd3622b`, 91 tests, seen working off screen, pictures checked by main | in review |
+| 2026-12-25 | agent: review 6 | `palette`, with test-quality | running |
 | 2026-12-25 | main | Adam chose double Esc over caps lock for zen mode, and asked for visual checks that don't take over his screen. `tools/offscreen/run.sh` does that: the IDE ran with no window on screen and his browser stayed in front | done |
 | 2026-12-25 | main | Fixed in `diffbase`: on unload, clearing the editors asked for settings that were already gone, which logged an error. Found by the panel agent. The new test failed before the fix. 142 tests | done |
 | 2026-12-25 | main | Fixed in `brackets`: the same unload error as in `diffbase`, from its caret and scroll listeners. Found by the zen agent. The new test failed before the fix | done |
