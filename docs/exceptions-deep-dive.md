@@ -292,7 +292,7 @@ A light fixture with a real JDK and the `kotlin-stdlib`, `kotlinx-coroutines-cor
 | `listOf(1).map(::parse)` with a throwing `parse` | warning | F9, #28 |
 | `@get:Throws(IllegalStateException::class) val token`, then `token` | none. Warning with "when declared" | F11, #49 |
 | In a declaring function: `list.groupBy { io() }`, `list.forEach loop@{ io() }` | none | F10, F12 |
-| `if (e is IOException) return 0; throw e` and some 45 variations around `io()` | none if `IOException` is ruled out, else warning | rethrow |
+| `if (e is IOException) return 0; throw e` and over 50 variations around `io()` | none if `IOException` is ruled out, else warning | rethrow |
 | `fun Node.walk(action)` that calls itself with `{ n -> action(n) }` | as the calls to `action` decide | recursion |
 | `private fun a() { a(); io() }`, called from `fun b()` | warning in `b` only. None if `b` declares it | F13, recursion |
 | Local `fun inner() = io()`, called inside a `try` | none | inference |
