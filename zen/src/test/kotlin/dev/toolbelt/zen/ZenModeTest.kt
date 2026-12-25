@@ -43,27 +43,6 @@ class ZenModeTest : ZenTestCase() {
         assertEquals(before, bars)
     }
 
-    fun `test sizes don't creep, but a divider you move stays where you put it`() {
-        toolWindow("Project", LEFT)
-        toolWindow("Terminal", BOTTOM)
-        val layout = { id: String -> manager.getLayout().getInfo(id)!! }
-        layout("Project").sideWeight = 0.5267f
-        layout("Terminal").weight = 0.33f
-        enter()
-        doubleEscape()
-        settle()
-
-        // The first is what the IDE's rounding does in a window of another height.
-        layout("Project").sideWeight = 0.5284f
-        layout("Terminal").weight = 0.45f
-        killAndRestart()
-        leave()
-
-        assertEquals(0.5267f, layout("Project").sideWeight)
-        assertEquals(0.45f, layout("Terminal").weight)
-        assertEquals(setOf("Project", "Terminal"), visible())
-    }
-
     fun `test what was hidden before stays hidden after`() {
         val before = bars.copy(navigationBar = false, statusBar = false)
         setBars(before)

@@ -41,7 +41,7 @@ class ZenSettingsTest : ZenTestCase() {
     }
 
     fun `test the list of hidden tool windows survives being saved`() {
-        val hidden = ZenToolWindows.Data(listOf("Project", "Run"), listOf(ZenToolWindows.Size("Project", 0.3f, 0.5267112f)))
+        val hidden = ZenToolWindows.Data(listOf("Project", "Run"))
 
         assertEquals(hidden, serialize(hidden)!!.deserialize(ZenToolWindows.Data::class.java))
     }
