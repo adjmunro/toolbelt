@@ -10,11 +10,14 @@ import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.colors.EditorColorsManager
 import com.intellij.openapi.editor.impl.EditorImpl
+import com.intellij.openapi.extensions.DefaultPluginDescriptor
 import com.intellij.openapi.fileEditor.impl.text.TextEditorProvider
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.ProjectLevelVcsManager
 import com.intellij.openapi.vcs.changes.ChangeListManager
 import com.intellij.openapi.vcs.changes.VcsDirtyScopeManager
 import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.serviceContainer.ComponentManagerImpl
 import git4idea.repo.GitRepositoryManager
 import java.nio.file.Files
 import java.nio.file.Path
@@ -137,6 +140,26 @@ class SessionTest : GitTestCase() {
         } finally {
             switchFeature(true)
         }
+    }
+
+    fun `test unloading the plugin clears the editor without its settings, which are gone by then`() {
+        repo.commit("a", "a.txt", "1\n")
+        repo.write("a.txt", "2\n")
+        register()
+        val editor = open("a.txt")
+        editor.settings.isCaretRowShown = true
+        pick(Base.Uncommitted)
+        assertTrue(decorations(editor) > 0)
+        val application = ApplicationManager.getApplication() as ComponentManagerImpl
+        val settings = DiffBaseSettings.getInstance()
+        application.unregisterService(DiffBaseSettings::class.java)
+        try {
+            // Asking for the settings now fails, as it does in an IDE that is unloading the plugin.
+            Disposer.dispose(service)
+        } finally {
+            application.registerServiceInstance(DiffBaseSettings::class.java, settings, DefaultPluginDescriptor("test"))
+        }
+        assertEquals(0, decorations(editor))
     }
 
     fun `test unsaved edits count, in the editor and in the list`() {

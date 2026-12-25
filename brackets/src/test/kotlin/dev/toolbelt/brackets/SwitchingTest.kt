@@ -7,14 +7,18 @@ import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
+import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.ex.EditorSettingsExternalizable
 import com.intellij.openapi.editor.impl.DocumentMarkupModel
+import com.intellij.openapi.extensions.DefaultPluginDescriptor
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableEP
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.serviceContainer.ComponentManagerImpl
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.util.ui.UIUtil
+import java.awt.Point
 import javax.swing.JCheckBox
 import javax.swing.JSlider
 import javax.swing.JTextField
@@ -51,6 +55,23 @@ class SwitchingTest : BracketsTestCase() {
 
         assertEquals(expected, coloured() to guideLines())
         assertEmpty(platformGuides())
+    }
+
+    fun `test the caret and scrolling don't ask for settings that are gone while the plugin is unloaded`() {
+        open("a.kt", code)
+        change { copy(restrained = true) }
+        myFixture.doHighlighting()
+        val application = ApplicationManager.getApplication() as ComponentManagerImpl
+        val old = settings
+        application.unregisterService(BracketsSettings::class.java)
+        try {
+            // Asking for the settings now fails, as it does in an IDE that is unloading the plugin.
+            myFixture.editor.caretModel.moveToOffset(code.indexOf("x[1]") + 2)
+            assertTrue(faded().isNotEmpty())
+            (myFixture.editor as EditorEx).scrollPane.viewport.viewPosition = Point(0, 10)
+        } finally {
+            application.registerServiceInstance(BracketsSettings::class.java, old, DefaultPluginDescriptor("test"))
+        }
     }
 
     fun `test IDE guides from before come back even without an edit`() {

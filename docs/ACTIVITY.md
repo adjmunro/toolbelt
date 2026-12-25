@@ -4,7 +4,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 
 | When | Who | What | State |
 |---|---|---|---|
-| 2026-11-18 | Adam + Claude | Inventory and feature picks, see `PLUGINS.md` | done |
+| 2026-11-18 | Adam + Claude | Inventory of third-party plugins and feature picks | done |
 | 2026-12-24 | main | `git init`, `docs/DESIGN.md` with the open decisions settled | done |
 | 2026-12-24 | agent: scaffold | Gradle build, `core`, empty feature modules. Main re-ran the full build: 29 tests pass, verifier compatible | done |
 | 2026-12-24 | main | `docs/MODULES.md`, the working rules for feature agents | done |
@@ -39,10 +39,15 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Bongo Cat: cancellation rethrown, four tests added, each checked against a planted fault. 38 tests | merged |
 | 2026-12-25 | main | To fix in `blame`, `catalogs`, `expectactual`: settings are plain `@JvmField val`, which the serialiser skips, so options are lost on restart. Add `@field:OptionTag` and a save-and-load test | done |
 | 2026-12-25 | main | Adam asked for a zen mode and a combined tool window panel. Checked that the platform allows both, wrote the design, added empty `zen` and `panel` modules | done |
-| 2026-12-25 | agent: zen | Build `zen` in its own worktree | running |
-| 2026-12-25 | agent: panel | First version, one window with six fixed slots, on `worktree-agent-af01cbecca2652672` at `83df8a6`. Worked in a real IDE. Adam then asked for several, snapped by mouse, so it is being rebuilt as `palette` with a free split tree | running |
+| 2026-12-25 | agent: zen | Branch `worktree-agent-a9c2868d9bc58d3b5`, 49 tests pass, seen working off screen, pictures checked by main | in review |
+| 2026-12-25 | agent: review 5 | `zen`, with test-quality | running |
+| 2026-12-25 | agent: palette | First built as one window with six fixed slots (`panel`, `83df8a6`). Adam then asked for several, snapped by mouse, so it was rebuilt as `palette` with a free split tree. Branch `worktree-agent-af01cbecca2652672` at `fd3622b`, 91 tests, seen working off screen, pictures checked by main | in review |
+| 2026-12-25 | agent: review 6 | `palette`, with test-quality | running |
 | 2026-12-25 | main | Adam chose double Esc over caps lock for zen mode, and asked for visual checks that don't take over his screen. `tools/offscreen/run.sh` does that: the IDE ran with no window on screen and his browser stayed in front | done |
-| 2026-12-25 | main | To fix in `diffbase`: on unload, `DiffBaseSession.dispose` asks for `DiffBaseSettings` while the class loader is closing, which logs an error. Found by the panel agent | open |
+| 2026-12-25 | main | Fixed in `diffbase`: on unload, clearing the editors asked for settings that were already gone, which logged an error. Found by the panel agent. The new test failed before the fix. 142 tests | done |
+| 2026-12-25 | main | Fixed in `brackets`: the same unload error as in `diffbase`, from its caret and scroll listeners. Found by the zen agent. The new test failed before the fix | done |
+| 2026-12-25 | main | Adam wants the repo under his personal account and the name `nz.adjmunro.toolbelt`. All commits already use the personal identity. To do once `zen` and `palette` are merged: `dev.toolbelt` becomes `nz.adjmunro.toolbelt` everywhere, and the plugin ID becomes `nz.adjmunro.toolbelt`. Settings files keep their names. The plugin isn't installed yet, so nothing has to migrate | open |
+| 2026-12-25 | main | Adam prefers copyleft: GPL-3.0-or-later with a permission for the IDEs, credits in `NOTICE.md`. Compared all our code with every source that was read: nothing copied. To do last, once every branch is merged: take the plugin inventory out of the history | open |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 

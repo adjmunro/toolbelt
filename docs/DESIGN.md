@@ -1,6 +1,6 @@
 # Toolbelt design
 
-One plugin that replaces the third-party plugins in [PLUGINS.md](../PLUGINS.md) with only the features Adam uses. Feature numbers (1.1, 3.4) refer to the numbered list agreed on 2026-11-18. Items marked **decided 2026-12-24** were open and Claude settled them under Adam's "full control of all decisions".
+One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTICE.md) with only the features Adam uses. Feature numbers (1.1, 3.4) refer to the numbered list agreed on 2026-11-18. Items marked **decided 2026-12-24** were open and Claude settled them under Adam's "full control of all decisions".
 
 ## Platform
 
@@ -47,9 +47,10 @@ Rules that keep modules independent:
 
 ## Licences
 
+- Toolbelt is GPL-3.0-or-later, with extra permission for the IDEs it runs in. Apache-2.0 and MIT code may be added to it. **decided 2026-12-25**
 - Rainbow Brackets, GitToolBox, Commit Spotlight, Kotlin Mismatch Hints: write from scratch. Do not open, clone or decompile them.
 - CatalogLens, Gradle Version Catalogs, Expect/Actual Tracker (Apache-2.0), Gradle Project Paths, Csense (MIT): reading the source is fine. If you copy code, keep the notice in the file and add an entry to `NOTICE.md`.
-- Bongo Cat: MIT per its Marketplace page. Art and code may be reused with attribution to timan1802, after vetting. The meme art has another author, so check before publishing.
+- Bongo Cat: the code is our own. The pictures are not ours, and Toolbelt's licence doesn't cover them. Adam chose to keep them. See `NOTICE.md`.
 
 ## Brackets
 

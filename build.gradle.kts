@@ -22,3 +22,8 @@ dependencies {
         pluginComposedModule(implementation(project(":palette")))
     }
 }
+
+tasks.processResources {
+    // Whoever gets the plugin gets the licence and the credits too.
+    into("META-INF") { from("LICENSE", "NOTICE.md") }
+}
