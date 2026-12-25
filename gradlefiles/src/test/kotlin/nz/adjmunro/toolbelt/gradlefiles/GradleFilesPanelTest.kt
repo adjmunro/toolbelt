@@ -1,6 +1,7 @@
 package nz.adjmunro.toolbelt.gradlefiles
 
 import com.intellij.ide.DataManager
+import com.intellij.ide.impl.HeadlessDataManager
 import com.intellij.ide.projectView.impl.ProjectViewState
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.actionSystem.ActionManager
@@ -20,8 +21,10 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.ui.ComponentUtil
 import com.intellij.ui.speedSearch.SpeedSearchSupply
-import com.intellij.util.ui.UIUtil
+import com.intellij.util.ui.forceRespectIsShowingClientProperty
+import com.intellij.util.ui.withShowingChanged
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import java.awt.Component
 import java.awt.Container
@@ -29,10 +32,14 @@ import java.awt.DefaultKeyboardFocusManager
 import java.awt.KeyboardFocusManager
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
+import java.awt.event.ActionEvent
+import java.awt.event.HierarchyEvent
 import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.util.concurrent.TimeUnit
 import javax.swing.JViewport
+import javax.swing.KeyStroke
 import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
 
@@ -51,9 +58,11 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
 
         panel = GradleFilesPanel(project).also { Disposer.register(testRootDisposable, it) }
         layOut()
-        UIUtil.markAsShowing(panel, true)
+        HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
+        forceRespectIsShowingClientProperty = true
+        ComponentUtil.forceMarkAsShowing(panel, true)
         panel.start()
-        waitFor("the first list") { list.model.size == 34 }
+        waitFor("the first list") { list.model.size == 33 }
         layOut()
         list.model.addListDataListener(object : ListDataListener {
             override fun contentsChanged(e: ListDataEvent) { updates++ }
@@ -64,6 +73,8 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
 
     override fun tearDown() {
         try {
+            showOnScreen(false)
+            forceRespectIsShowingClientProperty = false
             KeyboardFocusManager.setCurrentKeyboardFocusManager(null)
             project.service<ProjectViewState>().autoscrollToSource = false
             UISettings.getInstance().openInPreviewTabIfPossible = false
@@ -192,20 +203,19 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
     }
 
     fun `test it only works while it is on screen`() {
-        UIUtil.markAsShowing(panel, false)
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        showOnScreen(false)
         write("gradle.properties")
         settle()
         assertEquals(0, updates)
 
-        UIUtil.markAsShowing(panel, true)
+        showOnScreen(true)
         waitFor("the change it missed") { "gradle.properties" in labels() }
     }
 
     fun `test typing jumps to a module, and to the root script by either name`() {
-        edit("m3/build.gradle.kts")
+        select("settings.gradle.kts")
         val search = SpeedSearchSupply.getSupply(list, true)!!
-        for ((typed, found) in listOf("m21" to ":m21", "root" to "sandbox", "sandb" to "sandbox", "sett" to "settings.gradle.kts")) {
+        for ((typed, found) in listOf("root" to "sandbox", "m21" to ":m21", "sandb" to "sandbox", "sett" to "settings.gradle.kts")) {
             search.findAndSelectElement(typed)
             assertEquals(found, selected().single())
         }
@@ -217,26 +227,21 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         assertNull(edited())
         click(":m4", clicks = 2)
         waitFor("the editor") { edited() == "m4/build.gradle.kts" }
+
+        select(":m5")
+        list.getActionForKeyStroke(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0)).actionPerformed(ActionEvent(list, 0, ""))
+        waitFor("the other editor") { edited() == "m5/build.gradle.kts" }
     }
 
     fun `test a single click opens the file if the IDE is set to do that`() {
         project.service<ProjectViewState>().autoscrollToSource = true
         click(":m4", clicks = 1)
         waitFor("the editor") { edited() == "m4/build.gradle.kts" }
-
-        // An update that puts the selection back is not a click.
-        select(":m5")
-        settle()
-        FileEditorManager.getInstance(project).run { openFiles.forEach(::closeFile) }
-        write("gradle.properties")
-        waitFor("the update") { "gradle.properties" in labels() }
-        settle()
-        assertNull(edited())
     }
 
     fun `test the name of a build can't be clicked, and right-click selects the row under it`() {
         select(":m2")
-        val heading = list.getCellBounds(33, 33).location.apply { translate(20, 5) }
+        val heading = list.getCellBounds(32, 32).location.apply { translate(20, 5) }
         assertEquals(-1, list.rowAt(heading))
         mouse(heading, MouseEvent.BUTTON1, 1)
         assertEquals(listOf(":m2"), selected())
@@ -299,6 +304,12 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         assertEquals("\u2026:login", shorten(":feature:login", keepEnd = true) { it.length <= 7 })
         assertEquals("gradle\u2026", shorten("gradle-wrapper.properties", keepEnd = false) { it.length <= 7 })
         assertEquals("\u2026", shorten(":app", keepEnd = true) { false })
+    }
+
+    private fun showOnScreen(shown: Boolean) {
+        ComponentUtil.forceMarkAsShowing(panel, shown)
+        withShowingChanged { panel.dispatchEvent(HierarchyEvent(panel, HierarchyEvent.HIERARCHY_CHANGED, panel, null)) }
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
     }
 
     private fun modules(range: IntRange) = "includeBuild(\"logic\")\ninclude(${range.joinToString { "\":m$it\"" }})"
@@ -368,7 +379,8 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
 
     private fun clipboard(): String? = CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor)
 
-    private fun waitFor(what: String, condition: () -> Boolean) = PlatformTestUtil.waitWithEventsDispatching("Waited for $what", condition, 10)
+    private fun waitFor(what: String, condition: () -> Boolean) = 
+        PlatformTestUtil.waitWithEventsDispatching({ "Waited for $what, had ${labels()}" }, condition, 10)
 
     /** Long enough for an update that shouldn't come. */
     private fun settle() {

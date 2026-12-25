@@ -10,6 +10,7 @@ import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
@@ -84,7 +85,8 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
 
     fun start() {
         launchOnShow("Toolbelt Gradle files") {
-            editedFile()?.let(::follow)
+            // Files and actions need more than the UI dispatcher this starts on.
+            withContext(Dispatchers.EDT) { editedFile()?.let(::follow) }
             val files = GradleFiles.getInstance(project)
             var isFirst = true
             files.changes.collect {
@@ -92,7 +94,7 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
                 if (!isFirst) delay(300.milliseconds)
                 isFirst = false
                 val read = withContext(Dispatchers.Default) { files.read() }
-                show(read)
+                withContext(Dispatchers.EDT) { show(read) }
             }
         }
     }
