@@ -7,6 +7,7 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -17,6 +18,8 @@ import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
+import com.intellij.openapi.editor.ex.FoldingListener
+import com.intellij.openapi.editor.ex.FoldingModelEx
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
@@ -31,10 +34,13 @@ import com.intellij.openapi.wm.impl.status.widget.StatusBarWidgetsManager
 import com.intellij.util.concurrency.annotations.RequiresEdt
 import git4idea.repo.GitRepository
 import git4idea.repo.GitRepositoryChangeListener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -42,6 +48,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.annotations.VisibleForTesting
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 
@@ -61,6 +69,22 @@ class BlameController(private val project: Project, private val scope: Coroutine
     private val annotations = project.service<BlameAnnotations>()
     private var inlay: Inlay<BlameInlayRenderer>? = null
     private var started = false
+    private var hasReportedFailure = false
+
+    // Events seen, and the last of them that has its final answer on screen.
+    private val requested = AtomicLong()
+    @Volatile
+    private var answered = 0L
+    @Volatile
+    private var isLoading = false
+
+    /** Whether the text could still change without another event. */
+    @get:VisibleForTesting
+    internal val isPending: Boolean get() = requested.get() != answered
+
+    /** Folding events come from each editor, so this is only for the one shown at the last refresh. */
+    private var foldingListener: Disposable? = null
+    private var foldingEditor: Editor? = null
 
     /**
      * The document shown at the last refresh. Events from others are ignored, not only to save work: each
@@ -79,7 +103,9 @@ class BlameController(private val project: Project, private val scope: Coroutine
                 delay(CARET_DEBOUNCE)
                 val retries = NOT_READY_RETRIES.iterator()
                 while (true) {
-                    val settled = withContext(Dispatchers.EDT) { refresh() }
+                    val request = requested.get()
+                    val settled = tryRefresh()
+                    if (settled && !isLoading || !settled && !retries.hasNext()) answered = request
                     // Once settled, wake each minute so that "5 minutes ago" does not go stale.
                     delay(if (!settled && retries.hasNext()) retries.next() else 1.minutes)
                 }
@@ -96,9 +122,18 @@ class BlameController(private val project: Project, private val scope: Coroutine
         multicaster.addCaretListener(object : CaretListener {
             override fun caretPositionChanged(event: CaretEvent) {
                 if (event.editor.project != project || event.editor.editorKind != EditorKind.MAIN_EDITOR) return
+                if (event.caret != event.editor.caretModel.primaryCaret) return
                 // Leave nothing behind on the old line while waiting for the caret to settle.
                 if (event.editor == inlay?.editor && event.oldPosition.line != event.newPosition.line) removeInlay()
                 updateSoon()
+            }
+
+            // Either can make another caret the primary one, without moving any.
+            override fun caretAdded(event: CaretEvent) = caretCountChanged(event)
+            override fun caretRemoved(event: CaretEvent) = caretCountChanged(event)
+
+            private fun caretCountChanged(event: CaretEvent) {
+                if (event.editor.document == document) updateSoon()
             }
         }, this)
         multicaster.addDocumentListener(object : DocumentListener {
@@ -126,7 +161,21 @@ class BlameController(private val project: Project, private val scope: Coroutine
         }
     }
 
+    /** One failure must not end the loop in [start], which would leave the blame dead until a restart. */
+    private suspend fun tryRefresh(): Boolean = try {
+        withContext(Dispatchers.EDT) { refresh() }
+    } catch (e: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        // Something inside was cancelled, not this loop.
+        false
+    } catch (e: Exception) {
+        if (!hasReportedFailure) LOG.error("Could not update the blame", e)
+        hasReportedFailure = true
+        true
+    }
+
     private fun updateSoon() {
+        requested.incrementAndGet()
         updates.tryEmit(Unit)
     }
 
@@ -142,6 +191,8 @@ class BlameController(private val project: Project, private val scope: Coroutine
         if (project.isDisposed) return true
         val editor = currentEditor()
         document = editor?.document
+        isLoading = false
+        listenToFolding(editor)
         val file = editor?.let { FileDocumentManager.getInstance().getFile(it.document) }
         if (!BlameFeature.isEnabled) {
             annotations.cancelAllLoads()
@@ -155,10 +206,27 @@ class BlameController(private val project: Project, private val scope: Coroutine
             return true
         }
 
-        val blame = annotations.blame(editor.document, editor.caretModel.logicalPosition.line)
+        val blame = annotations.blame(editor.document, editor.caretModel.primaryCaret.logicalPosition.line)
         show(editor, blame)
-        if (blame == LineBlame.NotLoaded) annotations.load(file) { updateSoon() }
+        if (blame == LineBlame.NotLoaded) {
+            isLoading = true
+            annotations.load(file) { updateSoon() }
+        }
         return blame != LineBlame.NotReady
+    }
+
+    /** Folding or unfolding the caret's line moves its visible end, often without a caret event. */
+    private fun listenToFolding(editor: Editor?) {
+        if (editor == foldingEditor) return
+        foldingListener?.let { Disposer.dispose(it) }
+        foldingListener = null
+        foldingEditor = editor
+        val model = editor?.foldingModel as? FoldingModelEx ?: return
+        val listener = Disposer.newDisposable(this, "Toolbelt blame folding")
+        foldingListener = listener
+        model.addListener(object : FoldingListener {
+            override fun onFoldProcessingEnd() = updateSoon()
+        }, listener)
     }
 
     private fun currentEditor(): Editor? =
@@ -185,33 +253,51 @@ class BlameController(private val project: Project, private val scope: Coroutine
     }
 
     private fun showInlay(editor: Editor, text: String) {
+        val offset = visibleLineEnd(editor, editor.caretModel.primaryCaret.logicalPosition.line)
         val document = editor.document
-        val line = editor.caretModel.logicalPosition.line
         val current = inlay
-        if (current != null && current.isValid && current.editor == editor && document.getLineNumber(current.offset) == line) {
+        if (current != null && current.isValid && current.editor == editor &&
+            document.getLineNumber(current.offset) == document.getLineNumber(offset)
+        ) {
             current.setText(text)
             return
         }
         removeInlay()
         val properties = InlayProperties()
             .relatesToPrecedingText(true)
-            // Last of the hints on the line.
-            .priority(Int.MIN_VALUE)
-            // Otherwise a long text drops onto a visual line of its own, and the code below jumps as the caret moves.
-            .disableSoftWrapping(editor.settings.isUseSoftWraps)
+            // Last of the hints on the line. The editor negates this to sort, and MIN_VALUE has no negative.
+            .priority(Int.MIN_VALUE + 1)
+            // Otherwise a long text drops onto a visual line of its own, and the code below jumps as the caret
+            // moves. Always set, because it cannot change later when soft wraps are turned on, and because the
+            // editor puts hints without it first, whatever their priority.
+            .disableSoftWrapping(true)
         inlay = editor.inlayModel.addAfterLineEndElement(
-            document.getLineEndOffset(line),
+            offset,
             properties,
             BlameInlayRenderer(text) { shownFlow.value?.blame is LineBlame.Committed },
         )
+    }
+
+    /**
+     * Where [line] ends on screen. When its end is inside a collapsed region, that is the end of the last line
+     * folded into the same row, because the editor does not paint a hint inside the region. The text there is
+     * still about the caret's own line.
+     */
+    private fun visibleLineEnd(editor: Editor, line: Int): Int {
+        val document = editor.document
+        var end = document.getLineEndOffset(line)
+        while (true) {
+            val fold = editor.foldingModel.getCollapsedRegionAtOffset(end) ?: return end
+            val next = document.getLineEndOffset(document.getLineNumber(fold.endOffset))
+            if (next <= end) return end
+            end = next
+        }
     }
 
     private fun Inlay<BlameInlayRenderer>.setText(text: String) {
         if (renderer.text == text) return
         renderer.text = text
         update()
-        // update() repaints only when the width changed.
-        repaint()
     }
 
     private fun removeInlay() {
@@ -226,6 +312,7 @@ class BlameController(private val project: Project, private val scope: Coroutine
 
     companion object {
         val CARET_DEBOUNCE = 100.milliseconds
+        private val LOG = logger<BlameController>()
 
         /**
          * The IDE loads HEAD's text soon after the first edit to a file. Its "done" callback is internal API,

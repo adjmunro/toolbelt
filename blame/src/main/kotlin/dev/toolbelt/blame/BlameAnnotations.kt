@@ -26,8 +26,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import org.jetbrains.annotations.VisibleForTesting
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 /**
@@ -40,7 +42,7 @@ import kotlin.time.TimeSource
  */
 @Service(Service.Level.PROJECT)
 class BlameAnnotations(private val project: Project, private val scope: CoroutineScope) {
-    private class NoAnswer(val head: String, val path: FilePath, val at: TimeSource.Monotonic.ValueTimeMark)
+    private class NoAnswer(val head: String, val path: FilePath, val at: TimeMark)
 
     /** Loads by file. The ones in [waiting] have not started Git yet. */
     private val loads = ConcurrentHashMap<VirtualFile, Job>()
@@ -49,6 +51,11 @@ class BlameAnnotations(private val project: Project, private val scope: Coroutin
 
     // Switching quickly through tabs must not start a pile of Git processes.
     private val gitProcesses = Semaphore(2)
+
+    /** Tests move it on by a minute. */
+    @VisibleForTesting
+    @Volatile
+    internal var clock: TimeSource = TimeSource.Monotonic
 
     private val provider get() = project.service<GitAnnotationProvider>()
 
@@ -89,7 +96,7 @@ class BlameAnnotations(private val project: Project, private val scope: Coroutin
             }
             if (provider.getFromCache(file) == null) {
                 if (noAnswers.size >= MAX_NO_ANSWERS) noAnswers.clear()
-                noAnswers[file] = NoAnswer(head, path, TimeSource.Monotonic.markNow())
+                noAnswers[file] = NoAnswer(head, path, clock.markNow())
             }
         }
         loads[file] = job
@@ -149,7 +156,7 @@ class BlameAnnotations(private val project: Project, private val scope: Coroutin
             return tracker.readLock {
                 when {
                     !tracker.isValid() || !sameLength(tracker.vcsDocument, headLines) -> UNKNOWN
-                    tracker.isLineModified(line) -> CHANGED
+                    // Negative for a line that is not in HEAD.
                     else -> tracker.transferLineToVcs(line, false).let { if (it < 0) CHANGED else it }
                 }
             }

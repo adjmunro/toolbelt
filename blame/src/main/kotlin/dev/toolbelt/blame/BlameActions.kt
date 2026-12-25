@@ -31,7 +31,7 @@ abstract class CaretLineCommitAction : DumbAwareAction() {
     private fun commit(e: AnActionEvent): LineBlame.Committed? {
         val project = e.project ?: return null
         val editor = e.getData(CommonDataKeys.EDITOR)?.takeIf { it.editorKind == EditorKind.MAIN_EDITOR } ?: return null
-        val line = editor.caretModel.logicalPosition.line
+        val line = editor.caretModel.primaryCaret.logicalPosition.line
         return project.service<BlameAnnotations>().blame(editor.document, line) as? LineBlame.Committed
     }
 }
