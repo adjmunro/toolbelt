@@ -114,9 +114,9 @@ internal class ZenKeys(private val zen: ZenMode) {
 /**
  * Tells whether Esc had anything to do in an editor, without a list of what it can close.
  *
- * The IDE has a chain of handlers for Esc: suggestions, templates, hints, highlights, debugger choices and more. One
- * with something to close does so and stops there. This link sits just before the one that hides hints, so it isn't
- * reached if an earlier one had something. For itself and those after it, it asks.
+ * The IDE has a chain of handlers for Esc: suggestions, templates, hints, highlights, debugger choices and more. This is
+ * the first link, so it can ask the rest whether any of them has something to close, before one of them does. Asking later
+ * isn't enough, because some close their thing and then pass the key on as if they hadn't.
  */
 internal class EscapeWithNothingToDo(private val next: EditorActionHandler) : EditorActionHandler() {
     override fun doExecute(editor: Editor, caret: Caret?, dataContext: DataContext?) {

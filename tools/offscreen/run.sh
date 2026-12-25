@@ -36,7 +36,9 @@ done
 
 mark="toolbelt.offscreen=$$"
 export OFFSCREEN_AGENT=$build/agent.jar OFFSCREEN_IDE_ARGS="-D$mark $*"
-$root/gradlew -p $root -I $here/offscreen.init.gradle.kts runIde --no-configuration-cache --args="$project $file" > $build/run.log 2>&1 &
+# A script's background jobs ignore SIGINT, and so would everything this Gradle ever starts, tests included. The IDE
+# stops Git with it. Perl puts it back to normal.
+perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' $root/gradlew -p $root -I $here/offscreen.init.gradle.kts runIde --no-configuration-cache --args="$project $file" > $build/run.log 2>&1 &
 gradle=$! start=$SECONDS result=0
 while kill -0 $gradle 2>/dev/null; do
   ide=($(pgrep -f -- "$mark" || true))

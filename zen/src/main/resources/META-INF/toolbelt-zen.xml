@@ -18,7 +18,7 @@
         action="EditorEscape"
         implementationClass="nz.adjmunro.toolbelt.zen.EscapeWithNothingToDo"
         id="nz.adjmunro.toolbelt.zen.escape"
-        order="before hide-hints, after templateEscape, after inline.completion.escape, after LineStatusTrackerMarkerPopup"/>
+        order="first"/>
   </extensions>
 
   <applicationListeners>

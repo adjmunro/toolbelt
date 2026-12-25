@@ -3,6 +3,14 @@ package nz.adjmunro.toolbelt.zen
 import com.intellij.codeInsight.daemon.impl.IntentionsUI
 import com.intellij.codeInsight.daemon.impl.IntentionsUIImpl
 import com.intellij.codeInsight.highlighting.HighlightManager
+import com.intellij.codeInsight.inline.completion.InlineCompletion
+import com.intellij.codeInsight.inline.completion.InlineCompletionEvent
+import com.intellij.codeInsight.inline.completion.InlineCompletionProvider
+import com.intellij.codeInsight.inline.completion.InlineCompletionProviderID
+import com.intellij.codeInsight.inline.completion.InlineCompletionRequest
+import com.intellij.codeInsight.inline.completion.elements.InlineCompletionGrayTextElement
+import com.intellij.codeInsight.inline.completion.session.InlineCompletionContext
+import com.intellij.codeInsight.inline.completion.suggestion.InlineCompletionSingleSuggestion
 import com.intellij.codeInsight.template.TemplateManager
 import com.intellij.codeInsight.template.impl.ConstantNode
 import com.intellij.codeInsight.template.impl.TemplateManagerImpl
@@ -18,6 +26,7 @@ import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.actionSystem.EditorActionHandler
 import com.intellij.openapi.editor.actionSystem.EditorActionHandlerBean
 import com.intellij.openapi.editor.colors.EditorColors
+import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.extensions.LoadingOrder
@@ -40,6 +49,11 @@ import javax.swing.JDialog
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.MenuSelectionManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
 
 /** Which presses of Esc count. The IDE's own handling of Esc runs for real, in an editor that thinks it has the focus. */
 class DoubleEscapeTest : ZenTestCase() {
@@ -147,8 +161,8 @@ class DoubleEscapeTest : ZenTestCase() {
         assertTrue("the two after it count", zen.isRevealed)
     }
 
-    fun `test one that only hides a light bulb counts`() {
-        // A real bulb needs a window on screen. This one does the same: Esc is on while it shows, and does nothing.
+    /** A real bulb needs a window on screen. This one does the same: Esc is on while it shows, and does nothing. */
+    private fun useLightBulb() {
         project.replaceService(IntentionsUI::class.java, object : IntentionsUIImpl(project) {
             override fun hide() {
                 LightBulb.isShowing = false
@@ -160,8 +174,11 @@ class DoubleEscapeTest : ZenTestCase() {
         bean.setPluginDescriptor(PluginManagerCore.getPlugin(PluginId.getId("nz.adjmunro.toolbelt"))!!)
         ExtensionPointName<EditorActionHandlerBean>("com.intellij.editorActionHandler").point
             .registerExtension(bean, LoadingOrder.LAST, testRootDisposable)
-
         LightBulb.isShowing = true
+    }
+
+    fun `test one that only hides a light bulb counts`() {
+        useLightBulb()
         assertTrue(escape().isConsumed)
         escape()
         assertTrue(zen.isRevealed)
@@ -182,6 +199,33 @@ class DoubleEscapeTest : ZenTestCase() {
 
         companion object {
             var isShowing = false
+        }
+    }
+
+    /** The bulb matters. With one, the IDE hides the suggestion and then passes the key on, as if it hadn't used it. */
+    fun `test one that dismisses a grey suggestion, with a light bulb next to it`() {
+        InlineCompletionProvider.EP_NAME.point.registerExtension(object : InlineCompletionProvider {
+            override val id = InlineCompletionProviderID("test")
+            override fun isEnabled(event: InlineCompletionEvent) = true
+            override suspend fun getSuggestion(request: InlineCompletionRequest) =
+                InlineCompletionSingleSuggestion.build(elements = flowOf(InlineCompletionGrayTextElement("grey")))
+        }, testRootDisposable)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            if (InlineCompletion.getHandlerOrNull(editor) == null) InlineCompletion.install(editor as EditorEx, scope)
+            InlineCompletion.getHandlerOrNull(editor)!!
+                .invoke(InlineCompletionEvent.DirectCall(editor, editor.caretModel.currentCaret))
+            fun isShowing() = InlineCompletionContext.getOrNull(editor)?.isCurrentlyDisplaying() == true
+            waitFor("the suggestion") { isShowing() }
+            useLightBulb()
+
+            escape()
+            assertFalse("Esc still does its job", isShowing())
+            escape()
+            assertFalse(zen.isRevealed)
+        } finally {
+            InlineCompletion.remove(editor)
+            scope.cancel()
         }
     }
 

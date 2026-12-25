@@ -48,9 +48,12 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-25 | main | Fixed in `diffbase`: on unload, clearing the editors asked for settings that were already gone, which logged an error. Found by the panel agent. The new test failed before the fix. 142 tests | done |
 | 2026-12-25 | main | Fixed in `brackets`: the same unload error as in `diffbase`, from its caret and scroll listeners. Found by the zen agent. The new test failed before the fix | done |
 | 2026-12-25 | main | Adam wants the repo under his personal account and the name `nz.adjmunro.toolbelt`. All commits already use the personal identity. To do once `zen` and `palette` are merged: `dev.toolbelt` becomes `nz.adjmunro.toolbelt` everywhere, and the plugin ID becomes `nz.adjmunro.toolbelt`. Settings files keep their names. The plugin isn't installed yet, so nothing has to migrate | done |
-| 2026-12-25 | main | Adam prefers copyleft: GPL-3.0-or-later with a permission for the IDEs, credits in `NOTICE.md`. Compared all our code with every source that was read: nothing copied. To do last, once every branch is merged: take the plugin inventory out of the history | open |
+| 2026-12-25 | main | Adam prefers copyleft: GPL-3.0-or-later with a permission for the IDEs, credits in `NOTICE.md`. Compared all our code with every source that was read: nothing copied. To do last, once every branch is merged: take the plugin inventory out of the history | done |
 | 2026-12-25 | main | Adam made the private repo `adjmunro/toolbelt`, now `origin`. Empty, and reached as his personal account. Push `main` only, and only after the rename and the history clean-up | open |
 | 2026-12-26 | main | Adam asked to keep the feature list. `docs/FEATURES.md` has it, with the numbers from November and what is left for later | done |
+| 2026-12-26 | agent: review 5 | Checked the zen mode fixes. One left: an Esc that dismissed a grey suggestion still counted. Fixed by main, with a test that failed before | done |
+| 2026-12-26 | main | Zen mode and palettes together, off screen: in, double Esc twice, out, a restart with both on, and closing the palette. All as expected, nothing logged | done |
+| 2026-12-26 | main | One `diffbase` test failed whenever Gradle had been started by `tools/offscreen/run.sh`: a script's background jobs ignore the signal the IDE stops Git with. The runner puts it back now | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
@@ -65,6 +68,8 @@ Tests and the scripted sandbox runs can't press keys or click, so nobody has see
 - **Expect and actual:** the tool window on a real project. With Room, the database constructor should say "optional" before the first build.
 - **Checked exceptions:** how much it warns about in your own apps.
 - **Bongo cat:** all of it, with your own keyboard layout or input method.
+- **Zen mode:** whether double Esc feels right on a real keyboard, full screen, the title bar, and Run staying hidden when you start an app.
+- **Palettes:** everything with a real mouse. The tabs next to the red, yellow and green buttons, dragging by the strip, snapping a window the IDE floats by its own title bar, more than one screen, and any window tiling tool.
 - **The plugin:** installing and removing it without a restart.
 
 ## Order of work
