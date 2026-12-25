@@ -128,6 +128,7 @@ internal class Palettes(private val project: Project) : Disposable {
         // Then the IDE's layout says that they are in a palette, and as there is none yet, it has put them in the main
         // window. They would be left behind there if the palette turned up now.
         sendStraysHome()
+        before = tools.places()
         if (state.open.isNotEmpty()) settle(focus = false)
     }
 
@@ -175,7 +176,7 @@ internal class Palettes(private val project: Project) : Disposable {
         if (windows.isEmpty()) return
         rememberBounds()
         packed = true
-        tools?.let { arranging { it.arrange(state.copy(palettes = emptyList()).wanted(it.places(), it::defaultHome)) } }
+        tools?.let { arranging { it.arrange(state.copy(palettes = emptyList()).wanted(it.places(), ::lastHome)) } }
         // Closing can still be called off, if the project can't be saved.
         ApplicationManager.getApplication().invokeLater({
             if (packed) {
@@ -190,9 +191,12 @@ internal class Palettes(private val project: Project) : Disposable {
         val tools = tools ?: return
         val strays = tools.places().filterValues { it.inPalette }
         if (strays.isEmpty()) return
-        val known = strays.keys.mapNotNull { state.home(it) ?: formerHomes[it] }
-        arranging { tools.arrange(PaletteState(homes = known).wanted(strays, tools::defaultHome)) }
+        arranging { tools.arrange(state.copy(palettes = emptyList()).wanted(strays, ::lastHome)) }
     }
+
+    /** For one that a layout has put in a palette it doesn't belong to: where it was before that, as far as we know. */
+    private fun lastHome(id: String): Home =
+        before[id]?.takeIf { !it.inPalette }?.home ?: formerHomes[id] ?: tools?.defaultHome(id) ?: Home(id)
 
     /**
      * For everything that touches the IDE. All of it rests on internals that a later version may have changed, and then it
@@ -353,7 +357,7 @@ internal class Palettes(private val project: Project) : Disposable {
 
         val losing = windows.flatMapTo(mutableSetOf()) { (id, open) -> open.view.losing(state.palette(id)?.takeIf { it.open }) }
         arranging {
-            tools.arrange(state.wanted(now, tools::defaultHome), losing) {
+            tools.arrange(state.wanted(now, ::lastHome), losing) {
                 for ((id, open) in windows) open.view.removeOutdated(state.palette(id)?.takeIf { it.open })
                 for (palette in open) windows.getValue(palette.id).view.update(palette, state::cellFor)
             }
@@ -397,7 +401,9 @@ internal class Palettes(private val project: Project) : Disposable {
         if (packed) return@guarded
         if (windows.isEmpty()) {
             replaced = false
-            return@guarded sendStraysHome()
+            sendStraysHome()
+            before = tools.places()
+            return@guarded
         }
         val absorbed = state.absorb(before, tools.places(), whatChanged(tools))
         val wantsFocus = absorbed.opened?.let(tools::wantsFocus) == true

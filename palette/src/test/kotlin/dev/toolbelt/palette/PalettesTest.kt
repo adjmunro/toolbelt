@@ -440,6 +440,41 @@ class PalettesTest : PaletteTestCase() {
         assertWhere("Terminal" to "main BOTTOM hidden", "Gradle" to "main RIGHT hidden", "Project" to "palette")
     }
 
+    fun `test a layout from when it was in a palette leaves a tool window where the user has put it since`() {
+        // Not where the IDE has it by default.
+        manager.setToolWindowAnchor("Terminal", ToolWindowAnchor.RIGHT)
+        start(listOf("(Project | Terminal)"), listOf("Problems"))
+        val old = manager.getLayout().copy()
+
+        palettes.close(1)
+        manager.setLayout(old.copy())
+        flush()
+        assertEquals("another palette is open", "main RIGHT hidden", where("Terminal"))
+
+        palettes.close(2)
+        manager.setLayout(old.copy())
+        flush()
+        assertEquals("none is open", "main RIGHT hidden", where("Terminal"))
+
+        palettes.forget()
+        palettes.restore()
+        manager.setLayout(old.copy())
+        flush()
+        assertEquals("in a later session", "main RIGHT hidden", where("Terminal"))
+    }
+
+    fun `test bringing everything back after Hide All leaves one alone that has left the palette`() {
+        manager.setToolWindowAnchor("Terminal", ToolWindowAnchor.RIGHT)
+        start(listOf("(Project | Terminal)"))
+        hideAll()
+        palettes.moveOut("Terminal")
+        manager.hideToolWindow("Terminal", false)
+        flush()
+        hideAll()
+        assertEquals("main RIGHT hidden", where("Terminal"))
+        assertEquals("[*Project]", shown)
+    }
+
     fun `test one moved in the main window while palettes were off goes home to its new place`() {
         toggle(false)
         val old = palettes(listOf("(Project | Gradle)")).copy(homes = listOf(Home("Gradle", side = Side.RIGHT, order = 0), Home("Project", order = 0)))

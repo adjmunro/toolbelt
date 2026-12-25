@@ -85,6 +85,20 @@ class DraggingTest : PaletteTestCase() {
         assertFalse("without a drag it is an ordinary key", kept { escape() })
     }
 
+    fun `test Esc before the mouse has moved ends the drag as well`() {
+        start(listOf("(Project | Gradle)"))
+        val header = header("Project")
+        press(windows[0], header)
+        assertFalse("there is nothing to see yet, so others may want it", kept { escape() })
+        assertTrue("the IDE would begin a drag of its own", kept { move(windows[0], Point(2000, 900)) })
+        release(windows[0], Point(2000, 900))
+        flush()
+        assertEquals("[*(Project | Gradle)]", shown)
+
+        drag(windows[0], header, Point(2000, 900))
+        assertEquals("the next one works", "[*Gradle] [*Project]", shown)
+    }
+
     fun `test Esc ends the drag of a window that the IDE floats`() {
         start(listOf("(Project | Gradle)"))
         val window = floating("Terminal", Rectangle(200, 200, 300, 250))
@@ -255,6 +269,37 @@ class DraggingTest : PaletteTestCase() {
             pointer.awaitTicks()
             assertEquals("$steps", "[*(Project | Gradle)]", shown)
             palettes.close(1)
+        }
+    }
+
+    fun `test a window that was resized can still be snapped afterwards`() {
+        val byRightEdge = Rectangle(200, 200, 450, 250) to listOf(ComponentEvent.COMPONENT_RESIZED)
+        val byLeftEdge = Rectangle(150, 200, 350, 250) to listOf(ComponentEvent.COMPONENT_MOVED, ComponentEvent.COMPONENT_RESIZED)
+        for ((bounds, events) in listOf(byRightEdge, byLeftEdge)) {
+            start(listOf("(Project | Gradle)"))
+            val window = floating("Terminal", Rectangle(200, 200, 300, 250))
+            val pointer = SystemPointer(Point(500, 300), down = false)
+            moved(window)
+            pointer.down = true
+            window.bounds = bounds
+            for (id in events) IdeEventQueue.getInstance().dispatchEvent(ComponentEvent(window, id))
+            pointer.at = Point(1010, 300)
+            pointer.awaitTicks()
+            assertNull("$bounds", preview(windows.last()))
+            pointer.down = false
+            pointer.awaitTicks()
+            assertEquals("[*(Project | Gradle)]", shown)
+
+            pointer.at = Point(210, 210)
+            pointer.down = true
+            moved(window)
+            pointer.at = Point(1010, 300)
+            pointer.awaitTicks()
+            pointer.down = false
+            pointer.awaitTicks()
+            assertEquals("$bounds", "[*((Terminal | Project) | Gradle)]", shown)
+            palettes.close(1)
+            PaletteStore.getInstance(project).loadState(PaletteState())
         }
     }
 

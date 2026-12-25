@@ -129,7 +129,7 @@ internal class Dragging(private val palettes: Palettes) {
                 val drag = drag ?: return false
                 if (drag.hasBegun || drag.isAllowed(event)) drag.follow(pointer)
                 // Also after Esc, or the IDE would take the rest for a drag of its own.
-                return drag.isOurs && drag.hasBegun
+                return drag.isOurs && (drag.hasBegun || drag.isCancelled)
             }
             MouseEvent.MOUSE_RELEASED -> {
                 mouse = null
@@ -198,15 +198,17 @@ internal class Dragging(private val palettes: Palettes) {
 
     /** A window that moves while the button is down is being dragged, unless it is us who move it or it's being resized. */
     private fun changed(window: Window, moved: Boolean) {
-        if (drag?.hasBegun == true) return
+        if (drag != null) return
         val palette = palettes.paletteIn(window)
         val cargo = if (palette != null) Cargo.Whole(palette) else Cargo.ToolWindow(floatingIn(window) ?: return)
         val pointer = mouse ?: systemPointer() ?: return
         if (!pointer.down) {
             sizes[window] = window.size
-        } else if (moved) {
-            val size = sizes[window] ?: window.size
-            drag = WatchedDrag(cargo, window, size, pointer)
+        } else {
+            val watched = WatchedDrag(cargo, window, sizes[window] ?: window.size, pointer)
+            drag = watched
+            // Watched all the same, to note the size it ends up with.
+            if (!moved) watched.cancel()
         }
     }
 
@@ -421,7 +423,10 @@ internal class Dragging(private val palettes: Palettes) {
             return Outcome.Stays
         }
 
-        override fun stop() = timer.stop()
+        override fun stop() {
+            timer.stop()
+            sizes[window] = window.size
+        }
     }
 
     private companion object {
