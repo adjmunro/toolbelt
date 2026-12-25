@@ -5,4 +5,97 @@
         displayName="Control panel"
         description="One separate window that holds several tool windows, with tabs for different sets."/>
   </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <postStartupActivity implementation="dev.toolbelt.panel.PanelStartup"/>
+    <notificationGroup id="Toolbelt control panel" displayType="BALLOON"/>
+  </extensions>
+
+  <actions>
+    <!-- The menu bar, because there may be no toolbar on screen. -->
+    <action
+        id="Toolbelt.ControlPanel.Open"
+        class="dev.toolbelt.panel.OpenPanelAction"
+        text="Open Control Panel"
+        description="Open the window that holds several tool windows, or bring it to the front">
+      <add-to-group group-id="WindowMenu" anchor="after" relative-to-action="LayoutsGroup"/>
+    </action>
+
+    <group id="Toolbelt.ControlPanel.Tabs">
+      <action
+          id="Toolbelt.ControlPanel.NewTab"
+          class="dev.toolbelt.panel.NewTabAction"
+          text="New Control Panel Tab"
+          description="Add a tab for another set of tool windows">
+        <override-text place="popup" text="New Tab"/>
+      </action>
+      <action
+          id="Toolbelt.ControlPanel.RenameTab"
+          class="dev.toolbelt.panel.RenameTabAction"
+          text="Rename Control Panel Tab…"
+          description="Rename the tab that is showing">
+        <override-text place="popup" text="Rename…"/>
+      </action>
+      <action
+          id="Toolbelt.ControlPanel.MoveTabLeft"
+          class="dev.toolbelt.panel.MoveTabLeftAction"
+          text="Move Control Panel Tab Left"
+          description="Move the tab that is showing one place to the left">
+        <override-text place="popup" text="Move Left"/>
+      </action>
+      <action
+          id="Toolbelt.ControlPanel.MoveTabRight"
+          class="dev.toolbelt.panel.MoveTabRightAction"
+          text="Move Control Panel Tab Right"
+          description="Move the tab that is showing one place to the right">
+        <override-text place="popup" text="Move Right"/>
+      </action>
+      <action
+          id="Toolbelt.ControlPanel.CloseTab"
+          class="dev.toolbelt.panel.CloseTabAction"
+          text="Close Control Panel Tab"
+          description="Close the tab and send its tool windows back to the main window. Closing the last tab closes the panel">
+        <override-text place="popup" text="Close Tab"/>
+      </action>
+    </group>
+
+    <action
+        id="Toolbelt.ControlPanel.NextTab"
+        class="dev.toolbelt.panel.NextTabAction"
+        text="Next Control Panel Tab"
+        description="Show the next set of tool windows"/>
+    <action
+        id="Toolbelt.ControlPanel.PreviousTab"
+        class="dev.toolbelt.panel.PreviousTabAction"
+        text="Previous Control Panel Tab"
+        description="Show the previous set of tool windows"/>
+    <action
+        id="Toolbelt.ControlPanel.Close"
+        class="dev.toolbelt.panel.ClosePanelAction"
+        text="Close Control Panel"
+        description="Close the window and send its tool windows back to the main window"/>
+
+    <!--
+      A tool window has three menus. The one on its header takes ToolWindowContextMenu, its options menu takes the View Mode
+      group, and the menu bar has a group for the active one. The menu on its button can't be added to.
+    -->
+    <action
+        id="Toolbelt.ControlPanel.MoveIn"
+        class="dev.toolbelt.panel.MoveInAction"
+        text="Move to Control Panel"
+        description="Show this tool window in the control panel">
+      <add-to-group group-id="ToolWindowContextMenu" anchor="last"/>
+      <add-to-group group-id="TW.ViewModeGroup" anchor="last"/>
+      <add-to-group group-id="ActiveToolwindowGroup" anchor="before" relative-to-action="TW.ViewModeGroup"/>
+    </action>
+    <action
+        id="Toolbelt.ControlPanel.MoveOut"
+        class="dev.toolbelt.panel.MoveOutAction"
+        text="Move Back to Main Window"
+        description="Take this tool window out of the control panel and show it where it was">
+      <add-to-group group-id="ToolWindowContextMenu" anchor="last"/>
+      <add-to-group group-id="TW.ViewModeGroup" anchor="last"/>
+      <add-to-group group-id="ActiveToolwindowGroup" anchor="before" relative-to-action="TW.ViewModeGroup"/>
+    </action>
+  </actions>
 </idea-plugin>
