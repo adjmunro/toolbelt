@@ -54,7 +54,8 @@ internal open class MapCanvas : JComponent(), Accessible, ZoomableViewport, Comp
     private var pointedAt: Int? = null
 
     /** Whether everything is in sight because that was asked for, and has to stay so if the size changes. */
-    private var isFitted = true
+    var isFitted = true
+        private set
 
     /** What to do with the module at a click, or at Enter. The flag says whether to go to its editor. */
     var onOpen: (MapModule, goThere: Boolean) -> Unit = { _, _ -> }
@@ -96,7 +97,10 @@ internal open class MapCanvas : JComponent(), Accessible, ZoomableViewport, Comp
 
     // What is shown
 
-    /** Puts [newDrawing] on screen. What was in the middle, or the selected module if that is in sight, stays where it is. */
+    /**
+     * Puts [newDrawing] on screen. What was in the middle, or the selected module if that is in sight, stays where it is.
+     * Unless that would push something out of a map that has been fitted in.
+     */
     fun show(newDrawing: MapDrawing) {
         val before = drawing
         val isFirst = before.modules.isEmpty()
@@ -104,7 +108,11 @@ internal open class MapCanvas : JComponent(), Accessible, ZoomableViewport, Comp
         drawing = newDrawing
         pointedAt = null
         if (isFirst) fit() else {
+            val wasFitted = isFitted
             moveTo(if (anchor == null) view else view.movedBy((anchor.before.centerX - anchor.after.centerX) * view.scale, (anchor.before.centerY - anchor.after.centerY) * view.scale))
+            val all = newDrawing.bounds?.let(view::toScreen)
+            isFitted = wasFitted
+            if (wasFitted && (all == null || all.x < 0 || all.y < 0 || all.right > width || all.bottom > height)) fit()
         }
         accessibleMap?.modulesChanged()
         repaint()

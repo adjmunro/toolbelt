@@ -9,6 +9,7 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
 import com.intellij.openapi.externalSystem.ExternalSystemManager
+import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManager
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
 import com.intellij.openapi.externalSystem.settings.ExternalProjectSettings
 import com.intellij.openapi.externalSystem.settings.ExternalSystemSettingsListenerEx
@@ -62,6 +63,8 @@ class GradleChanges(private val project: Project) : Disposable {
                 if (FileDocumentManager.getInstance().getFile(event.document)?.let { isScript(it.name) } == true) mutableChanges.tryEmit(Unit)
             }
         }, this)
+        // What the IDE kept of the last sync is only read once the project is open, and no one says so.
+        ExternalProjectsManager.getInstance(project).runWhenInitialized(::changed)
     }
 
     /** For a change that only the caller knows about, such as a feature that has been switched on. */

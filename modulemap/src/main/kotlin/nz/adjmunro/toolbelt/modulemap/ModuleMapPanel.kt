@@ -43,7 +43,7 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
     /** How long to wait for more changes. A branch switch or a sync comes as many of them. */
     internal var updateDelay = 300.milliseconds
 
-    /** Where to go back to once the whole map is shown again. */
+    /** Where to go back to once the whole map is shown again, if that wasn't fitted in. */
     private var viewOfAll: MapView? = null
 
     init {
@@ -75,6 +75,8 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
             combine(map.filterNotNull(), options, ::Pair).collectLatest { (map, options) ->
                 val drawing = withContext(Dispatchers.Default) { draw(map, options) { ensureActive() } }
                 withContext(Dispatchers.EDT) { show(drawing) }
+                // The module it was about has gone.
+                if (drawing.options.around != options.around) this@ModuleMapPanel.options.compareAndSet(options, drawing.options)
             }
         }
     }
@@ -83,15 +85,10 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
         val before = canvas.drawing.options.around
         val after = drawing.options.around
         canvas.emptyText.text = "No modules to show"
-        if (before == null && after != null) viewOfAll = canvas.view
+        if (before == null && after != null) viewOfAll = canvas.view.takeUnless { canvas.isFitted }
         canvas.show(drawing)
-        if (after != null && after != before) canvas.fit()
-        if (after == null) {
-            viewOfAll?.let { canvas.moveTo(it) }
-            viewOfAll = null
-            // Its module has gone.
-            options.update { if (it == drawing.options.copy(around = it.around)) it.copy(around = null) else it }
-        }
+        if (before == after) return
+        if (after == null) viewOfAll?.let { canvas.moveTo(it) } ?: canvas.fit() else canvas.fit()
     }
 
     // What the actions do

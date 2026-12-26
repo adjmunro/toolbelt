@@ -13,6 +13,7 @@ import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManagerImpl
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
@@ -233,6 +234,16 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         assertTrue("moved from $at to ${middleOf(":feature:login")}", middleOf(":feature:login").distance(at) <= 1.0)
     }
 
+    fun `test a map that fitted in still does after an update, whatever is selected`() {
+        // It goes from the block at the bottom to the far side of the map.
+        select(":lone")
+        resize(620, 220)
+        save("core/model/build.gradle.kts", script(":lone"))
+        waitFor("the arrow") { ":core:model" to ":lone" in arrows() }
+        assertTrue(labels().all(::isInSight))
+        assertEquals(":lone", selected())
+    }
+
     fun `test an edit to a build script counts before it is saved`() {
         assertFalse(":lone" to ":core:model" in arrows())
         val document = FileDocumentManager.getInstance().getDocument(file("lone/build.gradle.kts"))!!
@@ -242,12 +253,21 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     }
 
     fun `test a sync adds what the scripts don't say`() {
-        sync(
-            SyncedModule(":", ""), synced(":app", ":lone"), synced(":feature:login"), synced(":feature:search"), synced(":core:net"),
-            synced(":core:model"), synced(":core:fakes"), synced(":lone"),
-        )
+        syncWithPlugin()
         waitFor("the arrow") { ":app" to ":lone" in arrows() }
     }
+
+    fun `test what the IDE kept of the last sync, which it reads after the project is open`() {
+        syncWithPlugin(isNew = false)
+        ExternalProjectsManagerImpl.getInstance(project).init()
+        waitFor("the arrow") { ":app" to ":lone" in arrows() }
+    }
+
+    /** A sync that finds a dependency no script has. */
+    private fun syncWithPlugin(isNew: Boolean = true) = sync(
+        SyncedModule(":", ""), synced(":app", ":lone"), synced(":feature:login"), synced(":feature:search"), synced(":core:net"),
+        synced(":core:model"), synced(":core:fakes"), synced(":lone"), isNew = isNew,
+    )
 
     fun `test a module that goes away takes the selection with it`() {
         click(":lone")
