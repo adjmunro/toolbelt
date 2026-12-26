@@ -54,6 +54,8 @@ tools/offscreen/run.sh <project folder> <file to open> <seconds> -Dtestscript.fi
 - Post Java mouse and key events into the event queue. Never create input at the macOS level.
 - It can't show anything macOS draws itself: title bars, the menu bar, native window drags, full screen. Leave those for Adam and say so.
 - One run at a time in each checkout.
+- It has its own copy of the Android SDK in `build/offscreen/sdk`, and points the project's `local.properties` there. Studio writes to the SDK it finds, and Adam's isn't ours to change.
+- An Android project needs `org.gradle.tooling.parallel=true` in its `gradle.properties`, or Studio stops at a question about it.
 
 ## Tests
 

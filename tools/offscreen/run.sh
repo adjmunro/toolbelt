@@ -25,6 +25,18 @@ fi
 export ANDROID_USER_HOME=$build/android-home
 mkdir -p $ANDROID_USER_HOME
 [[ -e $ANDROID_USER_HOME/analytics.settings ]] || cp $here/seed/analytics.settings $ANDROID_USER_HOME/
+# Studio writes to the Android SDK it finds, so it gets a copy. On APFS that takes no room.
+real=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+export OFFSCREEN_SDK=$build/sdk
+if [[ -d $real && ! -e $OFFSCREEN_SDK/ready ]]; then
+  mkdir -p $OFFSCREEN_SDK
+  for part in build-tools cmdline-tools licenses platform-tools platforms sources; do
+    [[ -e $real/$part ]] && cp -cR $real/$part $OFFSCREEN_SDK/
+  done
+  touch $OFFSCREEN_SDK/ready
+fi
+[[ -e $project/local.properties ]] && sed -i '' "s|^sdk\.dir=.*|sdk.dir=$OFFSCREEN_SDK|" $project/local.properties
+
 configs=($root/.intellijPlatform/sandbox/toolbelt/*/config_runIde)
 (( $#configs )) || $root/gradlew -p $root -q prepareSandbox_runIde
 for config in $root/.intellijPlatform/sandbox/toolbelt/*/config_runIde; do
