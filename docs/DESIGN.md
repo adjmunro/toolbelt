@@ -118,7 +118,27 @@ Local and remote branches are both listed. Never fetch. Re-resolve moving refs w
 - "Copy Dependency Declaration" in the editor's context menu, on Alt+Enter and in the gutter popup. The context menu entry is what makes it discoverable. **decided 2026-12-24**
 - In build scripts (`.kts` and Groovy): inlay after a `libs.*` accessor with the coordinates and version it points to. Bundles and plugins too. Read from the TOML as declared.
 - TOML completion: version refs, library refs in bundles, groups and artifacts where a local or cached source has them.
-- Not now: sorting groups, unused entries, Dependency Analysis reports, custom catalog names.
+- Not now: flagging unused entries. The IDE does that.
+
+The rest was left for later and planned on 2026-12-27, when Adam asked for everything on the list. **decided 2026-12-27**
+
+**Sorting (4.3)**
+- "Sort Catalogue Entries", in the context menu of a catalogue. It sorts the entries by name, inside each section, in every table. With a selection, only in the tables it touches. One undo takes it back.
+- A blank line ends a section. Sections stay in the order they are in, and nothing moves from one to another.
+- A comment directly above an entry moves with it. A comment at the top of a section is its heading and stays there, unless other entries in that section have comments of their own.
+- Every byte that isn't moved stays as it was: spacing, trailing comments, line endings. A file with a syntax error isn't touched.
+
+**Jumping between the catalogue and the scripts (5.1)**
+- First see what Android Studio does by itself in a synced project: ⌘-click on `libs.x` in a Kotlin and a Groovy script, and ⌘-click or Find Usages on an entry in the TOML. Build only what is missing.
+
+**Findings of the Dependency Analysis Gradle Plugin (5.2)**
+- For projects that use that plugin already. Toolbelt doesn't add it, and does nothing without it.
+- It reads the reports the plugin has written, and marks the lines in the build scripts: a dependency that isn't used, one that should be `api` or `implementation`, and on the `dependencies` block, one that is used without being declared. Each has a quick fix.
+- "Check Dependencies" runs the plugin's own task, and only on a click, as with "Why This Version?".
+- A script that changed after its report shows nothing for it, because the report may be wrong by then.
+
+**Other catalogue names (5.4)**
+- "Copy Dependency Declaration" uses the name that the synced project gives the catalogue, as the hints in scripts do. Before a sync, it takes the file's name.
 
 ## Project paths
 
