@@ -62,7 +62,10 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | main | Fixed "Why This Version?": the IDE refuses a light service whose class is open. `ServicesTest` now checks every module for that. Also the mismatch tooltip's frame and place, the width of the Module column, and the wrong text under "Allow network access" | done |
 | 2026-12-26 | main | Final run with the Gradle files view: 1,163 tests pass, verifier Compatible, zip built, seen off screen on its own and in a palette with nothing logged | done |
 | 2026-12-26 | main | Pushed up to `3b98a94`, on Adam's word. He said to move on, so the module map is next. Design written | done |
-| 2026-12-26 | agent: modulemap | `gradlemodel` learns dependencies between modules, and the new `modulemap` module draws them | running |
+| 2026-12-26 | agent: modulemap | `gradlemodel` learns dependencies between modules, and the new `modulemap` module draws them. Then two rounds of review findings fixed. Tests: 68 and 60. Branch `worktree-agent-acfbdff6e78ee5cac` | merged |
+| 2026-12-26 | agent: review 8 | `modulemap` and `gradlemodel`, with test-quality. First look: 1 must-fix, 6 should-fix, mostly accessors that gave no arrow and removed dependencies that came back. 15 of 16 planted faults got past the tests. Second look: two of the fixes were at fault, one of them drawing arrows that don't exist. Probes on `review-modulemap`, `-2` and `-3` | done |
+| 2026-12-26 | main | Took out the rule that guessed which synced dependencies are direct, as it drew arrows that don't exist. What a plugin adds has no arrow if the module can get to it another way. Re-ran the reviewer's probes on the final code: two fail, both for something left out on purpose | done |
+| 2026-12-26 | main | Final run with the module map: 1,277 tests pass, verifier Compatible, zip built. Seen off screen on a made-up project: before and after a sync, one click, a double click and test dependencies, next to the Gradle files view, with nothing logged | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 

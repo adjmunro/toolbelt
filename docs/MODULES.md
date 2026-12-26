@@ -49,7 +49,7 @@ tools/offscreen/run.sh <project folder> <file to open> <seconds> -Dtestscript.fi
 ```
 
 - The project must be a throwaway one, never one of Adam's.
-- Don't pass a `build.gradle.kts` as the file to open. The IDE takes it for a project and stops at a question.
+- Don't pass a `build.gradle.kts` or `settings.gradle.kts` as the file to open. The IDE takes it for a project and stops at a question.
 - Take pictures with `%takeScreenshot` in an IDE script, or `Component.paint` from a driver plugin that you don't commit.
 - Post Java mouse and key events into the event queue. Never create input at the macOS level.
 - It can't show anything macOS draws itself: title bars, the menu bar, native window drags, full screen. Leave those for Adam and say so.
