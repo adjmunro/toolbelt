@@ -17,8 +17,12 @@ internal object CatalogFiles {
 
     fun asCatalog(file: PsiFile?): TomlFile? = (file as? TomlFile)?.takeIf { it.name.endsWith(Catalog.FILE_SUFFIX) }
 
-    /** Gradle names a catalogue after its file: `libs.versions.toml` is `libs`. */
-    fun nameOf(file: PsiFile): String = file.originalFile.name.removeSuffix(Catalog.FILE_SUFFIX)
+    /** What scripts call the catalogue. Before a sync, that can only be told from its file: `libs.versions.toml` is `libs`. */
+    fun nameOf(file: PsiFile): String {
+        val nameOfFile = file.originalFile.name.removeSuffix(Catalog.FILE_SUFFIX)
+        val names = file.originalFile.virtualFile?.let { SyncedModel.namesOf(file.project, it) }.orEmpty()
+        return if (nameOfFile in names) nameOfFile else names.firstOrNull() ?: nameOfFile
+    }
 
     /** The settings script of the build a catalogue belongs to: the nearest one above it. */
     fun settingsScript(catalog: VirtualFile): VirtualFile? =

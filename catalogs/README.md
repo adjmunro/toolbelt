@@ -12,7 +12,7 @@ Helps with `libs.versions.toml` and the build scripts that use it.
 - "resolved 3.6.0" at the end of a line means that Gradle used another version than the one you declared.
 - ⌘-click a library's name to open it on Maven Central or MvnRepository. Google's own libraries open on Google Maven, unless you chose MvnRepository.
 - Completion offers coordinates, plugin IDs, versions and `version.ref` names. They come from the catalogue, Gradle's download cache and earlier version checks.
-- "Copy Dependency Declaration" copies a line such as `implementation(libs.okio)`.
+- "Copy Dependency Declaration" copies a line such as `implementation(libs.okio)`. If your settings script gives the catalogue another name than its file has, the line has that name after a sync.
 
 **"Why This Version?"** explains a version that isn't the one you declared. Click "resolved 3.6.0" or use the context menu. It runs Gradle's `dependencyInsight` and shows the answer in the Run tool window. If several modules got another version, it asks which one you mean.
 

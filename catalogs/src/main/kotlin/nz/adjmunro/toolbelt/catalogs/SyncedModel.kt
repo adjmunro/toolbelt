@@ -12,7 +12,9 @@ import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.vfs.VirtualFile
+import org.jetbrains.plugins.gradle.model.data.BuildScriptClasspathData
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.GradleModuleData
 import java.lang.ref.WeakReference
@@ -33,6 +35,20 @@ internal object SyncedModel {
     /** The last sync of the build in [root]. */
     fun info(project: Project, root: VirtualFile): ExternalProjectInfo? =
         ProjectDataManager.getInstance().getExternalProjectData(project, GradleConstants.SYSTEM_ID, root.path)
+
+    /** The names that settings scripts gave to [catalog], or none if no synced build uses it. */
+    fun namesOf(project: Project, catalog: VirtualFile): Collection<String> {
+        val ownBuild = CatalogFiles.buildRoot(catalog)?.path
+        val paths = listOfNotNull(catalog.path, catalog.canonicalPath)
+        return ProjectDataManager.getInstance().getExternalProjectsData(project, GradleConstants.SYSTEM_ID)
+            // Another build can use the same file under another name.
+            .sortedByDescending { it.externalProjectPath == ownBuild }
+            .firstNotNullOfOrNull { info ->
+                val catalogs = info.externalProjectStructure
+                    ?.let { ExternalSystemApiUtil.find(it, BuildScriptClasspathData.VERSION_CATALOGS) }?.data?.catalogsLocations.orEmpty()
+                catalogs.filterValues { location -> paths.any { FileUtil.pathsEqual(it, location) } }.keys.ifEmpty { null }
+            }.orEmpty()
+    }
 
     /**
      * What each artefact resolved to in the build that [catalog] belongs to. Empty if there was no sync, or the

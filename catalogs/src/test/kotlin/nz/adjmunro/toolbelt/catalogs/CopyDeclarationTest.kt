@@ -55,6 +55,38 @@ class CopyDeclarationTest : CatalogTestCase() {
         }
     }
 
+    fun `test uses the name that the synced project gives the catalogue`() {
+        openCatalog(catalog)
+        val file = myFixture.file.virtualFile
+        val root = file.parent.parent.path
+        fun copied(): String? {
+            myFixture.performEditorAction("nz.adjmunro.toolbelt.catalogs.copyDeclaration")
+            return clipboard()
+        }
+        caretAt("my-lib_one =")
+        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("other" to "$root/gradle/other.versions.toml"))
+        assertEquals("the sync doesn't know the file", "implementation(libs.my.lib.one)", copied())
+        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("deps" to file.path))
+        assertEquals("implementation(deps.my.lib.one)", copied())
+        assertNotNull(myFixture.findSingleIntention("Copy implementation(deps.my.lib.one)"))
+        caretAt("the-plugin")
+        assertEquals("alias(deps.plugins.the.plugin)", copied())
+        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("deps" to file.path, "libs" to file.path))
+        assertEquals("both names work, so the usual one", "alias(libs.plugins.the.plugin)", copied())
+    }
+
+    fun `test the build that a catalogue belongs to names it, not another one that uses it too`() {
+        openCatalog(catalog)
+        val file = myFixture.file.virtualFile
+        val root = file.parent.parent.path
+        FakeSync.run(project, "/another/build", emptyMap(), catalogs = mapOf("shared" to file.path))
+        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("deps" to file.path))
+        caretAt("two =")
+        assertNotNull(myFixture.findSingleIntention("Copy implementation(deps.two)"))
+        FakeSync.run(project, root, emptyMap())
+        assertNotNull(myFixture.findSingleIntention("Copy implementation(shared.two)"))
+    }
+
     private fun offered() = myFixture.availableIntentions.count { it.familyName.startsWith("Copy dependency") }
 
     fun `test offered on nothing else, and not when off`() {
