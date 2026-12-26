@@ -4,7 +4,6 @@ import nz.adjmunro.toolbelt.verticalmap.CodeLink
 import nz.adjmunro.toolbelt.verticalmap.Definition
 import nz.adjmunro.toolbelt.verticalmap.codeAround
 import nz.adjmunro.toolbelt.verticalmap.pointer
-import nz.adjmunro.toolbelt.verticalmap.shown
 import nz.adjmunro.toolbelt.verticalmap.sourceClass
 import nz.adjmunro.toolbelt.verticalmap.toPlace
 import org.jetbrains.kotlin.analysis.api.KaSession
@@ -46,7 +45,7 @@ internal object Koin : LibraryRule {
         val function = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol ?: return null
         if (function.callableId?.packageName?.asString()?.startsWith("org.koin") != true) return null
         val around = codeAround(call) as? KtNamedDeclaration ?: return null
-        val name = around.fqName?.shown() ?: return null
+        val name = around.fqName?.asString() ?: return null
         val binding = call.whole()
         val bound = call.boundTypes() + binding.boundTypes()
         val explicit = call.typeArguments.firstOrNull()?.typeReference?.type?.sourceClass()?.takeIf { call.name() in BLOCKS }

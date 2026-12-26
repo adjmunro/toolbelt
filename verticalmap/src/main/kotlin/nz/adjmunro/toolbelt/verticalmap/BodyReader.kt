@@ -24,6 +24,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaReceiverParameterSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
 import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
@@ -261,6 +262,8 @@ internal class BodyReader(
 
     context(_: KaSession)
     private fun library(symbol: KaCallableSymbol, element: KtElement): LibraryUse? {
+        // The `copy` of a data class has no code to go to, but it is no library either. Nor is Java in the project.
+        if (symbol.original.origin in PROJECT) return null
         val id = symbol.callableId
         val owner = id?.classId?.asSingleFqName()?.asString() ?: (symbol as? KaConstructorSymbol)?.containingClassId?.asSingleFqName()?.asString()
         val call = LibraryCall(
@@ -489,6 +492,8 @@ private fun KtLambdaExpression.callItIsFor(): KtCallExpression? {
     val parent = argument?.parent
     return (if (parent is KtValueArgumentList) parent.parent else parent) as? KtCallExpression
 }
+
+private val PROJECT = setOf(KaSymbolOrigin.SOURCE, KaSymbolOrigin.SOURCE_MEMBER_GENERATED, KaSymbolOrigin.JAVA_SOURCE, KaSymbolOrigin.PLUGIN)
 
 /** What a property of these holds is state, however the property itself is declared. */
 internal val HOLDERS = setOf(

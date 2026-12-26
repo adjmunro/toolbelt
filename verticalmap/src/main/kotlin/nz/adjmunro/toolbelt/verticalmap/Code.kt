@@ -31,9 +31,13 @@ import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import nz.adjmunro.toolbelt.verticalmap.library.classes
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.components.resolveToCall
 import org.jetbrains.kotlin.analysis.api.expressions.expressionType
+import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
+import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.scopes.memberScope
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
@@ -338,6 +342,8 @@ internal class Code(
     private fun KaCallableSymbol.declares(member: Member): Boolean =
         (sequenceOf(this) + allOverriddenSymbols).any { it.source?.toMember() == member }
 
+    suspend fun isPrivate(member: Member): Boolean = read { member.code.element?.hasModifier(KtTokens.PRIVATE_KEYWORD) == true }
+
     /** For something `expect`, its `actual`s. */
     suspend fun actuals(member: Member): List<Member> = remember("actuals", member) {
         read {
@@ -628,16 +634,57 @@ internal class Code(
 
     // Data
 
-    /** The DTOs, entities and models that a function takes or returns. */
-    suspend fun data(step: Step): List<CodeLink> = remember("data", step.member) {
-        ask(step.member.code, emptyList()) { declaration ->
-            val symbol = declaration.symbol as? KaCallableSymbol ?: return@ask emptyList()
-            val types = listOf(symbol.returnType) + (symbol as? KaFunctionSymbol)?.valueParameters.orEmpty().map { it.returnType }
-            types.flatMap { it.classes() }.filter { isOurs(it) && it.isModel() }.mapNotNull { it.link() }
+    /** A class that passes through a function. */
+    class Passed(
+        val link: CodeLink,
+        /** Whether that is for certain. If not, it may only be a question to ask with, or the state of a screen. */
+        val isCertain: Boolean,
+    )
+
+    /** The DTOs, entities and models that a function returns, takes or makes. */
+    suspend fun data(step: Step): List<Passed> = remember("data", step.member) {
+        val (returned, others) = ask(step.member.code, emptyList<Place>() to emptyList()) { declaration ->
+            val symbol = declaration.symbol as? KaCallableSymbol ?: return@ask emptyList<Place>() to emptyList()
+            val taken = (symbol as? KaFunctionSymbol)?.valueParameters.orEmpty().flatMap { it.returnType.classes() }
+            val made = declaration.code().flatMap { it.collectDescendantsOfType<KtCallExpression>() }.mapNotNull { call ->
+                (call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol as? KaConstructorSymbol)?.returnType?.sourceClass()
+            }
+            fun places(classes: List<KtClassOrObject>) = classes.distinct().filter { isOurs(it) && it.isModel() }.map { it.toPlace() }
+            places(symbol.returnType.classes()) to places(taken + made)
+        }
+        // Whatever travels only towards the data is a question, such as a filter. A model also comes back from somewhere.
+        returned.map { Passed(CodeLink(it.name, it.code), isCertain = step.place.isClass) } +
+            (others - returned.toSet()).filter { isReturned(it) }.map { Passed(CodeLink(it.name, it.code), isCertain = false) }
+    }
+
+    /** Not one of the cases of a sealed class, which says how something went and not what it is, nor where to navigate to. */
+    context(_: KaSession)
+    private fun KtClassOrObject.isModel(): Boolean = this is KtClass && (isData() || hasAnnotation("Entity", "Serializable", "JsonClass")) &&
+        superTypeListEntries.none { entry ->
+            val type = entry.typeReference?.type
+            type?.sourceClass()?.toPlace()?.isAbstract == true || type?.className()?.startsWith("androidx.navigation") == true
+        }
+
+    /** Whether any function or property of the app says that it gives a [type], or is annotated as a DTO or an entity. */
+    private suspend fun isReturned(type: Place): Boolean = remember("isReturned", type) {
+        if (read { (type.code.element as? KtClassOrObject)?.hasAnnotation("Entity", "Serializable", "JsonClass") == true }) return@remember true
+        read { filesWithWord(type.shortName, searchScope) }.any { file ->
+            read {
+                ktFile(file)?.occurrences(type.shortName).orEmpty().any { element ->
+                    val given = element.getParentOfType<KtCallableDeclaration>(strict = true, KtClassOrObject::class.java)
+                    given !is KtParameter && given?.typeReference?.isAncestor(element) == true
+                }
+            }
         }
     }
 
-    private fun KtClassOrObject.isModel(): Boolean = this is KtClass && (isData() || hasAnnotation("Entity", "Serializable", "JsonClass"))
+    /** What a ViewModel keeps for its screen: `BookState` in `StateFlow<BookState>`, but nothing for a list of books. */
+    suspend fun stateOf(member: Member): String? = remember("stateOf", member) {
+        ask(member.code, null) { declaration ->
+            val type = ((declaration as? KtProperty)?.symbol?.returnType as? KaClassType)?.takeIf { it.className()?.substringAfterLast('.') in STATES }
+            type?.typeArguments?.firstOrNull()?.type?.className()
+        }
+    }
 
     // The start
 
@@ -662,7 +709,7 @@ internal class Code(
 
     // Helpers
 
-    private fun KtDeclaration.link(): CodeLink? = ((this as? KtNamedDeclaration)?.fqName ?: containingClassOrObject?.fqName)?.let { CodeLink(it.shown(), pointer()) }
+    private fun KtDeclaration.link(): CodeLink? = ((this as? KtNamedDeclaration)?.fqName ?: containingClassOrObject?.fqName)?.let { CodeLink(it.asString(), pointer()) }
 
     /** Reads with types. Gives [otherwise] if somebody has deleted the code in the meantime. */
     private suspend fun <E : KtDeclaration, T> ask(code: SmartPsiElementPointer<out E>, otherwise: T, answer: context(KaSession) (E) -> T): T = read {

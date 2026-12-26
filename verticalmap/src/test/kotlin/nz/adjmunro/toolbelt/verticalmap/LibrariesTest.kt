@@ -104,6 +104,65 @@ class LibrariesTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test DI - a class behind an interface with its own annotations, and a definition in a companion object`() = check(
+        """
+        // file: app/Films.kt
+        import io.ktor.client.HttpClient
+        import io.ktor.client.request.get
+
+        interface FilmApi { @other.http.GET("films") suspend fun <caret>getFilms() }
+        class KtorFilmApi(private val client: HttpClient) : FilmApi { override suspend fun getFilms() { client.get("films") } }
+        interface MapApi { @GET("maps") suspend fun getMaps() }
+        class NoMaps : MapApi { override suspend fun getMaps() = Unit }
+        @dagger.Module abstract class ApiModule {
+            companion object {
+                @dagger.Provides fun films(client: HttpClient): FilmApi = KtorFilmApi(client)
+                @dagger.Provides fun maps(retrofit: retrofit2.Retrofit): MapApi = retrofit.create(MapApi::class.java)
+            }
+        }
+        class Catalogue(private val films: FilmApi, private val maps: MapApi) { suspend fun load() { films.getFilms(); maps.getMaps() } }
+        class CatalogueService(private val catalogue: Catalogue) : Service() { suspend fun start() = catalogue.load() }
+        """,
+        """
+        start: app.FilmApi.getFilms
+
+        boxes
+        ui      app.CatalogueService : start
+        middle  app.Catalogue : load
+        end     app.KtorFilmApi (app.FilmApi) : getFilms
+
+        arrows
+        app.Catalogue -> app.KtorFilmApi
+        app.CatalogueService -> app.Catalogue
+
+        labels
+        app.KtorFilmApi : app.ApiModule.Companion.films
+        """,
+    )
+
+    fun `test DI - what a library makes is the interface itself, whoever else implements it`() = check(
+        """
+        // file: app/Maps.kt
+        interface MapApi { @GET("maps") suspend fun getMaps() }
+        class NoMaps : MapApi { override suspend fun getMaps() = Unit }
+        @dagger.Module object ApiModule { @dagger.Provides fun maps(retrofit: retrofit2.Retrofit): MapApi = retrofit.create(MapApi::class.java) }
+        class Catalogue(private val maps: MapApi) { suspend fun <caret>load() { maps.getMaps() } }
+        """,
+        """
+        start: app.Catalogue.load
+
+        boxes
+        middle  app.Catalogue : load
+        end     app.MapApi : getMaps
+
+        arrows
+        app.Catalogue -> app.MapApi
+
+        labels
+        app.MapApi : app.ApiModule.maps
+        """,
+    )
+
     fun `test DI - from a definition it starts from what that provides`() = check(
         """
         // file: app/Films.kt

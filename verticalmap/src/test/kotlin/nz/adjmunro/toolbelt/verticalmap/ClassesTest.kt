@@ -605,6 +605,54 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test from a function of the interface with a default value`() = check(
+        """
+        // file: app/Films.kt
+        interface FilmApi { @GET("films") suspend fun load(limit: Int): Int }
+        interface FilmSource { suspend fun <caret>getFilms(limit: Int = 10): Int }
+        class OnlineFilms(private val api: FilmApi) : FilmSource { override suspend fun getFilms(limit: Int) = api.load(limit) }
+        class FilmFragment(private val source: FilmSource) : Fragment() { suspend fun show() { source.getFilms() } }
+        """,
+        """
+        start: app.FilmSource.getFilms
+
+        boxes
+        ui      app.FilmFragment : show
+        middle  app.OnlineFilms (app.FilmSource) : getFilms
+        end     app.FilmApi : load
+
+        arrows
+        app.FilmFragment -> app.OnlineFilms
+        app.OnlineFilms -> app.FilmApi
+        """,
+    )
+
+    fun `test from a class, without what only helps its other functions`() = check(
+        """
+        // file: app/Films.kt
+        interface FilmApi { @GET("films") suspend fun load(): Int }
+        class <caret>FilmRepository(private val api: FilmApi) {
+            private val latest = MutableStateFlow(0)
+            suspend fun getFilms(): Int { if (latest.value == 0) latest.value = fetch(); return latest.value }
+            fun count() = latest.value
+            private suspend fun fetch() = api.load()
+        }
+        class FilmFragment(private val films: FilmRepository) : Fragment() { suspend fun show() { films.getFilms(); films.count() } }
+        """,
+        """
+        start: app.FilmRepository
+
+        boxes
+        ui      app.FilmFragment : show
+        middle  app.FilmRepository : count, fetch, getFilms
+        end     app.FilmApi : load
+
+        arrows
+        app.FilmFragment -> app.FilmRepository
+        app.FilmRepository -> app.FilmApi
+        """,
+    )
+
     fun `test from the interface itself, to the wrapper and what it wraps`() = check(
         wrapped.replace("interface BookRepository {", "interface <caret>BookRepository {"),
         """

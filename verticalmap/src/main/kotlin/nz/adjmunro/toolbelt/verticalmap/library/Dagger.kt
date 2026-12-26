@@ -4,7 +4,6 @@ import nz.adjmunro.toolbelt.verticalmap.CodeLink
 import nz.adjmunro.toolbelt.verticalmap.Definition
 import nz.adjmunro.toolbelt.verticalmap.hasAnnotation
 import nz.adjmunro.toolbelt.verticalmap.pointer
-import nz.adjmunro.toolbelt.verticalmap.shown
 import nz.adjmunro.toolbelt.verticalmap.sourceClass
 import nz.adjmunro.toolbelt.verticalmap.toPlace
 import org.jetbrains.kotlin.analysis.api.KaSession
@@ -23,7 +22,7 @@ internal object Dagger : LibraryRule {
     override fun definitions(file: KtFile): List<Definition> =
         file.collectDescendantsOfType<KtNamedFunction> { it.hasAnnotation("Binds", "Provides") }.mapNotNull { function ->
             val type = function.symbol.returnType.sourceClass() ?: return@mapNotNull null
-            val name = function.fqName?.shown() ?: return@mapNotNull null
+            val name = function.fqName?.asString() ?: return@mapNotNull null
             val made = if (function.hasAnnotation("Binds")) {
                 val bound = function.valueParameters.singleOrNull()?.typeReference ?: function.receiverTypeReference
                 Made(listOfNotNull(bound?.type?.sourceClass()), emptyList(), isMaker = false, passesOn = false)

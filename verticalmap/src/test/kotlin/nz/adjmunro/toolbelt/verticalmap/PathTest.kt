@@ -284,6 +284,34 @@ class PathTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 4 - what navigation opens is not below the frame of the app`() = check(
+        """
+        // file: app/App.kt
+        @Dao interface FineDao { @Query("SELECT 1") fun getAll(): Flow<Int> }
+        @Dao interface BadgeDao { @Query("SELECT 1") fun getAll(): Flow<Int> }
+        class FineViewModel(dao: FineDao) : ViewModel() { val fines = dao.getAll() }
+        class AppViewModel(dao: BadgeDao) : ViewModel() { val badges = dao.getAll() }
+        @Composable fun FineScreen(viewModel: FineViewModel = hiltViewModel()) { Text(viewModel.fines.toString()) }
+        fun NavGraphBuilder.fines() { composable("fines") { FineScreen() } }
+        @Composable fun <caret>LibraryApp(viewModel: AppViewModel, controller: NavController) {
+            Text(viewModel.badges.toString())
+            NavHost(controller, "fines") { fines(); composable("more") { FineScreen() } }
+        }
+        """,
+        """
+        start: app.LibraryApp
+
+        boxes
+        ui      app.LibraryApp
+        vm      app.AppViewModel : badges
+        end     app.BadgeDao : getAll
+
+        arrows
+        app.AppViewModel -> app.BadgeDao
+        app.LibraryApp -> app.AppViewModel
+        """,
+    )
+
     fun `test rule 5 - only what leads to an end stays`() = check(
         """
         // file: app/Loans.kt
@@ -351,9 +379,10 @@ class PathTest : VerticalMapTestCase() {
     fun `test rule 5 - if only the start is left, it shows one step each way`() = check(
         """
         // file: app/Labels.kt
+        const val LONGEST = 40
         fun shorten(title: String) = trimmed(title)
         fun trimmed(title: String) = title.trim()
-        class LabelMaker { fun <caret>label(title: String) = shorten(title) }
+        class LabelMaker { fun <caret>label(title: String) = shorten(title).take(LONGEST) }
         class LabelPrinter(private val maker: LabelMaker) { fun print() = maker.label("Emma") }
         class LabelReport(private val printer: LabelPrinter) { fun write() = printer.print() }
         """,
@@ -407,7 +436,7 @@ class PathTest : VerticalMapTestCase() {
         boxes
         ui      app.BookFragment : show
         ui      app.SyncWorker : doWork
-        vm      app.BookViewModel : all
+        vm      app.BookViewModel : all, refresh
         middle  app.BookRepository : getBooks, store, sync
         end     app.BookApi : getBooks
         end     app.BookDao : getAll, insertAll
@@ -422,6 +451,162 @@ class PathTest : VerticalMapTestCase() {
         data
         app.BookEntity
         app.BookWithLoans
+        """,
+    )
+
+    fun `test rule 6 - what fills the table is also linked to what is on the map already`() = check(
+        """
+        // file: app/Loans.kt
+        import androidx.datastore.core.DataStore
+
+        @Entity class LoanEntity(val id: Int)
+        @Dao interface LoanDao {
+            @Query("SELECT * FROM LoanEntity") fun getAll(): Flow<List<LoanEntity>>
+            @Insert suspend fun insertAll(loans: List<LoanEntity>)
+            @Query("DELETE FROM LoanEntity") suspend fun clear()
+        }
+        @Dao interface FineDao { @Query("DELETE FROM fines") suspend fun clear() }
+        class LoanSettings(private val store: DataStore<Int>) {
+            fun order() = store.data
+            suspend fun seen() { store.updateData { 1 } }
+        }
+        interface LoanApi { @GET("loans") suspend fun getLoans(): List<Int> }
+        interface Refresher { suspend fun refresh() }
+        class LoanRefresher(private val dao: LoanDao, private val api: LoanApi, private val settings: LoanSettings, private val fines: FineDao) : Refresher {
+            override suspend fun refresh() { listOf(1).forEach { store(dao::clear) }; dao.insertAll(api.getLoans().map { LoanEntity(it) }); settings.seen(); fines.clear() }
+            private fun store(change: suspend () -> Unit) = Unit
+        }
+        class FineRefresher(private val fines: FineDao) : Refresher { override suspend fun refresh() = fines.clear() }
+        suspend fun refreshQuietly(refresher: Refresher) { try { refresher.refresh() } catch (e: Exception) { } }
+        class LoanViewModel(private val dao: LoanDao, private val settings: LoanSettings, private val refresher: LoanRefresher) : ViewModel() {
+            val loans = combine(dao.getAll(), settings.order()) { loans, _ -> loans }
+            suspend fun reload() = refreshQuietly(refresher)
+        }
+        class HomeViewModel(private val refresher: LoanRefresher) : ViewModel() { suspend fun reload() = refreshQuietly(refresher) }
+        class LoanFragment(private val viewModel: LoanViewModel) : Fragment() { fun <caret>show() { println(viewModel.loans) } }
+        class HomeFragment(private val viewModel: HomeViewModel) : Fragment() { suspend fun show() { viewModel.reload() } }
+        """,
+        """
+        start: app.LoanFragment.show
+
+        boxes
+        ui      app.LoanFragment : show
+        vm      app.LoanViewModel : loans, reload
+        middle  app.LoanRefresher (app.Refresher) : refresh
+        middle  app.refreshQuietly
+        end     app.LoanApi : getLoans
+        end     app.LoanDao : clear, getAll, insertAll
+        end     app.LoanSettings : order, seen
+
+        arrows
+        app.LoanFragment -> app.LoanViewModel
+        app.LoanRefresher -> app.LoanApi
+        app.LoanRefresher -> app.LoanDao
+        app.LoanRefresher -> app.LoanSettings
+        app.LoanViewModel -> app.LoanDao
+        app.LoanViewModel -> app.LoanSettings
+        app.LoanViewModel -> app.refreshQuietly
+        app.refreshQuietly -> app.LoanRefresher
+
+        data
+        app.LoanEntity
+        """,
+    )
+
+    fun `test rule 4 - what stands in for the network is an end like the real thing`() = check(
+        """
+        // file: app/Demo.kt
+        import io.ktor.client.request.get
+
+        data class BookDto(val title: String)
+        interface BookSource { suspend fun getBooks(): List<BookDto> }
+        class OnlineBooks(private val client: io.ktor.client.HttpClient) : BookSource { override suspend fun getBooks(): List<BookDto> { client.get("books"); return emptyList() } }
+        class DemoBooks : BookSource { override suspend fun getBooks() = readFile(); private fun readFile() = listOf(BookDto("Emma")) }
+        @dagger.Module interface SourceModule { @dagger.Binds fun source(books: DemoBooks): BookSource }
+
+        interface Resettable { fun reset() }
+        class Settings(private val store: androidx.datastore.core.DataStore<Int>) : Resettable { override fun reset() { store.data } }
+        class Labels : Resettable { override fun reset() = Unit; fun label(books: List<BookDto>) = books.size }
+
+        class Books(private val source: BookSource, private val labels: Labels) { suspend fun <caret>load() = labels.label(source.getBooks()) }
+        """,
+        """
+        start: app.Books.load
+
+        boxes
+        middle  app.Books : load
+        end     app.DemoBooks (app.BookSource) : getBooks
+
+        arrows
+        app.Books -> app.DemoBooks
+
+        labels
+        app.DemoBooks : app.SourceModule.source
+
+        data
+        app.BookDto
+        """,
+    )
+
+    fun `test rule 4 - a worker shows the function it starts with`() = check(
+        """
+        // file: app/Sync.kt
+        interface BookApi { @GET("books") suspend fun <caret>getBooks(): Int }
+        class BookWorker(private val api: BookApi) : CoroutineWorker() {
+            override suspend fun doWork(): Result { loadAll(); return Result() }
+            private suspend fun loadAll() { api.getBooks() }
+        }
+        """,
+        """
+        start: app.BookApi.getBooks
+
+        boxes
+        ui      app.BookWorker : doWork, loadAll
+        end     app.BookApi : getBooks
+
+        arrows
+        app.BookWorker -> app.BookApi
+        """,
+    )
+
+    fun `test the data strip has what comes back, and no questions or screen states`() = check(
+        """
+        // file: app/Data.kt
+        data class Book(val title: String)
+        data class Shelf(val books: List<Book>)
+        data class BookQuery(val title: String? = null)
+        data class ShelfState(val shelf: Shelf? = null)
+        @kotlinx.serialization.Serializable class ShelfRoute(val id: Int) : androidx.navigation3.runtime.NavKey
+        sealed interface Answer { data class Found(val shelf: Shelf) : Answer }
+        interface BookApi { @GET("books") fun getBooks(): List<Book> }
+        class BookRepository(private val api: BookApi) {
+            fun find(query: BookQuery): Answer { ShelfRoute(1); val shelf = Shelf(api.getBooks()); return Answer.Found(shelf) }
+            fun example() = Shelf(emptyList())
+            val latest: Shelf = Shelf(emptyList())
+        }
+        private fun shelfState(books: BookRepository): ShelfState { books.find(BookQuery("Emma")); return ShelfState() }
+        class ShelfViewModel(books: BookRepository) : ViewModel() { val state: StateFlow<ShelfState> = MutableStateFlow(shelfState(books)) }
+        class ShelfFragment(private val viewModel: ShelfViewModel) : Fragment() { fun <caret>show() { println(viewModel.state.value) } }
+        """,
+        """
+        start: app.ShelfFragment.show
+
+        boxes
+        ui      app.ShelfFragment : show
+        vm      app.ShelfViewModel : state
+        middle  app.BookRepository : find
+        middle  app.shelfState
+        end     app.BookApi : getBooks
+
+        arrows
+        app.BookRepository -> app.BookApi
+        app.ShelfFragment -> app.ShelfViewModel
+        app.ShelfViewModel -> app.shelfState
+        app.shelfState -> app.BookRepository
+
+        data
+        app.Book
+        app.Shelf
         """,
     )
 

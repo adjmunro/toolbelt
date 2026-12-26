@@ -76,7 +76,9 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
         val arrows = drawing.arrows.entries.groupBy({ it.key.first.name to it.key.second.name }, { it.value })
             .filterKeys { (from, to) -> from in shown && to in shown }
             .map { (ends, isDashed) -> MapArrow(ends.first, ends.second, isDashed.all { it }) }
-        val data = drawing.steps.filter { walk.part(it.place) >= Part.MIDDLE }.flatMap { code.data(it) }.distinctBy { it.name }
+        val states = drawing.steps.filter { walk.part(it.place) == Part.VIEW_MODEL }.mapNotNullTo(HashSet()) { code.stateOf(it.member) }
+        val data = drawing.steps.filter { walk.part(it.place) >= Part.MIDDLE }.flatMap { code.data(it) }
+            .filter { it.isCertain || it.link.name !in states }.map { it.link }.distinctBy { it.name }
         return VerticalMap(name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name })
     }
 

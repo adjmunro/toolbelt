@@ -92,6 +92,36 @@ class StateTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 7 - whatever only changes the state leads nowhere`() = check(
+        """
+        // file: app/Shelves.kt
+        data class ShelfState(val count: Int = 0, val isOpen: Boolean = false)
+        interface ShelfApi { @GET("shelves") suspend fun count(): Int }
+        class ShelfViewModel(private val api: ShelfApi) : ViewModel() {
+            private val _state = MutableStateFlow(ShelfState())
+            val state = _state.asStateFlow()
+            suspend fun load() { val count = api.count(); _state.update { it.copy(count = count) } }
+            fun close() { _state.update { it.copy(isOpen = false) } }
+            fun open() { _state.value = _state.value.copy(isOpen = true) }
+        }
+        class ShelfFragment(private val viewModel: ShelfViewModel) : Fragment() {
+            fun <caret>show() { println(viewModel.state.value); viewModel.close(); viewModel.open() }
+        }
+        """,
+        """
+        start: app.ShelfFragment.show
+
+        boxes
+        ui      app.ShelfFragment : show
+        vm      app.ShelfViewModel : _state, load, state
+        end     app.ShelfApi : count
+
+        arrows
+        app.ShelfFragment -> app.ShelfViewModel
+        app.ShelfViewModel -> app.ShelfApi
+        """,
+    )
+
     private val cards = """
         // file: app/Cards.kt
         interface CardApi { @GET("cards") suspend fun renew() }

@@ -62,10 +62,12 @@ internal class Walk(
         this@Walk.start = start
         // Rule 1: up from the start and down from the start, and never from one into the other.
         val up = async { explore(start, ::above).also { joinScreens(it) } }
-        val down = async { explore(start, ::below).also { joinViewModels(it); noteUnclear(it) } }
+        val down = async { exploreDown(start).also { joinViewModels(it); noteUnclear(it) } }
         val drawing = Drawing()
         // Every function of a DAO or a Fragment is an end. If the start is the whole class, only those with a path count.
-        addKept(drawing, up.await(), isUp = true, up.await().kept(except = if (isClass) start.filterTo(HashSet()) { isStarted(it.place) } else emptySet()))
+        // Something private that leads nowhere itself, such as a cache, only helps the others.
+        val helpers = if (isClass) start.filterTo(HashSet()) { step -> code.isPrivate(step.member) && step !in down.await().kept() } else emptySet()
+        addKept(drawing, up.await(), isUp = true, up.await().kept(except = if (isClass) start.filterTo(HashSet()) { isStarted(it.place) } else emptySet()) - helpers)
         addKept(drawing, down.await(), isUp = false, down.await().kept(except = if (isClass) start.filterTo(HashSet()) { part(it.place) == Part.END } else emptySet()))
         for ((step, links) in up.await()) if (step in start && links.openedBy.isNotEmpty()) drawing.openedBy[step.place] = links.openedBy
         // A class is there with whatever leads somewhere. A function is there because the user asked for it.
@@ -84,6 +86,9 @@ internal class Walk(
     private suspend fun explore(start: Collection<Step>, next: suspend (Step) -> Links): MutableMap<Step, Links> =
         LinkedHashMap<Step, Links>().also { exploreInto(it, start, next) }
 
+    /** The way down from [start], with rule 4 for the classes that [standIn] for network or storage. */
+    private suspend fun exploreDown(start: Collection<Step>): MutableMap<Step, Links> = explore(start, ::below).also { standIn(it) }
+
     private suspend fun exploreInto(found: MutableMap<Step, Links>, start: Collection<Step>, next: suspend (Step) -> Links) {
         var open = start.filterNotTo(LinkedHashSet()) { it in found }
         while (open.isNotEmpty()) {
@@ -94,11 +99,11 @@ internal class Walk(
     }
 
     /** Rule 5: only what leads to an end. That takes out buttons, themes and loggers. */
-    private fun Map<Step, Links>.kept(except: Set<Step> = emptySet(), isEnd: (Links) -> Boolean = Links::isEnd): Set<Step> {
+    private fun Map<Step, Links>.kept(except: Set<Step> = emptySet(), isEnd: (Step, Links) -> Boolean = { _, links -> links.isEnd }): Set<Step> {
         val before = HashMap<Step, MutableList<Step>>()
         for ((step, links) in this) for (link in links.to) before.getOrPut(link.step, ::ArrayList) += step
         val kept = LinkedHashSet<Step>()
-        val open = ArrayDeque(filter { (step, links) -> isEnd(links) && step !in except }.keys)
+        val open = ArrayDeque(filter { (step, links) -> isEnd(step, links) && step !in except }.keys)
         while (open.isNotEmpty()) {
             val step = open.removeFirst()
             if (kept.add(step)) open += before[step].orEmpty()
@@ -173,6 +178,10 @@ internal class Walk(
 
     private suspend fun rank(place: Place): Int = part(place).ordinal
 
+    private val standIns = ConcurrentHashMap<Place, Reach>()
+
+    private suspend fun reach(place: Place): Reach? = standIns[place] ?: code.reach(place)
+
     // Down
 
     private val below = ConcurrentHashMap<Step, Links>()
@@ -184,12 +193,14 @@ internal class Walk(
 
     private suspend fun findBelow(step: Step): Links {
         // Rule 4: the first network or storage class is the end.
-        if (part(step.place) == Part.END) return Links(isEnd = true, reach = setOfNotNull(code.reach(step.place)))
+        if (part(step.place) == Part.END) return Links(isEnd = true, reach = setOfNotNull(reach(step.place)))
         val links = ArrayList<Link>()
         val reach = HashSet<Reach>()
         val unclear = HashMap<Place, List<Step>>()
         var isEnd = false
-        for (use in code.uses(step)) when (use) {
+        val uses = code.uses(step)
+        val written = uses.mapNotNullTo(HashSet()) { use -> (use as? OwnUse)?.takeIf { it.isWrite && isStateOf(step.place, it) }?.member }
+        for (use in uses) when (use) {
             is LibraryUse -> {
                 val itsReach = code.libraries.firstNotNullOfOrNull { it.reach(use.call) }?.takeIf { step.isOwn() }
                 if (itsReach != null) reach += itsReach
@@ -199,7 +210,8 @@ internal class Walk(
                 for (named in use.named) code.started(named)?.let { links += Link(it, isDashed = true) }
             }
             is OwnUse -> {
-                if (!isFollowed(step, use)) continue
+                // Rule 7: whoever writes state doesn't use what others write to it. `state.value = state.value.copy()` reads it too.
+                if (use.member in written || !isFollowed(step, use)) continue
                 val targets = targets(step, use)
                 // Rule 3
                 links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && rank(it.step.place) >= rank(step.place) }
@@ -210,10 +222,42 @@ internal class Walk(
         return Links(links.distinctBy { it.step to it.isDashed }, isEnd, reach, unclear = unclear)
     }
 
+    /**
+     * Rule 4: if DI provides a class that leads nowhere, and another class with the same interface is network or storage, the
+     * first takes the place of the other. A demo that reads its answers from a file does, and so does a cache in memory.
+     */
+    private suspend fun standIn(down: MutableMap<Step, Links>) {
+        val kept = down.kept()
+        for (place in down.keys.filter { it !in kept }.mapTo(LinkedHashSet()) { it.place }) {
+            if (!place.isClass || place.isAbstract || part(place) != Part.MIDDLE || kept.any { it.place == place }) continue
+            // What others call. The rest is behind that, and nothing behind an end is on the map.
+            val called = down.filterKeys { it.place != place }.values.flatMapTo(HashSet()) { links -> links.to.map { it.step } }
+            val (outside, inside) = down.keys.filter { it.place == place }.partition { it in called || it in start }
+            val reach = insteadOf(place, outside) ?: continue
+            // It may lead somewhere from its other functions, and then it only shares an interface.
+            if (explore(code.steps(place), ::below).kept().isNotEmpty()) continue
+            standIns[place] = reach
+            parts[place] = Part.END
+            below.keys.removeIf { it.place == place }
+            down.keys.removeAll(inside.toSet())
+            for (step in outside) down[step] = below(step)
+        }
+    }
+
+    /** What the class would be that DI could give in place of [place], for one of the functions in [called]. */
+    private suspend fun insteadOf(place: Place, called: List<Step>): Reach? {
+        for (type in code.parents(place)) {
+            if (!type.isAbstract || code.definitions(type).none { place in it.makes }) continue
+            val isCalled = code.steps(type).any { step -> (code.member(place, step.member) as? Code.Found.Here)?.member.let { found -> called.any { it.member == found } } }
+            if (isCalled) code.heirs(type).filter { !it.isAbstract && it != place }.firstNotNullOfOrNull { code.reach(it) }?.let { return it }
+        }
+        return null
+    }
+
     /** Rule 10: a box says that it uses an interface with too many implementations, if any of those leads somewhere. */
     private suspend fun noteUnclear(down: MutableMap<Step, Links>) {
         for ((step, links) in down.toMap()) {
-            val types = links.unclear.filterValues { implementations -> explore(implementations, ::below).kept().any { it in implementations } }.keys
+            val types = links.unclear.filterValues { implementations -> exploreDown(implementations).kept().any { it in implementations } }.keys
             if (types.isNotEmpty()) down[step] = Links(links.to, isEnd = true, links.reach, links.notes + types.map { MapNote.UsedThrough(it.name) }, links.openedBy)
         }
     }
@@ -223,8 +267,8 @@ internal class Walk(
 
     /** Whether [use] leads down, apart from where it leads to. */
     private suspend fun isFollowed(step: Step, use: OwnUse): Boolean {
-        // Rule 7: whoever writes state doesn't use what others write to it.
-        if (use.isWrite && isStateOf(step.place, use)) return false
+        // Putting a screen into the navigation is no use of it, or a map of the app's frame would have every screen.
+        if (use.opening == Opening.NAVIGATION && use.member.isComposable) return false
         // Rule 11: such a function only runs the block, unless it is there to write the state.
         if (use.hasBlock && !use.member.isComposable) return use.receiver is Receiver.Self && writesState(step.place, use.member)
         return true
@@ -237,8 +281,18 @@ internal class Walk(
 
     private suspend fun findAbove(step: Step): Links {
         // Rule 4: Android starts these by itself. If what this function does is up to its caller, that one matters too.
-        if (step.given.isEmpty() && isStarted(step.place)) return Links(isEnd = true, openedBy = if (isScreenClass(step.place)) code.whoOpens(step.place) else emptyList())
+        val entry = code.started(step.place)
+        if (step.given.isEmpty() && isStarted(step.place) && (entry == null || entry == step)) return Links(isEnd = true, openedBy = if (isScreenClass(step.place)) code.whoOpens(step.place) else emptyList())
+        // Rule 4: a worker starts with one function, so the path goes on to that inside the class.
+        if (step.given.isEmpty() && entry != null) {
+            val inside = search(step).to.filter { it.step.place == step.place }
+            return Links(inside, isEnd = inside.isEmpty())
+        }
         code.destination(step)?.let { return Links(isEnd = true, openedBy = code.whoNames(it)) }
+        return search(step)
+    }
+
+    private suspend fun search(step: Step): Links {
 
         val links = ConcurrentLinkedQueue<Link>()
         val notes = ConcurrentHashMap.newKeySet<MapNote>()
@@ -365,7 +419,8 @@ internal class Walk(
             val holders = ConcurrentHashMap.newKeySet<Step>()
             code.sitesOfClass(viewModel) { site ->
                 val step = Step(site.place, site.member)
-                if (part(site.place) == Part.UI && viewModel in code.holds(step)) holders += step
+                // The property that holds it is no part of the path.
+                if (part(site.place) == Part.UI && viewModel in code.holds(step)) holders += code.steps(site.place).firstOrNull { it.member.isInit } ?: step
             }
             val screens = holders.sortedBy { it.member.key }
             for (step in steps) up[step] = up.getValue(step).with(screens.map { Link(it, isDashed = true) })
@@ -380,6 +435,7 @@ internal class Walk(
             val steps = code.steps(viewModel)
             down[screen] = down.getValue(screen).with(steps.map { Link(it, isDashed = true) })
             exploreInto(down, steps, ::below)
+            standIn(down)
         }
     }
 
@@ -450,8 +506,11 @@ internal class Walk(
      * all of them.
      */
     private suspend fun classesBehind(type: Place, from: Place, annotations: Set<String>, seen: Set<Place> = emptySet()): List<Place>? {
-        if (!type.isAbstract || code.reach(type) != null) return listOf(type)
+        if (!type.isAbstract) return listOf(type)
         val definitions = code.definitions(type).filterNot { it.passesOn }
+        // A library makes the object, as Room and Retrofit do.
+        val isMadeByLibrary = code.reach(type) != null && definitions.all { it.makes.isEmpty() } && (definitions.isNotEmpty() || code.heirs(type).isEmpty())
+        if (isMadeByLibrary) return listOf(type)
         val qualified = definitions.filter { definition -> definition.annotations.any { it in annotations } }.ifEmpty { definitions }
         val provided = qualified.flatMap { it.makes }.distinct()
         val inner = qualified.flatMap { it.wraps }.distinct()
@@ -486,7 +545,7 @@ internal class Walk(
             val links = call.uses.filterIsInstance<OwnUse>().flatMap { use ->
                 targets(call.from, use).links.filter { rank(it.step.place) > Part.UI.ordinal }.map { link -> Triple(use.screens.filter { it.member == composable.member }.ifEmpty { listOf(call.from) }, link, use) }
             }
-            val down = explore(links.map { it.second.step }, ::below)
+            val down = exploreDown(links.map { it.second.step })
             val kept = down.kept()
             val leading = links.filter { it.second.step in kept }
             addKept(drawing, down, isUp = false, kept)
@@ -504,31 +563,42 @@ internal class Walk(
 
     // Rule 6
 
-    /** If the map has a table on it but not the network, adds whatever fills that table, up to the worker and down to the network. */
+    /**
+     * If the map has a table on it but not the network, adds whatever fills that table. From there it goes up to the worker
+     * and down to the network, and both ways to what is on the map already, because leaving out that link would be odd.
+     */
     private suspend fun fillTables(drawing: Drawing) {
         val ends = drawing.steps.filter { part(it.place) == Part.END }
-        val reached = ends.mapNotNullTo(HashSet()) { code.reach(it.place) } + drawing.reach.values.flatten()
+        val reached = ends.mapNotNullTo(HashSet()) { reach(it.place) } + drawing.reach.values.flatten()
         if (Reach.NETWORK in reached) return
+        val shown = drawing.steps.mapTo(HashSet()) { it.place.name }
         val fillers = ends.filter { code.reach(it.place) == Reach.STORAGE }.flatMap { code.fillers(it) }.distinct()
         for (filler in fillers) {
             val up = explore(listOf(filler)) { step ->
-                if (step != filler && (usesNetwork(step).isNotEmpty() || isWorker(step.place))) Links(isEnd = true) else above(step).let { Links(it.to.filter { link -> !link.isDashed }) }
+                if (step != filler && (usesNetwork(step).isNotEmpty() || isWorker(step.place))) Links(isEnd = true) else solid(above(step))
             }
             addKept(drawing, up, isUp = true)
             for (source in up.filter { it.value.isEnd && it.key != filler }.keys) {
-                val network = usesNetwork(source)
-                addKept(drawing, network, isUp = false, network.kept { Reach.NETWORK in it.reach })
-                val workers = explore(listOf(source)) { step -> if (isWorker(step.place)) Links(isEnd = true) else above(step).let { Links(it.to) } }
-                addKept(drawing, workers, isUp = true)
+                val down = exploreDown(listOf(source))
+                addKept(drawing, down, isUp = false, down.kept { _, links -> Reach.NETWORK in links.reach })
+                val known = down.filterKeys { it.place.name in shown || it.place == source.place }
+                addKept(drawing, known, isUp = false, known.kept { step, _ -> parts[step.place] == Part.END })
+                val callers = explore(listOf(source)) { step ->
+                    if (step.place.name in shown && step.place != source.place) Links(isEnd = true)
+                    else solid(above(step)).let { Links(it.to, isEnd = it.isEnd && isWorker(step.place)) }
+                }
+                addKept(drawing, callers, isUp = true)
             }
         }
     }
+
+    private fun solid(links: Links) = Links(links.to.filter { !it.isDashed }, links.isEnd)
 
     private suspend fun isWorker(place: Place) = code.started(place) != null
 
     /** The way from [step] to the network. Empty if there is none. */
     private suspend fun usesNetwork(step: Step): Map<Step, Links> =
-        explore(listOf(step), ::below).takeIf { found -> found.values.any { Reach.NETWORK in it.reach } }.orEmpty()
+        exploreDown(listOf(step)).takeIf { found -> found.values.any { Reach.NETWORK in it.reach } }.orEmpty()
 
     // Rule 5
 

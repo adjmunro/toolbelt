@@ -17,12 +17,12 @@ import org.jetbrains.kotlin.analysis.api.types.fullyExpandedType
 import org.jetbrains.kotlin.analysis.api.types.lowerBoundIfFlexible
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassInitializer
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEnumEntry
@@ -35,6 +35,7 @@ import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
@@ -70,14 +71,16 @@ internal fun KtDeclaration.toMember(): Member? {
         code = pointer(),
         writtenIn = owner?.toPlace() ?: Place(key, fqName?.asString() ?: name.orEmpty(), name.orEmpty(), pointer(), isClass = false, isAbstract = false),
         isComposable = isComposable(),
-        isAbstract = this !is KtParameter && code().isEmpty() && (hasModifier(KtTokens.EXPECT_KEYWORD) || owner != null && isWithoutBody()),
+        isAbstract = this !is KtParameter && isWithoutBody() && (hasModifier(KtTokens.EXPECT_KEYWORD) || owner != null),
         hasCode = code().isNotEmpty(),
     )
 }
 
 private fun KtDeclaration.isWithoutBody() = when (this) {
+    // The default value of a parameter is no body.
     is KtNamedFunction -> !hasBody()
-    is KtProperty -> hasModifier(KtTokens.ABSTRACT_KEYWORD) || (ownerClass() as? KtClass)?.isInterface() == true || ownerClass()?.hasModifier(KtTokens.EXPECT_KEYWORD) == true
+    is KtProperty -> code().isEmpty() && (hasModifier(KtTokens.ABSTRACT_KEYWORD) || hasModifier(KtTokens.EXPECT_KEYWORD) ||
+        (ownerClass() as? KtClass)?.isInterface() == true || ownerClass()?.hasModifier(KtTokens.EXPECT_KEYWORD) == true)
     else -> false
 }
 
@@ -113,10 +116,13 @@ private fun KtDeclaration.path(): String {
 /** The code that runs when this is called or read. */
 internal fun KtDeclaration.code(): List<KtElement> = when (this) {
     is KtNamedFunction -> listOfNotNull(bodyExpression) + valueParameters.mapNotNull { it.defaultValue }
-    is KtProperty -> listOfNotNull(initializer, delegateExpression) + accessors.mapNotNull { it.bodyExpression }
+    is KtProperty -> listOfNotNull(initializer?.takeUnless { it.isLiteral() }, delegateExpression) + accessors.mapNotNull { it.bodyExpression }
     is KtClassOrObject -> initCode()
     else -> emptyList()
 }
+
+/** Nothing leads on from `21` or `"loans"`. */
+private fun KtExpression.isLiteral(): Boolean = this is KtConstantExpression || this is KtStringTemplateExpression && !hasInterpolation()
 
 /** The value of a property only counts for whoever reads it, so it isn't in here. */
 private fun KtClassOrObject.initCode(): List<KtElement> =
@@ -184,6 +190,3 @@ internal fun KaType.className(): String? = when (val type = lowerBoundIfFlexible
     is KaDefinitelyNotNullType -> type.original.className()
     else -> null
 }
-
-/** Without the companion object, as on the map. */
-internal fun FqName.shown(): String = asString().replace(".Companion", "")
