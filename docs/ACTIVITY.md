@@ -60,6 +60,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | agent: review 7 | `gradlefiles` and `gradlemodel`, with test-quality. 4 must-fix, 4 should-fix, mostly wrong or doubled entries: after a failed sync, through a symlink, with both a Groovy and a Kotlin script, and for renamed modules. Fast and clean with 500 modules. A second look found five more, one of them a new doubled entry. Probes on `worktree-agent-a1fb1d79d2a0c9217` | done |
 | 2026-12-26 | agent: readmes | A README with pictures for each module, linked from the main one. Taking the pictures found that "Why This Version?" never worked in a real IDE | merged |
 | 2026-12-26 | main | Fixed "Why This Version?": the IDE refuses a light service whose class is open. `ServicesTest` now checks every module for that. Also the mismatch tooltip's frame and place, the width of the Module column, and the wrong text under "Allow network access" | done |
+| 2026-12-26 | main | Final run with the Gradle files view: 1,163 tests pass, verifier Compatible, zip built, seen off screen on its own and in a palette with nothing logged | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
@@ -76,6 +77,7 @@ Tests and the scripted sandbox runs can't press keys or click, so nobody has see
 - **Bongo cat:** all of it, with your own keyboard layout or input method.
 - **Zen mode:** whether double Esc feels right on a real keyboard, full screen, the title bar, and Run staying hidden when you start an app.
 - **Palettes:** everything with a real mouse. The tabs next to the red, yellow and green buttons, dragging by the strip, snapping a window the IDE floats by its own title bar, more than one screen, and any window tiling tool.
+- **Gradle files:** the icon at its real size, the right-click menu, and whether following the editor feels right.
 - **The plugin:** installing and removing it without a restart.
 
 ## Order of work
