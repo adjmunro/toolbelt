@@ -188,6 +188,38 @@ class StateTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 8 - a function that draws part of a list counts as UI`() = check(
+        """
+        $loans
+        fun androidx.compose.foundation.lazy.LazyListScope.<caret>loanRows(loan: Int) { item { LoanRow(loan) } }
+        @Composable fun LoanRow(loan: Int) { Text(loan.toString()) }
+        @Composable fun LoanScreen(viewModel: LoanViewModel) {
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+            androidx.compose.foundation.lazy.LazyColumn { loanRows(state) }
+        }
+        fun NavGraphBuilder.loans(viewModel: LoanViewModel) { composable("loans") { LoanScreen(viewModel) } }
+        """,
+        """
+        start: app.loanRows
+
+        boxes
+        ui      app.LoanScreen
+        ui      app.loanRows
+        vm      app.LoanViewModel : _uiState, uiState
+        middle  app.LoanRepository : getLoans
+        end     app.LoanDao : getAll
+
+        arrows
+        app.LoanRepository -> app.LoanDao
+        app.LoanScreen -> app.LoanViewModel
+        app.LoanScreen -> app.loanRows
+        app.LoanViewModel -> app.LoanRepository
+
+        opened by
+        app.LoanScreen : app.loans
+        """,
+    )
+
     fun `test rule 8 - state that navigation passes to a screen belongs to that screen`() = check(
         """
         $loans

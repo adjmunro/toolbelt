@@ -312,6 +312,53 @@ class PathTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test the function with the navigation in it shows its screens`() = check(
+        """
+        // file: app/App.kt
+        @Composable fun FineScreen() { Text("") }
+        @Composable fun LoanScreen() { Text("") }
+        @Composable fun <caret>LibraryNavigation(controller: NavController) {
+            NavHost(controller, "fines") { composable("fines") { FineScreen() }; composable("loans") { LoanScreen() } }
+        }
+        """,
+        """
+        start: app.LibraryNavigation
+
+        boxes
+        ui      app.FineScreen
+        ui      app.LibraryNavigation
+        ui      app.LoanScreen
+
+        arrows
+        app.LibraryNavigation -> app.FineScreen
+        app.LibraryNavigation -> app.LoanScreen
+        """,
+    )
+
+    fun `test a companion object is in the part of its class`() = check(
+        """
+        // file: app/Backup.kt
+        interface BackupApi { @POST("backup") suspend fun send() }
+        class BackupWorker(private val api: BackupApi) : CoroutineWorker() {
+            override suspend fun doWork(): Result { api.send(); return Result() }
+            companion object { fun request() = OneTimeWorkRequestBuilder<BackupWorker>().build() }
+        }
+        class Backups(private val manager: WorkManager) { fun <caret>start() { manager.enqueue(BackupWorker.request()) } }
+        """,
+        """
+        start: app.Backups.start
+
+        boxes
+        ui      app.BackupWorker : doWork, request
+        middle  app.Backups : start
+        end     app.BackupApi : send
+
+        arrows
+        app.BackupWorker -> app.BackupApi
+        app.Backups -> app.BackupWorker
+        """,
+    )
+
     fun `test rule 5 - only what leads to an end stays`() = check(
         """
         // file: app/Loans.kt

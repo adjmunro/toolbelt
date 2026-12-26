@@ -44,7 +44,8 @@ import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
 
 internal fun KtClassOrObject.toPlace(): Place {
     // To anyone who reads the map, a companion object is part of its class.
-    val shown = (this as? KtObjectDeclaration)?.takeIf { it.isCompanion() }?.containingClassOrObject ?: this
+    val outer = (this as? KtObjectDeclaration)?.takeIf { it.isCompanion() }?.containingClassOrObject
+    val shown = outer ?: this
     return Place(
         key = path(),
         name = shown.fqName?.asString() ?: shown.name.orEmpty(),
@@ -52,6 +53,7 @@ internal fun KtClassOrObject.toPlace(): Place {
         code = pointer(),
         isClass = true,
         isAbstract = this is KtClass && (isInterface() || isAbstractOrSealed()) || hasModifier(KtTokens.EXPECT_KEYWORD),
+        outer = outer?.toPlace(),
     )
 }
 

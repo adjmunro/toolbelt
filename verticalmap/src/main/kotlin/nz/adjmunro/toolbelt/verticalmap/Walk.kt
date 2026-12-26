@@ -139,6 +139,7 @@ internal class Walk(
 
     /** The first that fits, whatever the class is called and wherever it is. */
     suspend fun part(place: Place): Part = parts[place] ?: when {
+        place.outer != null -> part(place.outer)
         isUi(place) -> Part.UI
         isViewModel(place) || isShared(place) -> Part.VIEW_MODEL
         code.reach(place) != null -> Part.END
@@ -148,7 +149,9 @@ internal class Walk(
     private suspend fun isUi(place: Place): Boolean {
         if (code.isComposable(place)) return true
         val types = if (place.isClass) code.superTypes(place) else code.signature(place)
-        return types.any { it in STARTED || it in SHOWN } || code.started(place) != null || !place.isClass && VIEW_MODEL in types
+        if (types.any { it in STARTED || it in SHOWN } || code.started(place) != null) return true
+        // `LazyListScope.books(books)` is no composable, but only draws. A class can take such things and still be about data.
+        return !place.isClass && types.any { it == VIEW_MODEL || it.startsWith("androidx.compose.") || it.startsWith("androidx.navigation") }
     }
 
     private suspend fun isViewModel(place: Place) = place.isClass && VIEW_MODEL in code.superTypes(place)
@@ -213,8 +216,7 @@ internal class Walk(
                 // Rule 7: whoever writes state doesn't use what others write to it. `state.value = state.value.copy()` reads it too.
                 if (use.member in written || !isFollowed(step, use)) continue
                 val targets = targets(step, use)
-                // Rule 3
-                links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && rank(it.step.place) >= rank(step.place) }
+                links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && isBelow(it.step.place, step.place) }
                 if (targets.usedThrough != null) unclear[targets.usedThrough] = implementations(targets.usedThrough, use.member)
             }
         }
@@ -273,6 +275,10 @@ internal class Walk(
         if (use.hasBlock && !use.member.isComposable) return use.receiver is Receiver.Self && writesState(step.place, use.member)
         return true
     }
+
+    /** Rule 3. A worker often has the function that enqueues it in its companion object, and that is a way down to it too. */
+    private suspend fun isBelow(place: Place, from: Place) =
+        rank(place) >= rank(from) || place.outer != null && code.started(place.outer) != null
 
     /** Rule 9: a library that only a base class calls says nothing about this screen. */
     private suspend fun Step.isOwn() = member.writtenIn == place || member.writtenIn.name == place.name || part(place) != Part.UI && part(place) != Part.VIEW_MODEL
@@ -534,7 +540,7 @@ internal class Walk(
 
     /** From a composable that only takes its state, goes on where that is set, and down from there. */
     private suspend fun followArguments(start: Step, drawing: Drawing) {
-        if (!start.member.isComposable) return
+        if (!start.member.isComposable && (start.place.isClass || part(start.place) != Part.UI)) return
         followArguments(start, null, drawing, HashSet())
     }
 
@@ -606,6 +612,10 @@ internal class Walk(
     private suspend fun showNeighbours(start: Set<Step>, drawing: Drawing) {
         for (step in start) {
             for (link in below(step).to) drawing.add(step, link.step, link.isDashed)
+            // For the function with the navigation in it, those are its screens.
+            for (use in code.uses(step)) if (use is OwnUse && use.opening == Opening.NAVIGATION && use.member.isComposable) {
+                for (link in targets(step, use).links) drawing.add(step, link.step, isDashed = false)
+            }
             for (link in above(step).to) drawing.add(link.step, step, link.isDashed)
         }
     }
@@ -642,7 +652,6 @@ internal class Walk(
         /** The rest of the UI. Nothing starts it, so a path goes on from there. */
         private val SHOWN = setOf(
             "android.view.View", "android.app.Dialog", "androidx.recyclerview.widget.RecyclerView.Adapter", "androidx.recyclerview.widget.RecyclerView.ViewHolder",
-            "androidx.navigation.NavController", "androidx.navigation.NavGraphBuilder",
         )
     }
 }
