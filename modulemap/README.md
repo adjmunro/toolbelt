@@ -52,7 +52,7 @@ With 500 modules and nearly 4,000 dependencies, the layout takes less than 0.1 s
 ## Limits
 
 - **A dependency that a loop, a function or a convention plugin adds is only known after a sync.** If you take it out of the plugin, its dashed arrow stays until the next one.
-- **Some of what a plugin adds looks just like what comes through another module, and then it has no arrow.** If a plugin adds `:analytics` to both `:app` and `:feature`, and `:app` uses `:feature`, only `:feature` has a dashed arrow to it. The same goes for a module that is only needed at run time, and for the native and Android parts of a multiplatform module, unless it's needed there and nothing else leads to it.
+- **Some of what a plugin adds looks just like what comes through another module, and then it has no arrow.** If a plugin adds `:analytics` to both `:app` and `:feature`, and `:app` uses `:feature`, only `:feature` has a dashed arrow to it. The same goes for what a plugin adds only for run time, or only to the native or Android part of a multiplatform module.
 - If a script changes while the IDE is closed or the map is switched off, nobody knows what a plugin added and what was taken out. So its module, and those below it, have no dashed arrows until the next sync.
 - A script that you save while a sync is running counts as what that sync saw. If you took something out of it just then, it has a dashed arrow until the next sync.
 - A dependency on an included build that a script writes as `group:name` has a dashed arrow.

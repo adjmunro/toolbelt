@@ -187,14 +187,8 @@ internal class ModuleDependencies(private val project: Project) {
             return synced.onCompile.flatMap { (from, targets) ->
                 ProgressManager.checkCanceled()
                 val fromOthers = BitSet()
-                fun has(node: CodePart) = passedOnBy[number(node)]?.let(fromOthers::or)
-                for (to in targets) {
-                    has(to)
-                    // The fixtures of a module can pass on the module itself.
-                    if (to.part != Part.MAIN) fromOthers.set(number(to.copy(part = Part.MAIN)))
-                }
+                for (to in targets) passedOnBy[number(to)]?.let(fromOthers::or)
                 val main = from.copy(part = Part.MAIN)
-                if (from.part == Part.TEST) has(from.copy(part = Part.FIXTURES))
                 targets.map { Link(from, it) }.filter { link ->
                     // Tests have whatever the code they test has.
                     val isInherited = from.part == Part.TEST && Link(main, link.to).let { it in synced.links || it in isPassedOn }
