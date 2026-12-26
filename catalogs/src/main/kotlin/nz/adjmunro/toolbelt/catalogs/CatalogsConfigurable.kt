@@ -58,8 +58,8 @@ class CatalogsConfigurable :
                     checkBox("Allow network access")
                         .bindSelected({ draft.network }, { draft = draft.copy(network = it) })
                         .comment(
-                            "Reads version lists from the project's own repositories, Maven Central, Google Maven and the " +
-                                "Gradle plugin portal, for catalogues open in an editor. Off means no requests at all.",
+                            "Reads version lists from the repositories the project declares, for catalogues open in an " +
+                                "editor. Off means no requests at all.",
                         )
                 }
             }

@@ -9,6 +9,8 @@ import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.editor.event.EditorMouseEvent
 import com.intellij.openapi.editor.event.EditorMouseListener
 import com.intellij.openapi.editor.event.EditorMouseMotionListener
+import com.intellij.openapi.ui.popup.Balloon
+import com.intellij.ui.HintHint
 import java.awt.Point
 import java.lang.ref.WeakReference
 import kotlin.time.Duration.Companion.milliseconds
@@ -54,13 +56,17 @@ class MismatchTooltip(private val scope: CoroutineScope) {
         if (!inlay.isValid) return
         val bounds = inlay.bounds ?: return
         val hint = (inlay.renderer as MismatchRenderer).hint
-        TooltipController.getInstance()
-            .showTooltip(inlay.editor, Point(bounds.x + bounds.height, bounds.y + bounds.height), hint.tooltip, false, GROUP)
+        val point = Point(bounds.x + bounds.height, bounds.y + bounds.height)
+        // The same kind of balloon as the IDE's own error tooltips, below the hint so that it doesn't cover it.
+        val balloon = HintHint(inlay.editor, point)
+            .setAwtTooltip(true).setPreferredPosition(Balloon.Position.below).setShowImmediately(true)
+        TooltipController.getInstance().showTooltip(inlay.editor, point, hint.tooltip, ANY_WIDTH, false, GROUP, balloon)
     }
 
     companion object {
         private val GROUP = TooltipGroup("nz.adjmunro.toolbelt.mismatch", 0)
         private val DELAY = 300.milliseconds
+        private const val ANY_WIDTH = 0
 
         /** Whether the mouse was last seen on a hint. EDT only. */
         var active: Boolean = false

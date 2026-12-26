@@ -69,7 +69,7 @@ Discussed separately on 2026-11-19. The open questions were settled in the desig
 | 5.1 | Jump between the TOML and the build scripts. The IDE seems to do this already, which is still to be confirmed | Later |
 | 5.2 | Unused entries. The IDE already flags those with no references. More useful would be the Dependency Analysis Gradle Plugin's findings for each module, unused and misdeclared, shown in the IDE | Later |
 | 5.3 | Autocomplete in the TOML | Done |
-| 5.4 | Other catalogue names and locations | Later |
+| 5.4 | Other catalogue names and locations. Any `*.versions.toml` works, and the hints in build scripts follow the synced project's names. "Copy Dependency Declaration" still takes the name from the file | Later |
 
 ## 6. Gradle project paths
 

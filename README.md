@@ -53,35 +53,21 @@ Settings, Tools, Toolbelt has a switch for each feature. Switches apply at once,
 
 No action has a keyboard shortcut by default. Search for its name in Keymap to add one.
 
+Each feature is a module with a page of its own, which has pictures, settings, limits and how it works.
+
 | Feature | What it does | Where to find it |
 |---|---|---|
-| Rainbow brackets and indent guides | Colours brackets, tags and indent guides by depth. Can fade everything outside the caret's scope | Colours: Editor, Color Scheme |
-| Git blame | Author, date and message at the end of the caret's line and in the status bar. Hold ⌥ to swap between relative and exact dates | Right-click the text |
-| Diff base | Marks the files and lines you changed since the last commit, or since a commit, a branch or the parent branch in a stack. Off until you pick one | "Diff: off" in the status bar, or right-click a commit in the Git log |
-| Version catalogues | Shows what `libs.x` stands for, completes TOML entries, offers newer versions, copies declarations, and runs "Why This Version?" | Gutter icons in the TOML, ⌘-click, context menu |
-| Gradle project paths | Completes, checks and links `project(":x")` | As you type, and ⌘-click |
-| Expect and actual | Lists `expect` declarations and their missing actuals, writes stubs, and copies the list as Markdown | Tool window and gutter icons |
-| Type mismatch hints | Shows only the part of a Kotlin type that differs, at the end of the line | Hover for the full types |
-| Checked exceptions | Warns about checked exceptions that Kotlin code neither catches nor declares, with fixes | ⌥⏎ on the warning |
-| Bongo cat | Taps along as you type | |
-| Zen mode | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
-| Palettes | Separate windows that hold several tool windows, with tabs | Window, Palettes, or right-click a tool window's header |
-
-### Zen mode
-
-- It is not the IDE's own "Zen Mode", which is next to it in the menu. That one hides line numbers and more, and has nothing like double Esc.
-- Editor tabs stay unless you hide them in Settings, Toolbelt, Zen Mode. The toolbar and status bar can come back with double Esc too.
-- An Esc that closes something doesn't count. In the terminal Esc belongs to the program running there, so click into the editor first or give the action a shortcut.
-- A tool window that opens in the background, such as Run, stays hidden until double Esc. One that takes the focus shows.
-- Palettes and floating tool windows stay where they are.
-- Updating or removing Toolbelt ends zen mode. A project that was closed in zen mode may then open with its tool windows hidden. Their buttons bring them back.
-
-### Palettes
-
-- **Fill one:** drag a tool window in by its header or button, or right-click its header and choose "Move to Palette".
-- **Join and split:** drag one floating window onto or against another, and a coloured area shows where it will land. Drag a tool window out by its header, or a tab by its label. ⇧ moves a window without joining it, and Esc cancels.
-- **Hide a tool window** in a palette and its space closes up. Its shortcut brings it back to the same place.
-- **Close a palette** and its tool windows go back to the main window. Window, Palettes reopens any of the last ten.
+| [Rainbow brackets and indent guides](brackets/README.md) | Colours brackets, tags and indent guides by depth. Can fade everything outside the caret's scope | Colours: Editor, Color Scheme |
+| [Git blame](blame/README.md) | Author, date and message at the end of the caret's line and in the status bar | Right-click the text |
+| [Diff base](diffbase/README.md) | Marks the files and lines you changed since the last commit, or since a commit, a branch or the parent branch in a stack. Off until you pick one | "Diff: off" in the status bar, or right-click a commit in the Git log |
+| [Version catalogues](catalogs/README.md) | Shows what `libs.x` stands for, completes TOML entries, offers newer versions, copies declarations, and runs "Why This Version?" | Gutter icons in the TOML, ⌘-click, context menu |
+| [Gradle project paths](projectpaths/README.md) | Completes, checks and links `project(":x")` | As you type, and ⌘-click |
+| [Expect and actual](expectactual/README.md) | Lists `expect` declarations and their missing actuals, writes stubs, and copies the list as Markdown | Tool window and gutter icons |
+| [Type mismatch hints](mismatch/README.md) | Shows only the part of a Kotlin type that differs, at the end of the line | Hover for the full types |
+| [Checked exceptions](exceptions/README.md) | Warns about checked exceptions that Kotlin code neither catches nor declares, with fixes | ⌥⏎ on the warning |
+| [Bongo cat](bongocat/README.md) | Taps along as you type | |
+| [Zen mode](zen/README.md) | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
+| [Palettes](palette/README.md) | Separate windows that hold several tool windows, with tabs | Window, Palettes, or right-click a tool window's header |
 
 ## What goes over the network
 
@@ -92,19 +78,14 @@ Only version catalogues. When a catalogue is open in an editor, it asks the Mave
 - **Private repositories:** it stops at the first one, so a private name isn't passed on to a public server.
 - **Links:** ⌘-clicking a library opens a public website in your browser, with the library's name in the address. That includes private libraries.
 
-"Why This Version?" runs Gradle, which uses the network as it always does.
+Two things only happen when you click:
 
-## Known limits
-
-- **Update checks can stay quiet.** They need a sync first, unless your settings script stops modules from declaring their own repositories. If you use your own settings plugin, the IDE can't see which repositories it adds, so there are usually no checks.
-- **Unknown project paths aren't always flagged.** If the settings script adds modules in a way the plugin can't read, and it changed since the last sync, nothing is flagged.
-- **`InterruptedException` is ignored by default**, because every `runBlocking` declares it. Take it off the list in Settings, Toolbelt, Checked Exceptions if you want it back.
-- **Checked exceptions stay silent when in doubt.** For example, there is no warning for a lambda passed to a function that something overrides.
-- **Two catalogue hints at once.** Toolbelt hides the IDE's own hint, unless you had already chosen to show it. Turn it off in Editor, Inlay Hints.
+- **Release notes** may first read the library's POM from the repository its versions came from. The address of a POM has the version in it too.
+- **"Why This Version?"** runs Gradle, which uses the network as it always does.
 
 ## Work on it
 
-Each feature is a module that depends only on `core`. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
+Each feature is a module that depends only on [`core`](core/README.md). To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
 
 - [docs/FEATURES.md](docs/FEATURES.md) lists every feature that was asked for, and what is left for later.
 - [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.
