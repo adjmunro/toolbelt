@@ -17,7 +17,7 @@ internal interface LibraryRule {
     /** Whether a class is network or storage because of how it is annotated. */
     fun reach(declaration: KtClassOrObject): Reach? = null
 
-    /** Packages, one of which a file imports if a call in it can be a [reach]. Saves looking at the calls of every class. */
+    /** Packages, one of which a file names if a call in it can be a [reach]. Saves looking at the calls of every class. */
     val packages: List<String> get() = emptyList()
 
     /** Whether the class that makes this call is network or storage. */

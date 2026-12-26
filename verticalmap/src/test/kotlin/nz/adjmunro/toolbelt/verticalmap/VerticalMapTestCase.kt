@@ -38,9 +38,10 @@ object SampleProjectDescriptor : DefaultLightProjectDescriptor() {
     }
 }
 
-fun addSampleLibraries(model: ModifiableRootModel) {
+/** [suffix] is for a project with several modules, as no two libraries can have the same name. */
+fun addSampleLibraries(model: ModifiableRootModel, suffix: String = "") {
     for (jar in listOf(System.getProperty("toolbelt.sample.coroutines"), versioned(System.getProperty("toolbelt.sample.standIns")))) {
-        PsiTestUtil.newLibrary(File(jar).name).classesRoot(jar).addTo(model)
+        PsiTestUtil.newLibrary(File(jar).name + suffix).classesRoot(jar).addTo(model)
     }
 }
 
@@ -61,11 +62,13 @@ abstract class VerticalMapTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
-        // As in a real app. Without the compiler plugin, a block of a composable has a type that nobody knows.
-        runInEdtAndWait {
-            val facet = module.getOrCreateFacet(IdeModifiableModelsProviderImpl(project), useProjectSettings = false, commitModel = true)
-            facet.configuration.settings.compilerArguments = K2JVMCompilerArguments().apply { pluginClasspaths = arrayOf(COMPOSE_PLUGIN.toString()) }
-        }
+        addComposePlugin()
+    }
+
+    /** As in a real app. Without the compiler plugin, a block of a composable has a type that nobody knows. */
+    protected open fun addComposePlugin() = runInEdtAndWait {
+        val facet = module.getOrCreateFacet(IdeModifiableModelsProviderImpl(project), useProjectSettings = false, commitModel = true)
+        facet.configuration.settings.compilerArguments = K2JVMCompilerArguments().apply { pluginClasspaths = arrayOf(COMPOSE_PLUGIN.toString()) }
     }
 
     override fun tearDown() {
@@ -100,7 +103,7 @@ abstract class VerticalMapTestCase : BasePlatformTestCase() {
     }
 
     @OptIn(KaExperimentalApi::class)
-    private fun assertCompiles(file: VirtualFile) = runReadActionBlocking {
+    protected fun assertCompiles(file: VirtualFile) = runReadActionBlocking {
         val psi = psiManager.findFile(file) as KtFile
         val errors = analyze(psi) {
             psi.collectDiagnostics(KaDiagnosticCheckerFilter.ONLY_COMMON_CHECKERS).filter { it.severity == KaSeverity.ERROR }.map { "${it.psi.text.take(80)}: ${it.defaultMessage}" }

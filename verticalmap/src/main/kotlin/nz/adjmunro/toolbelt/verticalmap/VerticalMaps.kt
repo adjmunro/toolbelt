@@ -107,7 +107,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
         return places.map { (name, steps) ->
             val box = steps.map { it.place }.ifEmpty { start.map { it.place }.filter { it.name == name } }.distinct()
             val provided = box.filter { it.isClass }.flatMap { providers(it) }
-            val interfaces = box.flatMap { drawing.interfaces[it].orEmpty() }.map { it.name }.toSet()
+            val interfaces = box.flatMap { place -> drawing.interfaces[place].orEmpty().filter { it in code.parents(place) } }.map { it.name }.toSet()
             val byDi = provided.flatMap { it.second }.map { it.name }.toSet()
             MapBox(
                 name = name,

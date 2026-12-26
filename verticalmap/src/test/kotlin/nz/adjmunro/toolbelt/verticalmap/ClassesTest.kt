@@ -301,14 +301,16 @@ class ClassesTest : VerticalMapTestCase() {
         interface CatalogueApi { @GET("a") suspend fun books(): Int; @GET("b") suspend fun films(): Int; @GET("c") suspend fun maps(): Int; @GET("d") suspend fun games(): Int }
         interface Syncable { suspend fun syncWith(): Int }
         class Books(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.books() }
-        class Films(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.films() }
         class Maps(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.maps() }
         class Games(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.games() }
         interface Synchronizer { suspend fun Syncable.sync() = this@sync.syncWith() }
         class BookWorker(private val books: Books) : CoroutineWorker(), Synchronizer {
             override suspend fun doWork(): Result { books.sync(); return Result() }
         }
-        class FilmWorker(private val films: Films) : CoroutineWorker(), Synchronizer {
+        interface FilmSource : Syncable
+        class OnlineFilms(private val api: CatalogueApi) : FilmSource { override suspend fun syncWith() = api.films() }
+        @dagger.Module interface FilmModule { @dagger.Binds fun films(films: OnlineFilms): FilmSource }
+        class FilmWorker(private val films: FilmSource) : CoroutineWorker(), Synchronizer {
             override suspend fun doWork(): Result { films.sync(); return Result() }
         }
         class EveryWorker(private val all: List<Syncable>) : CoroutineWorker() {
@@ -330,6 +332,25 @@ class ClassesTest : VerticalMapTestCase() {
             app.Books -> app.CatalogueApi
         """.trimIndent()
         assertEquals("start: app.BookWorker.doWork\n\n$boxes", map(Caret(caret.file, text.indexOf("doWork"))).trim())
+        // The interface that the worker names isn't the one with the function.
+        assertEquals(
+            """
+            start: app.FilmWorker.doWork
+
+            boxes
+            ui      app.FilmWorker : doWork, sync
+            middle  app.OnlineFilms (app.FilmSource) : syncWith
+            end     app.CatalogueApi : films
+
+            arrows
+            app.FilmWorker -> app.OnlineFilms
+            app.OnlineFilms -> app.CatalogueApi
+
+            labels
+            app.OnlineFilms : app.FilmModule.films
+            """.trimIndent(),
+            map(Caret(caret.file, text.lastIndexOf("doWork", text.indexOf("films.sync()")))).trim(),
+        )
         // The third worker could mean any of them, so the box says that there may be more.
         assertEquals("start: app.Books.syncWith\n\n$boxes\n\nnotes\napp.Books : Used through app.Syncable", map(Caret(caret.file, text.indexOf("syncWith() = api.books"))).trim())
     }
@@ -344,6 +365,140 @@ class ClassesTest : VerticalMapTestCase() {
 
         notes
         app.EveryWorker : Used through app.Syncable
+        """,
+    )
+
+    fun `test rule 10 - many classes that lead nowhere need no note`() = check(
+        """
+        // file: app/Covers.kt
+        interface CoverApi { @GET("cover") suspend fun load(): Int }
+        sealed interface Cover { val title: String }
+        class Hard : Cover { override val title = "Hard" }
+        class Soft : Cover { override val title = "Soft" }
+        class Cloth : Cover { override val title = "Cloth" }
+        class Leather : Cover { override val title = "Leather" }
+        class CoverViewModel(private val api: CoverApi) : ViewModel() { suspend fun load(): Cover { api.load(); return Hard() } }
+        class CoverFragment(private val viewModel: CoverViewModel) : Fragment() {
+            suspend fun <caret>show() { label(viewModel.load()) }
+            private fun label(cover: Cover) = println(cover.title)
+        }
+        """,
+        """
+        start: app.CoverFragment.show
+
+        boxes
+        ui      app.CoverFragment : show
+        vm      app.CoverViewModel : load
+        end     app.CoverApi : load
+
+        arrows
+        app.CoverFragment -> app.CoverViewModel
+        app.CoverViewModel -> app.CoverApi
+        """,
+    )
+
+    fun `test a service whose state one ViewModel passes on is no ViewModel`() = check(
+        """
+        // file: app/Network.kt
+        interface PingApi { @GET("ping") suspend fun ping(): Boolean }
+        class NetworkMonitor(private val api: PingApi, scope: CoroutineScope) {
+            private val _isOnline = MutableStateFlow(true)
+            val isOnline: StateFlow<Boolean> = _isOnline
+            suspend fun <caret>check() { _isOnline.value = api.ping() }
+        }
+        class HomeViewModel(private val monitor: NetworkMonitor) : ViewModel() {
+            val isOnline: StateFlow<Boolean> = monitor.isOnline
+            val title: StateFlow<String> = MutableStateFlow("Home")
+            suspend fun retry() = monitor.check()
+        }
+        class HomeFragment(private val viewModel: HomeViewModel) : Fragment() { suspend fun show() { viewModel.retry() } }
+        """,
+        """
+        start: app.NetworkMonitor.check
+
+        boxes
+        ui      app.HomeFragment : show
+        vm      app.HomeViewModel : retry
+        middle  app.NetworkMonitor : check
+        end     app.PingApi : ping
+
+        arrows
+        app.HomeFragment -> app.HomeViewModel
+        app.HomeViewModel -> app.NetworkMonitor
+        app.NetworkMonitor -> app.PingApi
+        """,
+    )
+
+    fun `test a function that is handed on with by, called on the wrapper itself`() = check(
+        """
+        // file: app/Maps.kt
+        interface MapApi { @GET("maps") fun getMaps(): Int }
+        interface Maps { fun getMaps(): Int }
+        class OnlineMaps(private val api: MapApi) : Maps { override fun getMaps() = api.getMaps() }
+        class CachedMaps(private val maps: OnlineMaps) : Maps by maps { fun forget() = Unit }
+        class MapCounter(private val maps: CachedMaps) { fun <caret>count() = maps.getMaps() }
+        """,
+        """
+        start: app.MapCounter.count
+
+        boxes
+        middle  app.MapCounter : count
+        middle  app.OnlineMaps : getMaps
+        end     app.MapApi : getMaps
+
+        arrows
+        app.MapCounter -> app.OnlineMaps
+        app.OnlineMaps -> app.MapApi
+        """,
+    )
+
+    fun `test of two functions with one name, only the one at the caret counts`() = check(
+        """
+        // file: app/Search.kt
+        interface SearchApi { @GET("a") fun find(text: String): Int; @GET("b") fun find(id: Int): Int }
+        class Search(private val api: SearchApi) {
+            fun find(text: String) = api.find(text)
+            fun <caret>find(id: Int) = api.find(id)
+        }
+        class TextFragment(private val search: Search) : Fragment() { fun show() { search.find("Emma") } }
+        class NumberFragment(private val search: Search) : Fragment() { fun show() { search.find(1) } }
+        """,
+        """
+        start: app.Search.find
+
+        boxes
+        ui      app.NumberFragment : show
+        middle  app.Search : find
+        end     app.SearchApi : find
+
+        arrows
+        app.NumberFragment -> app.Search
+        app.Search -> app.SearchApi
+        """,
+    )
+
+    fun `test a property with a function in it`() = check(
+        """
+        // file: app/Accept.kt
+        interface HoldApi { @POST("hold") fun hold() }
+        class HoldViewModel(private val api: HoldApi) : ViewModel() {
+            val accept: (Int) -> Unit = { api.hold() }
+            private val again: () -> Unit = { accept(1) }
+            fun retry() = again()
+        }
+        class HoldFragment(private val viewModel: HoldViewModel) : Fragment() { fun <caret>show() { viewModel.accept(1); viewModel.retry() } }
+        """,
+        """
+        start: app.HoldFragment.show
+
+        boxes
+        ui      app.HoldFragment : show
+        vm      app.HoldViewModel : accept, again, retry
+        end     app.HoldApi : hold
+
+        arrows
+        app.HoldFragment -> app.HoldViewModel
+        app.HoldViewModel -> app.HoldApi
         """,
     )
 }

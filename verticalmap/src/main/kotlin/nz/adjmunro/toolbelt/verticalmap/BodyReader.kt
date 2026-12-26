@@ -7,6 +7,7 @@ import nz.adjmunro.toolbelt.verticalmap.library.annotationTexts
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.resolveToCall
 import org.jetbrains.kotlin.analysis.api.components.resolveToSymbol
+import org.jetbrains.kotlin.analysis.api.components.resolveToSymbols
 import org.jetbrains.kotlin.analysis.api.expressions.expressionType
 import org.jetbrains.kotlin.analysis.api.resolution.KaCallableMemberCall
 import org.jetbrains.kotlin.analysis.api.resolution.KaExplicitReceiverValue
@@ -21,8 +22,8 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaConstructorSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaReceiverParameterSymbol
-import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
 import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
@@ -123,7 +124,7 @@ internal class BodyReader(
     fun read(code: List<KtElement>, words: Set<String>? = null): List<ReadUse> = elements(code, words).flatMap { element ->
         ProgressManager.checkCanceled()
         when (element) {
-            is KtCallExpression -> element.functionCall()?.let { listOfNotNull(use(element, it)) } ?: emptyList()
+            is KtCallExpression -> element.functionCall()?.let { listOfNotNull(use(element, it), calledProperty(element, it)) } ?: emptyList()
             is KtArrayAccessExpression -> element.functionCall()?.let { listOfNotNull(use(element, it)) } ?: emptyList()
             is KtSuperTypeCallEntry -> listOfNotNull(superConstructor(element))
             is KtCallableReferenceExpression -> listOfNotNull(reference(element))
@@ -178,9 +179,9 @@ internal class BodyReader(
 
     context(_: KaSession)
     private fun use(element: KtElement, call: KaCallableMemberCall<*, *>): ReadUse? {
-        val symbol = call.symbol.original
-        if (symbol.origin != KaSymbolOrigin.SOURCE) return library(symbol, element)?.let(ReadUse::OfLibrary)
-        val target = symbol.source() ?: return null
+        val symbol = call.symbol
+        val source = symbol.source ?: return library(symbol, element)?.let(ReadUse::OfLibrary)
+        val target = source.onMap() ?: return null
         val applied = call.partiallyAppliedSymbol
         val receiver = if (symbol is KaConstructorSymbol) null else applied.dispatchReceiver?.let { receiver(it) }
         val arguments = HashMap<Int, ReadReceiver>()
@@ -207,6 +208,17 @@ internal class BodyReader(
         )
     }
 
+    /** `load` in `load()`, if that is a property with a function in it. */
+    context(_: KaSession)
+    private fun calledProperty(element: KtCallExpression, call: KaFunctionCall<*>): ReadUse? {
+        if (call.symbol.callableId?.callableName?.asString() != "invoke") return null
+        val name = element.calleeExpression as? KtNameReferenceExpression ?: return null
+        val property = name.mainReference.resolveToSymbols().firstNotNullOfOrNull { it as? KaPropertySymbol }?.source?.onMap() ?: return null
+        val on = (element.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == element }?.receiverExpression
+        val receiver = if (on != null) expression(on, on.expressionType) else ReadReceiver(Receiver.Self).takeIf { property.ownerClass() != null }
+        return ReadUse.Own(property.toMember() ?: return null, receiver, isWrite = false)
+    }
+
     context(_: KaSession)
     private fun superConstructor(entry: KtSuperTypeCallEntry): ReadUse? {
         val type = entry.typeReference?.type?.sourceClass() ?: return null
@@ -217,9 +229,9 @@ internal class BodyReader(
     /** `::load` counts as a call, whoever makes it in the end. */
     context(_: KaSession)
     private fun reference(expression: KtCallableReferenceExpression): ReadUse? {
-        val symbol = (expression.callableReference.mainReference.resolveToSymbol() as? KaCallableSymbol)?.original ?: return null
-        if (symbol.origin != KaSymbolOrigin.SOURCE) return library(symbol, expression)?.let(ReadUse::OfLibrary)
-        val target = symbol.source() ?: return null
+        val symbol = expression.callableReference.mainReference.resolveToSymbol() as? KaCallableSymbol ?: return null
+        val source = symbol.source ?: return library(symbol, expression)?.let(ReadUse::OfLibrary)
+        val target = source.onMap() ?: return null
         val on = expression.receiverExpression
         val receiver = when {
             symbol is KaConstructorSymbol || target.ownerClass() == null -> null
@@ -237,16 +249,14 @@ internal class BodyReader(
         )
     }
 
-    context(_: KaSession)
-    private fun KaCallableSymbol.source(): KtDeclaration? {
-        val source = when (val psi = psi) {
-            is KtConstructor<*> -> psi.getContainingClassOrObject()
-            is KtParameter -> psi.takeIf { it.hasValOrVar() }
-            is KtDeclaration -> psi
-            else -> null
+    /** The class for a constructor. Null for something local, which is part of the code around it, or left out by rule 11. */
+    private fun KtDeclaration.onMap(): KtDeclaration? {
+        val declaration = when (this) {
+            is KtConstructor<*> -> getContainingClassOrObject()
+            is KtParameter -> takeIf { it.hasValOrVar() }
+            else -> this
         }
-        // A local variable or function is part of the code around it.
-        return source?.takeIf { !it.isInsideCode() && isOurs(it) }
+        return declaration?.takeIf { !it.isInsideCode() && isOurs(it) }
     }
 
     context(_: KaSession)
@@ -386,7 +396,7 @@ internal class BodyReader(
     private fun opening(element: KtElement): OpeningBlock? {
         for (block in element.parents.takeWhile { it != declaration }.filterIsInstance<KtLambdaExpression>()) {
             val call = block.callItIsFor() ?: continue
-            val symbol = call.functionCall()?.symbol?.takeIf { it.origin != KaSymbolOrigin.SOURCE } ?: continue
+            val symbol = call.functionCall()?.symbol?.takeIf { it.source == null } ?: continue
             val library = library(symbol, call)?.call ?: continue
             libraries.firstNotNullOfOrNull { it.opening(library) }?.let { return OpeningBlock(it, block) }
         }
@@ -408,7 +418,7 @@ internal class BodyReader(
             val arguments = call.valueArgumentList?.arguments.orEmpty()
             arguments.any { argument -> argument.isAncestor(element) || argument.anyDescendantOfType<KtNameReferenceExpression> { it.getReferencedName() in names } }
         }.mapNotNull { call ->
-            val target = call.functionCall()?.symbol?.original?.takeIf { it.origin == KaSymbolOrigin.SOURCE }?.source() as? KtNamedFunction
+            val target = call.functionCall()?.symbol?.source?.onMap() as? KtNamedFunction
             target?.takeIf { it.isComposable() }?.toMember()?.let { Step(it.writtenIn, it) }
         }.distinct()
     }
@@ -422,7 +432,7 @@ internal class BodyReader(
     context(_: KaSession)
     fun origins(call: KtCallExpression, callee: KtNamedFunction): Map<Int, Origin> {
         val resolved = call.functionCall() ?: return emptyMap()
-        if (resolved.symbol.original.psi != callee) return emptyMap()
+        if (resolved.symbol.source != callee) return emptyMap()
         val origins = HashMap<Int, Origin>()
         for ((argument, parameter) in resolved.valueArgumentMapping) {
             val index = callee.valueParameters.indexOf(parameter.symbol.psi)

@@ -26,7 +26,11 @@ internal class Walk(
         val reach: Set<Reach> = emptySet(),
         val notes: Set<MapNote> = emptySet(),
         val openedBy: List<CodeLink> = emptyList(),
-    )
+        /** For each interface with too many implementations, what all of them have for the call. Rule 10 */
+        val unclear: Map<Place, List<Step>> = emptyMap(),
+    ) {
+        fun with(more: List<Link>) = Links(to + more, isEnd, reach, notes, openedBy, unclear)
+    }
 
     private class Link(
         val step: Step,
@@ -57,7 +61,7 @@ internal class Walk(
     suspend fun draw(start: Set<Step>, isClass: Boolean): Drawing = coroutineScope {
         // Rule 1: up from the start and down from the start, and never from one into the other.
         val up = async { explore(start, ::above).also { joinScreens(it) } }
-        val down = async { explore(start, ::below).also { joinViewModels(it) } }
+        val down = async { explore(start, ::below).also { joinViewModels(it); noteUnclear(it) } }
         val drawing = Drawing()
         // Every function of a DAO or a Fragment is an end. If the start is the whole class, only those with a path count.
         addKept(drawing, up.await(), isUp = true, up.await().kept(except = if (isClass) start.filterTo(HashSet()) { isStarted(it.place) } else emptySet()))
@@ -145,20 +149,23 @@ internal class Walk(
 
     /**
      * A class that a ViewModel hands its work to, as in a multiplatform app. It extends nothing that gives it away, so it is
-     * known by being where the state comes from. A service that several ViewModels read their state from is not one.
+     * known by being where all of the state comes from. A service that several ViewModels read their state from is not one.
      */
     private suspend fun isShared(place: Place): Boolean = shared[place] ?: run {
         var hosts = 0
         if (place.isClass && !place.isAbstract && code.showsState(place)) {
             val users = ConcurrentHashMap.newKeySet<Place>()
             code.sitesOfClass(place) { site -> if (site.place.isClass && isViewModel(site.place)) users += site.place }
-            for (user in users) if (!user.isAbstract && handsOnStateOf(user, place)) hosts++
+            for (user in users) if (!user.isAbstract && takesAllStateFrom(user, place)) hosts++
         }
         hosts == 1
     }.also { shared[place] = it }
 
-    private suspend fun handsOnStateOf(viewModel: Place, place: Place): Boolean = code.steps(viewModel).any { step ->
-        code.handsOnState(step.member) && code.uses(step).any { use -> use is OwnUse && targets(step, use).links.any { it.step.place == place } }
+    private suspend fun takesAllStateFrom(viewModel: Place, place: Place): Boolean {
+        val shown = code.steps(viewModel).associateWith { code.shown(it.member) }.filterValues { it != Code.Shown.NOT }
+        return shown.isNotEmpty() && shown.all { (step, how) ->
+            how == Code.Shown.HANDED_ON && code.uses(step).any { use -> use is OwnUse && targets(step, use).links.any { it.step.place == place } }
+        }
     }
 
     private suspend fun rank(place: Place): Int = part(place).ordinal
@@ -177,7 +184,7 @@ internal class Walk(
         if (part(step.place) == Part.END) return Links(isEnd = true, reach = setOfNotNull(code.reach(step.place)))
         val links = ArrayList<Link>()
         val reach = HashSet<Reach>()
-        val notes = HashSet<MapNote>()
+        val unclear = HashMap<Place, List<Step>>()
         var isEnd = false
         for (use in code.uses(step)) when (use) {
             is LibraryUse -> {
@@ -193,15 +200,23 @@ internal class Walk(
                 val targets = targets(step, use)
                 // Rule 3
                 links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && rank(it.step.place) >= rank(step.place) }
-                if (targets.usedThrough != null) {
-                    notes += MapNote.UsedThrough(targets.usedThrough.name)
-                    isEnd = true
-                }
+                if (targets.usedThrough != null) unclear[targets.usedThrough] = implementations(targets.usedThrough, use.member)
             }
         }
         if (isKeptState(step)) links += writers(step)
-        return Links(links.distinctBy { it.step to it.isDashed }, isEnd, reach, notes)
+        return Links(links.distinctBy { it.step to it.isDashed }, isEnd, reach, unclear = unclear)
     }
+
+    /** Rule 10: a box says that it uses an interface with too many implementations, if any of those leads somewhere. */
+    private suspend fun noteUnclear(down: MutableMap<Step, Links>) {
+        for ((step, links) in down.toMap()) {
+            val types = links.unclear.filterValues { implementations -> explore(implementations, ::below).kept().any { it in implementations } }.keys
+            if (types.isNotEmpty()) down[step] = Links(links.to, isEnd = true, links.reach, links.notes + types.map { MapNote.UsedThrough(it.name) }, links.openedBy)
+        }
+    }
+
+    private suspend fun implementations(type: Place, declared: Member): List<Step> =
+        code.heirs(type).filterNot { it.isAbstract }.mapNotNull { heir -> (code.member(heir, declared) as? Code.Found.Here)?.let { Step(heir, it.member) } }
 
     /** Whether [use] leads down, apart from where it leads to. */
     private suspend fun isFollowed(step: Step, use: OwnUse): Boolean {
@@ -279,8 +294,7 @@ internal class Walk(
         val users = LinkedHashSet<Place>()
         if (!site.place.isAbstract) users += site.place
         if (step.place != site.place && site.place in code.parents(step.place)) users += step.place
-        val names = listOf(step.place.shortName) + code.parents(step.place).map { it.shortName } + listOfNotNull(step.member.name.takeIf { !step.place.isClass })
-        users += code.heirs(site.place).filter { heir -> !heir.isAbstract && names.any { code.names(heir, it) } }
+        users += code.heirs(site.place).filter { !it.isAbstract && names(it, step.place) }
         // The user asked about the base class itself.
         if (site.place == step.place) users += site.place
         return users.map { Step(it, site.member) }
@@ -346,7 +360,7 @@ internal class Walk(
                 if (part(site.place) == Part.UI && viewModel in code.holds(step)) holders += step
             }
             val screens = holders.sortedBy { it.member.key }
-            for (step in steps) up[step] = up.getValue(step).let { Links(it.to + screens.map { screen -> Link(screen, isDashed = true) }, it.isEnd, it.reach, it.notes) }
+            for (step in steps) up[step] = up.getValue(step).with(screens.map { Link(it, isDashed = true) })
             exploreInto(up, screens, ::above)
         }
     }
@@ -356,7 +370,7 @@ internal class Walk(
         for (screen in down.keys.filter { part(it.place) == Part.UI }) for (viewModel in code.holds(screen)) {
             if (part(viewModel) != Part.VIEW_MODEL || viewModel.isAbstract || down.kept().any { it.place == viewModel }) continue
             val steps = code.steps(viewModel)
-            down[screen] = down.getValue(screen).let { Links(it.to + steps.map { step -> Link(step, isDashed = true) }, it.isEnd, it.reach, it.notes) }
+            down[screen] = down.getValue(screen).with(steps.map { Link(it, isDashed = true) })
             exploreInto(down, steps, ::below)
         }
     }
@@ -384,14 +398,14 @@ internal class Walk(
         val isSelf = receiver == Receiver.Self && through == from.place && !(through.isAbstract && declared.isAbstract)
         val classes = if (isSelf) listOf(through) else classesBehind(through, from.place, annotations) ?: return Targets(emptyList(), through)
         val named = (receiver as? Receiver.Parameter)?.type ?: through
-        val steps = classes.flatMap { find(it, declared, through) }
+        val steps = classes.flatMap { find(it, declared) }
         return Targets(steps.filter { isNamedBy(from, it.place, through) }.flatMap { withArguments(it, from, use) }.map { Link(it, named) })
     }
 
     /** What [place] has for [declared]. If it hands that on to an object it wraps, what that one has. */
-    private suspend fun find(place: Place, declared: Member, through: Place): List<Step> = when (val found = code.member(place, declared)) {
+    private suspend fun find(place: Place, declared: Member): List<Step> = when (val found = code.member(place, declared)) {
         is Code.Found.Here -> listOf(Step(place, found.member))
-        Code.Found.Delegated -> classesBehind(through, place, emptySet()).orEmpty().filter { it != place }.flatMap { find(it, declared, through) }
+        is Code.Found.Delegated -> classesBehind(found.to, place, emptySet()).orEmpty().filter { it != place }.flatMap { find(it, declared) }
         Code.Found.Nowhere -> emptyList()
     }
 
@@ -401,8 +415,11 @@ internal class Walk(
      */
     private suspend fun isNamedBy(from: Step, target: Place, through: Place?): Boolean {
         if (from.member.writtenIn == from.place || !from.place.isClass || from.member.writtenIn.name == from.place.name) return true
-        return target == from.place || code.names(from.place, target.shortName) || through != null && code.names(from.place, through.shortName)
+        return target == from.place || target in from.given.values || names(from.place, target) || through != null && code.names(from.place, through.shortName)
     }
+
+    /** Whether the code of [place] names [target], by itself or by an interface. */
+    private suspend fun names(place: Place, target: Place) = (listOf(target) + code.parents(target)).any { code.names(place, it.shortName) }
 
     /** One step for each class that an argument can be, if the function takes an interface. */
     private suspend fun withArguments(step: Step, from: Step, use: OwnUse): List<Step> {
@@ -431,13 +448,16 @@ internal class Walk(
         val inner = qualified.flatMap { it.wraps }.distinct()
         val all = (provided + inner).ifEmpty { code.heirs(type).filterNot { it.isAbstract } }.flatMap { if (it.isAbstract && it != type) classesBehind(it, from, annotations).orEmpty() else listOf(it) }.distinct()
         if (all.isEmpty()) return listOf(type)
-        val classes = if (from in all) {
-            // Only the wrapper gets to the inner one, which is what its own definition puts into it.
-            val next = definitions.filter { from in it.makes || from in it.wraps }.flatMap { it.wraps.dropWhile { wrapped -> from in it.wraps && wrapped != from }.minus(from).take(1) }
-            next.ifEmpty { all.ifEmpty { code.heirs(type) }.filter { it != from }.ifEmpty { code.heirs(type).filter { !it.isAbstract && it != from } } }
-        } else {
-            // Everyone else gets the wrapper.
-            all.filter { it !in inner }.let { outer -> outer.filter { code.wraps(it, type) }.ifEmpty { outer } }
+        val classes = when {
+            from in all -> {
+                // Only the wrapper gets to the inner one, which is what its own definition puts into it.
+                val next = definitions.filter { from in it.makes || from in it.wraps }
+                    .flatMap { definition -> definition.wraps.dropWhile { from in definition.wraps && it != from }.minus(from).take(1) }
+                next.ifEmpty { all - from }.ifEmpty { code.heirs(type).filter { !it.isAbstract && it != from } }
+            }
+            // Without a definition, nobody knows whether the wrapper is in use.
+            provided.isEmpty() -> all
+            else -> all.filter { it !in inner }.let { outer -> outer.filter { code.wraps(it, type) }.ifEmpty { outer } }
         }
         return classes.takeIf { it.size <= FOLLOWED }
     }

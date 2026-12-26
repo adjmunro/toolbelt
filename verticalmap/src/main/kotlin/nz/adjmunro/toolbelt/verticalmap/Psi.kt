@@ -160,6 +160,12 @@ internal val KaClassSymbol.source: KtClassOrObject? get() = if (origin == KaSymb
 context(_: KaSession)
 internal val KaCallableSymbol.original: KaCallableSymbol get() = fakeOverrideOriginal
 
+/** Where the project has it. For what a class hands on with `by`, that is the function of the interface. */
+context(_: KaSession)
+internal val KaCallableSymbol.source: KtDeclaration?
+    get() = original.takeIf { it.origin == KaSymbolOrigin.SOURCE || it.origin == KaSymbolOrigin.DELEGATED }?.psi
+        ?.let { it as? KtDeclaration }?.takeUnless { it.containingKtFile.isCompiled }
+
 /** The class of the project that a value of this type is one of. */
 context(_: KaSession)
 internal fun KaType.sourceClass(): KtClassOrObject? = when (val type = lowerBoundIfFlexible().fullyExpandedType) {
