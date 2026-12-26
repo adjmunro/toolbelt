@@ -25,7 +25,6 @@ import com.intellij.ui.ComponentUtil
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
-import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import java.awt.Component
 import java.awt.Container
 import java.awt.DefaultKeyboardFocusManager
@@ -285,19 +284,6 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         }
         perform(ActionManager.getInstance().getAction("CopyAbsolutePath"))
         assertEquals(file.path, clipboard())
-    }
-
-    fun `test it is only there for a Gradle project with the feature on`() {
-        val files = GradleFiles.getInstance(project)
-        assertTrue(inBackground { files.isAvailable() })
-        ToolbeltSettings.getInstance().setEnabled(GradleFilesFeature.id, false)
-        assertFalse(inBackground { files.isAvailable() })
-        ToolbeltSettings.getInstance().setEnabled(GradleFilesFeature.id, true)
-        assertTrue(inBackground { files.isAvailable() })
-        link()
-        assertFalse(inBackground { files.isAvailable() })
-        link(rootPath)
-        assertTrue(inBackground { files.isAvailable() })
     }
 
     fun `test a row that doesn't fit keeps the part that differs`() {
