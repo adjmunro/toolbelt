@@ -2,12 +2,17 @@ package nz.adjmunro.toolbelt.core
 
 import com.intellij.configurationStore.deserialize
 import com.intellij.configurationStore.serialize
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.options.Configurable
 import com.intellij.openapi.options.ConfigurableEP
 import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.util.ref.GCWatcher
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.swing.JCheckBox
 
 class ToolbeltSettingsTest : BasePlatformTestCase() {
@@ -44,6 +49,37 @@ class ToolbeltSettingsTest : BasePlatformTestCase() {
 
         assertFalse(Alpha.isEnabled)
         assertTrue(Beta.isEnabled)
+    }
+
+    fun `test whoever follows a feature hears about it now and after each flip, until they stop`() {
+        val heard = ArrayList<Boolean>()
+        settings.setEnabled("alpha", false)
+        val following = CoroutineScope(Dispatchers.Unconfined).launch { Alpha.enabled().collect { heard += it } }
+        settings.setEnabled("beta", false)
+        settings.setEnabled("alpha", true)
+        following.cancel()
+        settings.setEnabled("alpha", false)
+        assertEquals(listOf(false, true), heard)
+    }
+
+    fun `test a flip that is heard late says how it is now`() {
+        val heard = ArrayList<Boolean>()
+        val following = CoroutineScope(Dispatchers.Unconfined).launch { Alpha.enabled().collect { heard += it } }
+        settings.setEnabled("alpha", false)
+        // The news of the flip before, from another thread.
+        ApplicationManager.getApplication().messageBus.syncPublisher(FeatureToggleListener.TOPIC).featureToggled("alpha", true)
+        following.cancel()
+        assertEquals(listOf(true, false), heard)
+    }
+
+    fun `test nothing is left listening once someone stops following a feature`() {
+        fun followAndStop(): GCWatcher {
+            // Whatever still listens for it holds on to it.
+            val feature = object : Feature("gamma") {}
+            CoroutineScope(Dispatchers.Unconfined).launch { feature.enabled().collect { } }.cancel()
+            return GCWatcher.tracking(feature)
+        }
+        followAndStop().ensureCollected()
     }
 
     fun `test disabled features survive being saved and loaded`() {

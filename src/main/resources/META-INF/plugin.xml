@@ -30,4 +30,5 @@
   <xi:include href="/META-INF/toolbelt-zen.xml"/>
   <xi:include href="/META-INF/toolbelt-palette.xml"/>
   <xi:include href="/META-INF/toolbelt-gradlefiles.xml"/>
+  <xi:include href="/META-INF/toolbelt-modulemap.xml"/>
 </idea-plugin>

@@ -22,6 +22,7 @@ dependencies {
         pluginComposedModule(implementation(project(":zen")))
         pluginComposedModule(implementation(project(":palette")))
         pluginComposedModule(implementation(project(":gradlefiles")))
+        pluginComposedModule(implementation(project(":modulemap")))
     }
 }
 

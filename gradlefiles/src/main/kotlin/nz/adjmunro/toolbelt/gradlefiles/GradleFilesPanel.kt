@@ -38,6 +38,7 @@ import com.intellij.util.ui.launchOnShow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import nz.adjmunro.toolbelt.gradlemodel.GradleChanges
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.KeyboardFocusManager
@@ -121,7 +122,7 @@ internal class GradleFilesPanel(
             withContext(Dispatchers.EDT) { editedFile()?.let(::follow) }
             val files = GradleFiles.getInstance(project)
             var isFirst = true
-            files.changes.collect {
+            GradleChanges.getInstance(project).changes.collect {
                 // The first list can't wait.
                 if (!isFirst) delay(updateDelay)
                 isFirst = false

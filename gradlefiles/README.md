@@ -34,7 +34,7 @@ Open it with View, Tool Windows, Gradle Files, or its button on the left. It is 
 
 [`GradleFilesReader`](src/main/kotlin/nz/adjmunro/toolbelt/gradlefiles/GradleFilesReader.kt) asks [`gradlemodel`](../gradlemodel/README.md) which builds and modules there are and finds the files of each. That needs neither the index nor a sync, so the list is there while the IDE is still indexing. It never runs Gradle.
 
-[`GradleFiles`](src/main/kotlin/nz/adjmunro/toolbelt/gradlefiles/GradleFiles.kt) reads it again after a sync, an edit to a script, saved or not, and when files come or go. It waits a moment so that a branch switch counts as one change, does the reading off the EDT, and only redraws if the list is different. While the tool window is hidden it reads nothing.
+[`GradleFilesPanel`](src/main/kotlin/nz/adjmunro/toolbelt/gradlefiles/GradleFilesPanel.kt) reads it again after a sync, an edit to a script, saved or not, and when files come or go. It waits a moment so that a branch switch counts as one change, does the reading off the EDT, and only redraws if the list is different. While the tool window is hidden it reads nothing.
 
 [`AppliedScripts`](src/main/kotlin/nz/adjmunro/toolbelt/gradlefiles/AppliedScripts.kt) looks for scripts that others apply. If one is applied in a way it can't read, every script in the build's `gradle` folder is listed.
 
