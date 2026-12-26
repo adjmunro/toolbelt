@@ -71,9 +71,11 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | agent: review 9 | The vertical map design, with test-quality. First look: 7 must-fix, mostly rules that weren't the ones tested. Second look: 6 more, most of them from the rewrite. All taken into the design | done |
 | 2026-12-27 | main | Adam named the libraries for the vertical map. Its rules now cover shared ViewModels, state in base classes, decorators, and Hilt with Koin, and repositories close when a map gets too big. Tried on paper only. The exact rules moved to the study | waiting for Adam |
 | 2026-12-27 | main | Adam said to start step 1 of the vertical map, then to go on with everything on the list. After the map: 4.3, 5.1, 5.2 and 5.4, planned in `docs/DESIGN.md` | in progress |
-| 2026-12-27 | agent: hand lists | What belongs on six maps, listed by hand, and a made-up multiplatform sample. In the scratchpad, `vertical/expected` and `vertical/sample` | in progress |
-| 2026-12-27 | agent: timing | Now in Android, AnkiDroid and the sample in the off-screen IDE, and how long its searches take. Branch `worktree-agent-ad348f93b1143fe91`, results in `vertical/env/results.md` | in progress |
+| 2026-12-27 | agent: hand lists | What belongs on six maps, listed by hand, and a made-up multiplatform sample. In the scratchpad, `vertical/expected` and `vertical/sample`. It found four gaps in the rules | done |
+| 2026-12-27 | agent: timing | Now in Android, AnkiDroid and the sample in the off-screen IDE, and how long its searches take. Branch `worktree-agent-ad348f93b1143fe91`, results in `vertical/env/results.md`. Ten searches in a row in AnkiDroid: 0.4 s, and 2.7 s right after adding a function. No commits | done |
 | 2026-12-27 | agent: search | `verticalmap`, the search only. Branch `worktree-agent-aba46f2eebd95995c` | in progress |
+| 2026-12-27 | main | The off-screen IDE rewrote `.knownPackages`, 16 bytes, in Adam's Android SDK. It has a copy of the SDK now. Told Adam | done |
+| 2026-12-27 | agent: catalogues | 4.3, 5.1, 5.2 and 5.4. Branch `worktree-agent-afe953e349f79fdc8` | in progress |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
