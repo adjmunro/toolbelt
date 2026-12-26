@@ -29,7 +29,12 @@ internal data class MapModule(
 internal data class MapArrow(val from: Int, val to: Int, val isForTests: Boolean, val isDeclared: Boolean)
 
 /** The modules of every build, and how they depend on each other. */
-internal data class ModuleMap(val modules: List<MapModule>, val arrows: List<MapArrow>)
+internal data class ModuleMap(
+    val modules: List<MapModule>,
+    val arrows: List<MapArrow>,
+    /** Whether arrows are missing until the next sync, as nobody knows if a plugin adds them. */
+    val isIncomplete: Boolean = false,
+)
 
 /** What is left of a map with the options that are on. All have the numbers of the whole map. */
 internal data class ShownMap(
@@ -62,10 +67,11 @@ internal fun readModuleMap(project: Project): ModuleMap {
             isOptional = isMainRoot || isOnlyThereForOthers(build, module),
         )
     }
-    val arrows = moduleDependencies(project, builds).mapNotNull { dependency ->
+    val dependencies = moduleDependencies(project, builds)
+    val arrows = dependencies.all.mapNotNull { dependency ->
         MapArrow(numbers[dependency.from] ?: return@mapNotNull null, numbers[dependency.to] ?: return@mapNotNull null, dependency.isForTests, dependency.isDeclared)
     }
-    return ModuleMap(modules, arrows)
+    return ModuleMap(modules, arrows, dependencies.isIncomplete)
 }
 
 /** `:feature`, which Gradle makes for `:feature:login`, and the root of an included build that has modules. */

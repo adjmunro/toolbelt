@@ -55,7 +55,8 @@ abstract class Feature(val id: String) {
     /** Whether it is on, now and after each flip. For a coroutine that has nothing to do while it is off. */
     fun enabled(): Flow<Boolean> = callbackFlow {
         val listening = Disposer.newDisposable("Toolbelt toggle of $id")
-        onToggle(listening) { trySend(it) }
+        // Two flips at once can be heard in any order, so what counts is how it is now.
+        onToggle(listening) { trySend(isEnabled) }
         trySend(isEnabled)
         awaitClose { Disposer.dispose(listening) }
     }.conflate().distinctUntilChanged()

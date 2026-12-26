@@ -1,7 +1,13 @@
 package nz.adjmunro.toolbelt.gradlemodel
 
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManager
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
+import com.intellij.openapi.vfs.VirtualFileSystem
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
@@ -44,6 +50,7 @@ class GradleChangesTest : LinkedGradleTestCase() {
         }, opening)
         GradleChanges.getInstance(project)
         Disposer.dispose(opening)
+        assertEquals("it waits for the IDE", 1, waiting.size)
         listen()
         action()
         waiting.forEach(Runnable::run)
@@ -73,7 +80,38 @@ class GradleChangesTest : LinkedGradleTestCase() {
         assertEquals("Broken on purpose", error.message)
         assertEquals(1, heard.getAndSet(0))
         // The IDE stops things this way.
-        assertThrows(CancellationException::class.java) { tellAfter(project) { throw CancellationException() } }
+        for (stop in listOf(CancellationException(), ProcessCanceledException())) {
+            assertThrows(stop.javaClass) { tellAfter(project) { throw stop } }
+            assertEquals(1, heard.getAndSet(0))
+        }
+    }
+
+    fun `test it doesn't even look at what changes while nobody listens`() {
+        var looks = 0
+        write("settings.gradle.kts")
+        val file = file("settings.gradle.kts")
+        val event = object : VFileEvent(null) {
+            override fun computePath(): String = file.path
+            override fun getFile(): VirtualFile = file.also { looks++ }
+            override fun getFileSystem(): VirtualFileSystem = file.fileSystem
+            override fun isValid(): Boolean = true
+            override fun equals(other: Any?): Boolean = this === other
+            override fun hashCode(): Int = 1
+        }
+        fun change() = runWriteAction { project.messageBus.syncPublisher(VirtualFileManager.VFS_CHANGES).after(listOf(event)) }
+        GradleChanges.getInstance(project)
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+        fun looksAtAChange(): Int {
+            looks = 0
+            change()
+            return looks
+        }
+        // Others may look at it too.
+        val byOthers = looksAtAChange()
+        listen()
+        assertTrue(looksAtAChange() > byOthers)
         assertEquals(1, heard.get())
+        scope.cancel()
+        assertEquals(byOthers, looksAtAChange())
     }
 }

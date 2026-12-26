@@ -80,10 +80,11 @@ Only version catalogues. When a catalogue is open in an editor, it asks the Mave
 - **Private repositories:** it stops at the first one, so a private name isn't passed on to a public server.
 - **Links:** ⌘-clicking a library opens a public website in your browser, with the library's name in the address. That includes private libraries.
 
-Two things only happen when you click:
+Three things only happen when you click:
 
 - **Release notes** may first read the library's POM from the repository its versions came from. The address of a POM has the version in it too.
 - **"Why This Version?"** runs Gradle, which uses the network as it always does.
+- **"Sync to see what plugins add"** in the module map starts the IDE's own Gradle sync, which does too.
 
 ## Work on it
 

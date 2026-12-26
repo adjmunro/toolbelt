@@ -53,14 +53,6 @@ class GradleChanges(private val project: Project) : Disposable {
 
     init {
         project.messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
-            override fun before(events: List<VFileEvent>) {
-                if (!isHeard) return
-                // Git has written the file, but an open one still has its old text.
-                for (event in events) if (event is VFileContentChangeEvent && isScript(event.file.name)) {
-                    FileDocumentManager.getInstance().getCachedDocument(event.file)?.let { ModuleDependencies.getInstance(project).aboutToChange(event.file, it) }
-                }
-            }
-
             override fun after(events: List<VFileEvent>) {
                 if (!isHeard) return
                 if (events.any(::mayMatter)) mutableChanges.tryEmit(Unit)
@@ -69,12 +61,6 @@ class GradleChanges(private val project: Project) : Disposable {
         })
         // An edit counts before it is saved.
         EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
-            override fun beforeDocumentChange(event: DocumentEvent) {
-                if (!isHeard) return
-                val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
-                if (isScript(file.name)) ModuleDependencies.getInstance(project).aboutToChange(file, event.document)
-            }
-
             override fun documentChanged(event: DocumentEvent) {
                 if (!isHeard) return
                 if (FileDocumentManager.getInstance().getFile(event.document)?.let { isScript(it.name) } == true) mutableChanges.tryEmit(Unit)

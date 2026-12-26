@@ -11,12 +11,17 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
+import com.intellij.openapi.externalSystem.importing.ImportSpecBuilder
+import com.intellij.openapi.externalSystem.util.ExternalSystemUtil
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.pom.Navigatable
 import com.intellij.psi.PsiManager
 import com.intellij.ui.PopupHandler
+import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBPanel
+import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.launchOnShow
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +35,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.gradlemodel.GradleChanges
+import org.jetbrains.plugins.gradle.util.GradleConstants
 import java.awt.BorderLayout
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -43,6 +49,11 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
     /** How long to wait for more changes. A branch switch or a sync comes as many of them. */
     internal var updateDelay = 300.milliseconds
 
+    /** Only there while arrows are missing. The IDE says how the sync is going, and after a good one there is nothing to say. */
+    internal val notice = ActionLink("Sync to see what plugins add") {
+        ExternalSystemUtil.refreshProjects(ImportSpecBuilder(project, GradleConstants.SYSTEM_ID))
+    }
+
     /** Where to go back to once the whole map is shown again, if that wasn't fitted in. */
     private var viewOfAll: MapView? = null
 
@@ -52,6 +63,10 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
         MapSpeedSearch.install(canvas)
         PopupHandler.installPopupMenu(canvas, "nz.adjmunro.toolbelt.modulemap.Popup", "ToolbeltModuleMapPopup")
         add(canvas, BorderLayout.CENTER)
+        notice.isVisible = false
+        notice.font = JBFont.small()
+        notice.border = JBUI.Borders.empty(4, 12, 6, 12)
+        add(notice, BorderLayout.SOUTH)
 
         val bus = ApplicationManager.getApplication().messageBus.connect(this)
         bus.subscribe(ShowTestsListener.TOPIC, ShowTestsListener { on -> options.update { it.copy(withTests = on) } })
@@ -74,7 +89,10 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
             }
             combine(map.filterNotNull(), options, ::Pair).collectLatest { (map, options) ->
                 val drawing = withContext(Dispatchers.Default) { draw(map, options) { ensureActive() } }
-                withContext(Dispatchers.EDT) { show(drawing) }
+                withContext(Dispatchers.EDT) {
+                    notice.isVisible = map.isIncomplete
+                    show(drawing)
+                }
                 // The module it was about has gone.
                 if (drawing.options.around != options.around) this@ModuleMapPanel.options.compareAndSet(options, drawing.options)
             }

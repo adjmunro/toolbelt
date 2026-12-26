@@ -101,7 +101,7 @@ abstract class LinkedGradleTestCase : UsefulTestCase() {
             data.gradleIdentityPath = module.identity
             val node = structure.createChild(ProjectKeys.MODULE, data)
             nodes[module.identity] = node
-            for ((name, _, _, isTestSuite) in module.sourceSets) {
+            for ((name, _, isTestSuite) in module.sourceSets) {
                 val sourceSet = GradleSourceSetData("${module.identity}:$name", "${module.name.trim(':')}:$name", name, dir, dir)
                 sourceSets[sourceSet.id] = node.createChild(GradleSourceSetData.KEY, sourceSet).apply {
                     val type = if (isTestSuite) ExternalSystemSourceType.TEST else ExternalSystemSourceType.SOURCE
@@ -113,11 +113,10 @@ abstract class LinkedGradleTestCase : UsefulTestCase() {
             from.createChild(ProjectKeys.MODULE_DEPENDENCY, ModuleDependencyData(from.data, to.data).also { it.scope = scope })
         for (module in modules) {
             for ((id, scope) in module.dependsOn) depend(nodes.getValue(module.identity), nodes.getValue(id), scope)
-            for ((name, compile, runtime) in module.sourceSets) {
+            for ((name, dependsOn) in module.sourceSets) {
                 val from = sourceSets.getValue("${module.identity}:$name")
-                for (id in compile) depend(from, sourceSets.getValue(id), DependencyScope.COMPILE)
                 // The real model has every source set depend on itself.
-                for (id in runtime + from.data.id) depend(from, sourceSets.getValue(id), DependencyScope.RUNTIME)
+                for (id in dependsOn + from.data.id) depend(from, sourceSets.getValue(id), DependencyScope.COMPILE)
             }
         }
         val info = InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, linked, structure)
@@ -165,10 +164,7 @@ class SyncedModule(
 /** As in the real model, what it uses is everything on the classpath, by an ID such as `:core:main`. */
 data class SyncedSourceSet(
     val name: String,
-    /** What it needs itself, and what a module it needs passes on with `api`. */
-    val compile: List<String> = emptyList(),
-    /** What a module it needs only uses inside itself, as with `implementation`. */
-    val runtime: List<String> = emptyList(),
+    val dependsOn: List<String> = emptyList(),
     /** Whether its folders are marked as tests. */
     val isTestSuite: Boolean = false,
 )

@@ -18,10 +18,13 @@ import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileNavigator
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.ComponentUtil
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
@@ -50,7 +53,7 @@ import kotlin.math.roundToInt
 class ModuleMapPanelTest : ModuleMapTestCase() {
     private lateinit var panel: ModuleMapPanel
 
-    /** What the map asked to open, and whether to go there. */
+    /** What the IDE was asked to open, and whether to give its editor the focus. Nothing has a window in a test, so the focus itself can't be seen. */
     private val asked = ArrayList<Pair<String, Boolean>>()
     private val canvas get() = panel.canvas
 
@@ -72,11 +75,13 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
         KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager)
         panel = ModuleMapPanel(project).also { Disposer.register(testRootDisposable, it) }
-        val open = panel.canvas.onOpen
-        panel.canvas.onOpen = { module, goThere ->
-            asked += module.label to goThere
-            open(module, goThere)
-        }
+        val real = FileNavigator.getInstance()
+        ApplicationManager.getApplication().replaceService(FileNavigator::class.java, object : FileNavigator by real {
+            override fun navigate(descriptor: OpenFileDescriptor, requestFocus: Boolean) {
+                asked += descriptor.file.path.removePrefix("$rootPath/") to requestFocus
+                real.navigate(descriptor, requestFocus)
+            }
+        }, testRootDisposable)
         resize(900, 400)
         HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
         forceRespectIsShowingClientProperty = true
@@ -106,13 +111,13 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
         click(":feature:login")
         waitFor("the other editor") { edited() == "feature/login/build.gradle.kts" }
-        assertEquals(listOf(":core:net" to false, ":feature:login" to false), asked)
+        assertEquals(listOf("core/net/build.gradle.kts" to false, "feature/login/build.gradle.kts" to false), asked)
     }
 
     fun `test a double click goes to the editor`() {
         click(":core:net", clicks = 2)
         waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
-        assertEquals(listOf(":core:net" to false, ":core:net" to true), asked)
+        assertEquals(listOf("core/net/build.gradle.kts" to false, "core/net/build.gradle.kts" to true), asked)
     }
 
     fun `test a click beside the modules opens nothing and clears the selection`() {
@@ -159,7 +164,7 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
         press(KeyEvent.VK_ENTER)
         waitFor("the editor") { edited() == "app/build.gradle.kts" }
-        assertEquals(listOf(":app" to true), asked)
+        assertEquals(listOf("app/build.gradle.kts" to true), asked)
     }
 
     fun `test every module can be reached with the arrow keys`() {
@@ -270,6 +275,19 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     fun `test a sync adds what the scripts don't say`() {
         syncWithPlugin()
         waitFor("the arrow") { ":app" to ":lone" in arrows() }
+    }
+
+    fun `test the map says so while it leaves out what plugins may add, until the next sync`() {
+        syncWithPlugin()
+        waitFor("the arrow") { ":app" to ":lone" in arrows() }
+        assertFalse(panel.notice.isVisible)
+        // Nobody has kept what it said at the sync.
+        save("app/build.gradle.kts", script(":feature:login", ":feature:search") + "\n// Later")
+        waitFor("the notice") { panel.notice.isVisible }
+        assertFalse(":app" to ":lone" in arrows())
+        syncWithPlugin()
+        waitFor("it to go") { !panel.notice.isVisible }
+        assertTrue(":app" to ":lone" in arrows())
     }
 
     /** A sync that finds a dependency no script has. */

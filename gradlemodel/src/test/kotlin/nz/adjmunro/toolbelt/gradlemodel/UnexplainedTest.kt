@@ -1,6 +1,7 @@
 package nz.adjmunro.toolbelt.gradlemodel
 
 import junit.framework.TestCase
+import java.util.BitSet
 import kotlin.random.Random
 
 /** What is left of everything a module can use, once it is clear what comes through what. */
@@ -31,6 +32,9 @@ class UnexplainedTest : TestCase() {
             for (edge in left) assertFalse("$edge is explained: $why", reached(size, known + left - edge) == reached(size, all))
         }
     }
+
+    private fun unexplained(size: Int, known: List<Edge>, candidates: List<Edge>): List<Edge> =
+        unexplained(size, known, candidates.groupBy({ it.from }, { it.to }).mapValues { (_, ends) -> BitSet().apply { ends.forEach(::set) } })
 
     private fun reached(size: Int, edges: List<Edge>): List<Set<Int>> = (0 until size).map { start ->
         val found = HashSet<Int>()

@@ -38,11 +38,21 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
     /** What the module map does for as long as it is switched on. */
     private fun remember() {
         remembering = scope.launch(start = CoroutineStart.UNDISPATCHED) { rememberScripts(project) }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { GradleChanges.getInstance(project).links.collect { } }
+        waitUntilRead()
     }
 
+    private fun waitUntilRead() {
+        val dependencies = ModuleDependencies.getInstance(project)
+        PlatformTestUtil.waitWithEventsDispatching("still reading the scripts", { dependencies.isUpToDate }, 10)
+    }
+
+    /** The IDE opens the project again, with what it kept of [sync], and the module map is on from the start. */
+    private fun restart(sync: () -> Unit) = whileNobodyIsThere(sync)
+
+    private fun known(): KnownDependencies = inBackground { readAction { moduleDependencies(project) } }
+
     /** `:a -> :b`, with `(tests)` or `(synced)` after it. */
-    private fun dependencies(): List<String> = inBackground { readAction { moduleDependencies(project) } }.map { dependency ->
+    private fun dependencies(): List<String> = known().all.map { dependency ->
         "${dependency.from.identityPath} -> ${dependency.to.identityPath}" +
             (if (dependency.isForTests) " (tests)" else "") + if (dependency.isDeclared) "" else " (synced)"
     }.sorted()
@@ -79,15 +89,12 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
     /** `dependencies { }` with [lines] in it. */
     private fun needs(vararg lines: String) = "dependencies {\n${lines.joinToString("\n")}\n}"
 
-    /**
-     * A JVM module as the IDE has it after a sync, with everything on its classpaths: what [main] and [test] can use, and what
-     * is there only at [runtime], as others keep it to themselves.
-     */
-    private fun synced(path: String, main: List<String> = emptyList(), test: List<String> = emptyList(), runtime: List<String> = emptyList()) = SyncedModule(
+    /** A module as the IDE has it after a sync, with everything on its classpaths. */
+    private fun synced(path: String, main: List<String> = emptyList(), test: List<String> = emptyList()) = SyncedModule(
         path, dir(path),
         sourceSets = listOf(
-            SyncedSourceSet("main", main.map { "$it:main" }, runtime.map { "$it:main" }),
-            SyncedSourceSet("test", (main + test).map { "$it:main" } + "$path:main", (runtime - test.toSet()).map { "$it:main" }, isTestSuite = true),
+            SyncedSourceSet("main", main.map { "$it:main" }),
+            SyncedSourceSet("test", (main + test).map { "$it:main" } + "$path:main", isTestSuite = true),
         ),
     )
 
@@ -259,63 +266,51 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         script(":app", needs("implementation(project(\":feature\"))"))
         script(":feature", needs("implementation(project(\":core\"))"))
         syncAll(
-            synced(":app", main = listOf(":feature"), runtime = listOf(":core", ":analytics")),
+            synced(":app", main = listOf(":feature", ":core", ":analytics")),
             synced(":feature", main = listOf(":core", ":analytics")),
             synced(":core"), synced(":analytics"),
         )
         assertDependencies(":app -> :feature", ":feature -> :core", ":feature -> :analytics (synced)")
     }
 
-    fun `test a dependency that a plugin adds although there is another way there`() {
-        modules(":app", ":feature", ":core")
+    fun `test what a module can get to another way has no arrow, even if a plugin adds it`() {
+        modules(":app", ":feature", ":analytics")
         script(":app", needs("implementation(project(\":feature\"))"))
-        script(":feature", needs("implementation(project(\":core\"))"))
-        // The code of :app can use :core, and :feature keeps it to itself.
-        syncAll(synced(":app", main = listOf(":feature", ":core")), synced(":feature", main = listOf(":core")), synced(":core"))
-        assertDependencies(":app -> :feature", ":feature -> :core", ":app -> :core (synced)")
-
-        save("feature/build.gradle.kts", needs("api(project(\":core\"))"))
-        syncAll(synced(":app", main = listOf(":feature", ":core")), synced(":feature", main = listOf(":core")), synced(":core"))
-        assertDependencies(":app -> :feature", ":feature -> :core")
+        // A plugin adds :analytics to both, and that looks just like :app getting it from :feature.
+        syncAll(synced(":app", main = listOf(":feature", ":analytics")), synced(":feature", main = listOf(":analytics")), synced(":analytics"))
+        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)")
     }
 
-    fun `test the same for tests, and for an Android module`() {
-        modules(":app", ":fakes", ":core")
-        script(":app", needs("testImplementation(project(\":fakes\"))"))
-        script(":fakes", needs("implementation(project(\":core\"))"))
-        fun app(vararg sourceSets: SyncedSourceSet) = SyncedModule(":app", "app", sourceSets = sourceSets.toList())
-        syncAll(app(SyncedSourceSet("main"), SyncedSourceSet("unitTest", listOf(":app:main", ":fakes:main", ":core:main"), isTestSuite = true)), synced(":fakes", main = listOf(":core")), synced(":core"))
-        assertDependencies(":app -> :fakes (tests)", ":fakes -> :core", ":app -> :core (tests) (synced)")
-        // The code that is tested has it too, and tests have whatever that has.
+    // From real syncs, where each of these has :inner or :common among what its code can use.
+    fun `test no arrow is made up for what comes through another module`() {
+        modules(":lib", ":inner", ":kit", ":pub", ":common", ":default", ":runtime", ":artifact", ":both", ":classic", ":shared", ":phone")
+        script(":lib", needs("implementation(project(\":inner\"))", "testImplementation(project(\":kit\"))"))
+        script(":pub", "dependencies { listOf(\":common\").forEach { add(\"api\", project(it)) } }\n" + needs("implementation(project(\":common\"))"))
+        script(":default", needs("implementation(project(path = \":lib\", configuration = \"default\"))"))
+        script(":runtime", needs("implementation(project(\":lib\", \"runtimeElements\"))"))
+        script(":artifact", needs("testImplementation(project(path = \":lib\", configuration = \"testArtifacts\"))"))
+        script(":both", needs("implementation(project(\":pub\"))"))
+        script(":classic", "val intTest by sourceSets.creating { compileClasspath += configurations.testRuntimeClasspath.get() }\n" + needs("testImplementation(project(\":lib\"))"))
+        write("shared/build.gradle.kts", "kotlin { sourceSets { commonMain.dependencies { implementation(project(\":common\")) } } }")
+        write("phone/build.gradle.kts", "kotlin { sourceSets { commonMain.dependencies { implementation(project(\":shared\")) } } }")
+        fun multiplatform(path: String, common: List<String>, native: List<String>) =
+            SyncedModule(path, dir(path), sourceSets = listOf(SyncedSourceSet("commonMain", common), SyncedSourceSet("iosMain", common + native)))
         syncAll(
-            app(SyncedSourceSet("main", listOf(":core:main")), SyncedSourceSet("unitTest", listOf(":app:main", ":fakes:main", ":core:main"), isTestSuite = true)),
-            synced(":fakes", main = listOf(":core")), synced(":core"),
+            synced(":lib", main = listOf(":inner"), test = listOf(":kit")), synced(":inner"), synced(":kit"), synced(":pub", main = listOf(":common")), synced(":common"),
+            synced(":default", main = listOf(":lib", ":inner")), synced(":runtime", main = listOf(":lib", ":inner")),
+            SyncedModule(":artifact", "artifact", sourceSets = listOf(SyncedSourceSet("main"), SyncedSourceSet("test", listOf(":lib:test", ":inner:main", ":kit:main"), isTestSuite = true))),
+            synced(":both", main = listOf(":pub", ":common")),
+            SyncedModule(
+                ":classic", "classic",
+                sourceSets = listOf(SyncedSourceSet("main"), SyncedSourceSet("test", listOf(":lib:main", ":inner:main"), isTestSuite = true), SyncedSourceSet("intTest", listOf(":lib:main", ":inner:main"), isTestSuite = true)),
+            ),
+            multiplatform(":shared", listOf(":common:main"), emptyList()), multiplatform(":phone", listOf(":shared:commonMain"), listOf(":shared:iosMain", ":common:main")),
         )
-        assertDependencies(":app -> :fakes (tests)", ":fakes -> :core", ":app -> :core (synced)")
-    }
-
-    fun `test in doubt there is no arrow`() {
-        modules(":app", ":feature", ":core", ":ios", ":shared", ":clock")
-        script(":app", needs("implementation(project(\":feature\"))"))
-        write("ios/build.gradle.kts", "kotlin { sourceSets { commonMain.dependencies { implementation(project(\":shared\")) } } }")
-        write("shared/build.gradle.kts", "kotlin { sourceSets { commonMain.dependencies { implementation(project(\":clock\")) } } }")
-        fun multiplatform(path: String, vararg uses: String, common: List<String> = uses.toList()) = SyncedModule(
-            path, dir(path),
-            sourceSets = listOf(SyncedSourceSet("commonMain", common.map { "$it:commonMain" }), SyncedSourceSet("iosMain", uses.flatMap { listOf("$it:iosMain", "$it:commonMain") })),
+        assertDependencies(
+            ":lib -> :inner", ":lib -> :kit (tests)", ":pub -> :common", ":default -> :lib", ":runtime -> :lib", ":artifact -> :lib (tests)", ":both -> :pub",
+            ":classic -> :lib (tests)", ":shared -> :common", ":phone -> :shared",
         )
-        syncAll(
-            // A plugin adds :core to both, but :feature may as well pass it on.
-            synced(":app", main = listOf(":feature", ":core")), synced(":feature", main = listOf(":core")), synced(":core"),
-            // For native code the IDE has everything that :shared uses, whether it passes that on or not.
-            multiplatform(":ios", ":shared", ":clock", common = listOf(":shared")), multiplatform(":shared", ":clock"), multiplatform(":clock"),
-        )
-        assertDependencies(":app -> :feature", ":feature -> :core (synced)", ":ios -> :shared", ":shared -> :clock")
-        // The common part has only what it can use, so there it means something.
-        syncAll(
-            synced(":app", main = listOf(":feature", ":core")), synced(":feature", main = listOf(":core")), synced(":core"),
-            multiplatform(":ios", ":shared", ":clock"), multiplatform(":shared", ":clock"), multiplatform(":clock"),
-        )
-        assertDependencies(":app -> :feature", ":feature -> :core (synced)", ":ios -> :shared", ":shared -> :clock", ":ios -> :clock (synced)")
+        assertFalse(known().isIncomplete)
     }
 
     fun `test an IDE that has no module for each source set`() {
@@ -396,7 +391,7 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         syncAll(
             SyncedModule(
                 ":app", "app",
-                sourceSets = listOf(SyncedSourceSet("main"), SyncedSourceSet("unitTest", listOf(":app:main", ":core:testFixtures", ":core:main"), listOf(":plain:main"), isTestSuite = true)),
+                sourceSets = listOf(SyncedSourceSet("main"), SyncedSourceSet("unitTest", listOf(":app:main", ":core:testFixtures", ":core:main") + ":plain:main", isTestSuite = true)),
             ),
             SyncedModule(":core", "core", sourceSets = listOf(SyncedSourceSet("main"), SyncedSourceSet("testFixtures", listOf(":core:main", ":plain:main"), isTestSuite = true))),
             synced(":plain"),
@@ -444,7 +439,7 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         write("app/build.gradle.kts")
         write("library/api/build.gradle.kts", needs("implementation(project(\":base\"))"))
         syncAll(
-            synced(":app", main = listOf(":library:api"), runtime = listOf(":library:base")),
+            synced(":app", main = listOf(":library:api", ":library:base")),
             SyncedModule(":", "library", identity = ":library"),
             SyncedModule(":api", "library/api", identity = ":library:api", sourceSets = listOf(SyncedSourceSet("main", listOf(":library:base:main")))),
             SyncedModule(":base", "library/base", identity = ":library:base", sourceSets = listOf(SyncedSourceSet("main"))),
@@ -455,8 +450,8 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
     // What has changed since the sync
 
     private fun syncedShop(isNew: Boolean = true) = syncAll(
-        synced(":app", main = listOf(":feature"), runtime = listOf(":core", ":analytics", ":logging")),
-        synced(":feature", main = listOf(":core", ":analytics"), runtime = listOf(":logging")),
+        synced(":app", main = listOf(":feature", ":core", ":analytics", ":logging")),
+        synced(":feature", main = listOf(":core", ":analytics", ":logging")),
         synced(":core"), synced(":analytics", main = listOf(":logging")), synced(":logging"),
         isNew = isNew,
     )
@@ -488,55 +483,110 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
     }
 
-    fun `test a branch switch after a restart, with a script open`() {
+    fun `test a branch switch after a restart, before anyone looked`() {
+        shop()
+        restart { syncedShop(isNew = false) }
+        writeOutside("feature/build.gradle.kts", "// Another branch")
+        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        // An edit after that changes nothing about what it said at the sync.
+        val document = FileDocumentManager.getInstance().getDocument(file("feature/build.gradle.kts"))!!
+        WriteCommandAction.runWriteCommandAction(project) { document.setText("// Edited") }
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        assertFalse(known().isIncomplete)
+    }
+
+    fun `test another branch and back, and a changed root script, change nothing`() {
+        shop()
+        write("build.gradle.kts", "// Root")
+        restart { syncedShop(isNew = false) }
+        val before = dependencies()
+        val texts = listOf("build.gradle.kts", "feature/build.gradle.kts", "app/build.gradle.kts").associateWith { Files.readString(Path.of(rootPath, it)) }
+        writeOutside("build.gradle.kts", "// Another root")
+        assertEquals(before, dependencies())
+        for (path in texts.keys) writeOutside(path, "// Another branch")
+        assertDependencies(":feature -> :analytics (synced)", ":analytics -> :logging")
+        for ((path, text) in texts) writeOutside(path, text)
+        assertEquals(before, dependencies())
+        assertFalse(known().isIncomplete)
+    }
+
+    fun `test the sync that the IDE kept can come after it has started to listen`() {
         shop()
         syncedShop(isNew = false)
-        assertNotNull(FileDocumentManager.getInstance().getDocument(file("feature/build.gradle.kts")))
+        // As it does once the project is open.
+        GradleChanges.changed(project)
+        waitUntilRead()
         writeOutside("feature/build.gradle.kts", "// Another branch")
         assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
     }
 
     fun `test a script that changed while no one was there says nothing about what plugins add`() {
         shop()
-        syncedShop(isNew = false)
+        restart {
+            syncedShop(isNew = false)
+            save("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later")
+        }
         // What it said is gone, so the arrow to :analytics could be one that someone has removed.
-        whileNobodyIsThere { save("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later") }
         assertDependencies(":app -> :feature", ":feature -> :core", ":analytics -> :logging")
+        assertTrue(known().isIncomplete)
         syncedShop()
         assertDependencies(":app -> :feature", ":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        assertFalse(known().isIncomplete)
+    }
+
+    fun `test a script that changed before the IDE has noticed`() {
+        shop()
+        restart {
+            syncedShop(isNew = false)
+            Files.writeString(Path.of(rootPath, "app/build.gradle.kts"), "// Another branch")
+        }
+        VfsUtil.markDirtyAndRefresh(false, false, false, file("app/build.gradle.kts"))
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        // Read too early it would seem to have said this all along, and :feature would seem to come from a plugin.
+        assertDependencies(":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        assertTrue(known().isIncomplete)
+    }
+
+    fun `test nothing is held back if the script says it all itself`() {
+        shop()
+        restart {
+            syncedShop(isNew = false)
+            save("app/build.gradle.kts", needs("implementation(project(\":feature\"))") + "\n// Later")
+        }
+        assertDependencies(":app -> :feature", ":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        assertFalse(known().isIncomplete)
     }
 
     fun `test the same for the script of a parent, which can add things to every module`() {
         shop()
         write("build.gradle.kts", "subprojects { }")
-        syncedShop(isNew = false)
-        whileNobodyIsThere { save("build.gradle.kts", "") }
+        restart {
+            syncedShop(isNew = false)
+            save("build.gradle.kts", "")
+        }
         assertDependencies(":app -> :feature", ":feature -> :core", ":analytics -> :logging")
+        assertTrue(known().isIncomplete)
     }
 
-    fun `test switched off it keeps nothing, and on again it is careful`() {
+    fun `test switched off it keeps nothing, and on again it knows what it can`() {
         shop()
         whileNobodyIsThere {
             syncedShop()
             save("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later")
         }
-        // The arrow to :analytics could be one that someone took out in the meantime.
         assertDependencies(":app -> :feature", ":feature -> :core", ":analytics -> :logging")
-
-        syncedShop()
-        save("feature/build.gradle.kts", "")
-        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        // The others haven't changed, so from now on it knows.
+        save("app/build.gradle.kts", "")
+        assertDependencies(":feature -> :core", ":analytics -> :logging")
     }
 
-    fun `test a dependency removed after a restart, before anyone asked`() {
+    fun `test only the scripts of the project are kept`() {
+        fixture.addFileToProject("elsewhere/build.gradle.kts", needs("implementation(project(\":a\"))"))
+        write("samples/build.gradle.kts")
         shop()
-        syncedShop(isNew = false)
-        val document = FileDocumentManager.getInstance().getDocument(file("feature/build.gradle.kts"))!!
-        WriteCommandAction.runWriteCommandAction(project) { document.setText("// Later") }
-        WriteCommandAction.runWriteCommandAction(project) { document.setText("") }
-        PsiDocumentManager.getInstance(project).commitAllDocuments()
-        // The first is gone, and the second is still known to be from a plugin.
-        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        syncedShop()
+        assertEquals(3, ModuleDependencies.getInstance(project).remembered)
     }
 
     fun `test a dependency that a loop adds, removed from the script`() {
@@ -616,8 +666,8 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         save("app/build.gradle.kts", "")
         syncAll(
             // The plugin adds what the script had before.
-            synced(":app", main = listOf(":feature"), runtime = listOf(":core", ":analytics", ":logging")),
-            synced(":feature", main = listOf(":core", ":analytics"), runtime = listOf(":logging")),
+            synced(":app", main = listOf(":feature", ":core", ":analytics", ":logging")),
+            synced(":feature", main = listOf(":core", ":analytics", ":logging")),
             synced(":core"), synced(":analytics", main = listOf(":logging")), synced(":logging"),
         )
         assertDependencies(":app -> :feature (synced)", ":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")

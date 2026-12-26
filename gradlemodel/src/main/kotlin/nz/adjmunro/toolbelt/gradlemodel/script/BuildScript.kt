@@ -2,8 +2,6 @@ package nz.adjmunro.toolbelt.gradlemodel.script
 
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
-import com.intellij.psi.util.CachedValueProvider
-import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
@@ -49,8 +47,6 @@ internal data class ScriptDependency(
     val to: ProjectReference,
     /** Whether it asks for the test fixtures of [to]. */
     val onFixtures: Boolean,
-    /** Whether whoever uses the module can use [to] too, as with `api`. */
-    val isPassedOn: Boolean,
 )
 
 /** A project that a script names for a reason we can't read, such as a loop. */
@@ -94,11 +90,6 @@ internal data class BuildScript(
             return BuildScript(dependencies, mentions, mentionsForOthers)
         }
     }
-}
-
-/** What [file] says about other projects, read again only when it changes. */
-internal fun buildScript(file: PsiFile): BuildScript = CachedValuesManager.getCachedValue(file) {
-    CachedValueProvider.Result.create(BuildScript.parse(file), file)
 }
 
 /** Whether something with this name, a source set or a configuration, is there for tests. */
@@ -230,14 +221,11 @@ private fun dependency(to: ProjectReference, expression: PsiElement): ScriptDepe
     val parts = names.map(::partNamed)
     val part = parts.first().takeIf { it != Part.MAIN } ?: parts.firstOrNull { it != Part.MAIN } ?: Part.MAIN
     val sourceSets = (names.drop(1) + CONFIGURATION_KINDS.filter { configuration.endsWith(it) }.map(configuration::removeSuffix)).filterTo(HashSet()) { it.isNotEmpty() }
-    return ScriptDependency(from, part, sourceSets, to, onFixtures, isPassedOn = NOT_PASSED_ON.none { configuration.endsWith(it, ignoreCase = true) })
+    return ScriptDependency(from, part, sourceSets, to, onFixtures)
 }
 
 /** What comes after the name of the source set in that of a configuration. */
 private val CONFIGURATION_KINDS = listOf("Implementation", "Api", "CompileOnly", "CompileOnlyApi", "RuntimeOnly")
-
-/** Of any other configuration we don't know what it does. */
-private val NOT_PASSED_ON = listOf("implementation", "runtimeOnly", "compileOnly")
 
 /** Calls whose first argument is the name of a source set. */
 private val BY_NAME = setOf("named", "getByName", "create", "register", "maybeCreate")
