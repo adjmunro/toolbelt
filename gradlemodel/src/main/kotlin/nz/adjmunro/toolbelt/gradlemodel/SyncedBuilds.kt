@@ -7,6 +7,7 @@ import com.intellij.openapi.externalSystem.model.project.ModuleData
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.DependencyScope
 import com.intellij.openapi.util.ModificationTracker
@@ -107,11 +108,14 @@ private fun readSyncedDependencies(project: Project): Map<String, Set<SyncedDepe
     }
     val byId = parts.entries.associate { (node, part) -> node.data.id to part }
     val dependencies = LinkedHashSet<SyncedDependency>()
-    for ((node, part) in parts) for (dependency in ExternalSystemApiUtil.findAll(node, ProjectKeys.MODULE_DEPENDENCY)) {
-        val to = byId[dependency.data.target.id] ?: continue
-        // Without a module for each source set, only the scope tells the tests apart.
-        val from = if (dependency.data.scope == DependencyScope.TEST && part.part == Part.MAIN) part.copy(part = Part.TEST) else part
-        if (from != to) dependencies += SyncedDependency(from, to)
+    for ((node, part) in parts) {
+        ProgressManager.checkCanceled()
+        for (dependency in ExternalSystemApiUtil.findAll(node, ProjectKeys.MODULE_DEPENDENCY)) {
+            val to = byId[dependency.data.target.id] ?: continue
+            // Without a module for each source set, only the scope tells the tests apart.
+            val from = if (dependency.data.scope == DependencyScope.TEST && part.part == Part.MAIN) part.copy(part = Part.TEST) else part
+            if (from != to) dependencies += SyncedDependency(from, to)
+        }
     }
     structure.data.linkedExternalProjectPath to dependencies
 }.toMap()

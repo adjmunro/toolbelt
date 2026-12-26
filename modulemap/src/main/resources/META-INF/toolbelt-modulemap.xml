@@ -1,0 +1,46 @@
+<idea-plugin>
+  <depends>com.intellij.gradle</depends>
+  <depends>org.jetbrains.plugins.gradle</depends>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>org.intellij.groovy</depends>
+
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
+    <feature
+        id="modulemap"
+        displayName="Module map"
+        description="The Gradle modules and how they depend on each other, on a canvas."/>
+  </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow
+        id="Module Map"
+        anchor="bottom"
+        icon="/icons/modulemap/toolWindow.svg"
+        factoryClass="nz.adjmunro.toolbelt.modulemap.ModuleMapToolWindowFactory"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener
+        class="nz.adjmunro.toolbelt.modulemap.ModuleMapToggleListener"
+        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
+  </applicationListeners>
+
+  <actions>
+    <action id="nz.adjmunro.toolbelt.modulemap.ShowTestDependencies" class="nz.adjmunro.toolbelt.modulemap.ShowTestDependenciesAction"
+        text="Show Test Dependencies" description="Show what only tests need in the Module Map, with dotted arrows" icon="AllIcons.Nodes.TestSourceFolder"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.ShowOnlyConnected" class="nz.adjmunro.toolbelt.modulemap.ShowOnlyConnectedAction"
+        text="Show Only Connected" description="Leave the selected module, all it depends on and all that depends on it" icon="AllIcons.General.Filter"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.Fit" class="nz.adjmunro.toolbelt.modulemap.FitModuleMapAction"
+        text="Fit Module Map" description="Fit the whole Module Map into its window" icon="AllIcons.General.FitContent"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.OpenBuildFile" class="nz.adjmunro.toolbelt.modulemap.OpenBuildFileAction"
+        text="Open Build File" description="Go to the build script of the module selected in the Module Map"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.CopyModulePath" class="nz.adjmunro.toolbelt.modulemap.CopyModulePathAction"
+        text="Copy Module Path" description="Copy the Gradle path of the module selected in the Module Map, such as :feature:login"/>
+    <group id="nz.adjmunro.toolbelt.modulemap.Popup">
+      <reference ref="nz.adjmunro.toolbelt.modulemap.OpenBuildFile"/>
+      <reference ref="nz.adjmunro.toolbelt.modulemap.CopyModulePath"/>
+      <separator/>
+      <reference ref="nz.adjmunro.toolbelt.modulemap.ShowOnlyConnected"/>
+    </group>
+  </actions>
+</idea-plugin>

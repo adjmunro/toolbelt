@@ -1,0 +1,472 @@
+package nz.adjmunro.toolbelt.modulemap
+
+import com.intellij.ide.DataManager
+import com.intellij.ide.impl.HeadlessDataManager
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.Separator
+import com.intellij.openapi.actionSystem.Toggleable
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.util.SystemInfoRt
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.ui.ComponentUtil
+import com.intellij.ui.speedSearch.SpeedSearchSupply
+import com.intellij.util.ui.forceRespectIsShowingClientProperty
+import com.intellij.util.ui.withShowingChanged
+import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
+import java.awt.Component
+import java.awt.DefaultKeyboardFocusManager
+import java.awt.KeyboardFocusManager
+import java.awt.Point
+import java.awt.datatransfer.DataFlavor
+import java.awt.event.ActionEvent
+import java.awt.event.HierarchyEvent
+import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
+import java.awt.event.MouseEvent
+import java.awt.event.MouseWheelEvent
+import java.awt.image.BufferedImage
+import java.util.concurrent.TimeUnit
+import javax.accessibility.AccessibleRole
+import javax.accessibility.AccessibleState
+import javax.swing.KeyStroke
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** The map as someone uses it, kept up to date by the real events. */
+class ModuleMapPanelTest : ModuleMapTestCase() {
+    private lateinit var panel: ModuleMapPanel
+    private val canvas get() = panel.canvas
+
+    private val focusManager = object : DefaultKeyboardFocusManager() {
+        public override fun setGlobalFocusOwner(component: Component?) = super.setGlobalFocusOwner(component)
+    }
+
+    override fun setUp() {
+        super.setUp()
+        write("settings.gradle.kts")
+        include(":app", ":feature:login", ":feature:search", ":core:net", ":core:model", ":core:fakes", ":lone")
+        write("app/build.gradle.kts", script(":feature:login", ":feature:search"))
+        write("feature/login/build.gradle.kts", script(":core:net"))
+        write("feature/search/build.gradle.kts", script(":core:model"))
+        write("core/net/build.gradle.kts", script(":core:model", tests = listOf(":core:fakes")))
+        write("core/model/build.gradle.kts")
+        write("core/fakes/build.gradle.kts")
+        write("lone/build.gradle.kts")
+
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager)
+        panel = ModuleMapPanel(project).also { Disposer.register(testRootDisposable, it) }
+        resize(900, 400)
+        HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
+        forceRespectIsShowingClientProperty = true
+        ComponentUtil.forceMarkAsShowing(panel, true)
+        panel.start()
+        waitFor("the first map") { labels().size == 7 }
+    }
+
+    override fun tearDown() {
+        try {
+            showOnScreen(false)
+            forceRespectIsShowingClientProperty = false
+            KeyboardFocusManager.setCurrentKeyboardFocusManager(null)
+            FileEditorManager.getInstance(project).run { openFiles.forEach(::closeFile) }
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    // Clicking
+
+    fun `test a click selects a module and opens its build file, and the map keeps the focus`() {
+        click(":core:net")
+        assertEquals(":core:net", selected())
+        waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
+        assertSame(canvas, focusManager.focusOwner)
+
+        click(":feature:login")
+        waitFor("the other editor") { edited() == "feature/login/build.gradle.kts" }
+    }
+
+    fun `test a click beside the modules opens nothing and clears the selection`() {
+        click(":core:net")
+        waitFor("the editor") { edited() != null }
+        mouse(Point(2, 2), MouseEvent.BUTTON1)
+        assertNull(selected())
+        assertEquals("core/net/build.gradle.kts", edited())
+    }
+
+    fun `test a hand that shakes a little still clicks, and a drag doesn't`() {
+        val start = middleOf(":core:net")
+        drag(start, Point(start.x + 2, start.y + 1))
+        assertEquals(":core:net", selected())
+        waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
+
+        val other = middleOf(":app")
+        drag(other, Point(other.x + 60, other.y - 30))
+        assertEquals(":core:net", selected())
+        assertEquals("it moved the map", Point(other.x + 60, other.y - 30), middleOf(":app"))
+    }
+
+    fun `test a right-click selects without opening`() {
+        mouse(middleOf(":feature:login"), MouseEvent.BUTTON3)
+        assertEquals(":feature:login", selected())
+        settle(300)
+        assertNull(edited())
+    }
+
+    // Keys
+
+    fun `test the arrow keys go from box to box, and Enter opens the file`() {
+        press(KeyEvent.VK_RIGHT)
+        assertEquals("the first one to start with", ":app", selected())
+        press(KeyEvent.VK_RIGHT)
+        assertTrue(selected() in listOf(":feature:login", ":feature:search"))
+        val first = selected()
+        press(if (middleOf(":feature:login").y < middleOf(":feature:search").y == (first == ":feature:login")) KeyEvent.VK_DOWN else KeyEvent.VK_UP)
+        assertEquals(setOf(":feature:login", ":feature:search"), setOf(first, selected()))
+        press(KeyEvent.VK_LEFT)
+        assertEquals(":app", selected())
+        press(KeyEvent.VK_LEFT)
+        assertEquals("there is nothing further left", ":app", selected())
+        assertNull("they don't open anything", edited())
+
+        press(KeyEvent.VK_ENTER)
+        waitFor("the editor") { edited() == "app/build.gradle.kts" }
+    }
+
+    fun `test every module can be reached with the arrow keys`() {
+        press(KeyEvent.VK_RIGHT)
+        val reached = hashSetOf(selected()!!)
+        val open = ArrayDeque(reached)
+        while (open.isNotEmpty()) {
+            val from = open.removeFirst()
+            for (key in listOf(KeyEvent.VK_LEFT, KeyEvent.VK_RIGHT, KeyEvent.VK_UP, KeyEvent.VK_DOWN)) {
+                canvas.select(labels().indexOf(from))
+                press(key)
+                if (reached.add(selected()!!)) open += selected()!!
+            }
+        }
+        assertEquals(labels().toSet(), reached)
+    }
+
+    fun `test typing jumps to a module and brings it into sight`() {
+        zoomIn(times = 20, at = middleOf(":app"))
+        assertFalse(isInSight(":core:model"))
+        SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("model")
+        assertEquals(":core:model", selected())
+        assertTrue(isInSight(":core:model"))
+    }
+
+    // Moving around
+
+    fun `test zooming keeps what is under the pointer there`() {
+        val at = middleOf(":core:net")
+        zoomIn(times = 5, at = at)
+        assertTrue(canvas.view.scale > 1.3)
+        assertTrue(middleOf(":core:net").distance(at) <= 1.0)
+        zoomIn(times = -9, at = at)
+        assertTrue(canvas.view.scale < 1)
+        assertTrue(middleOf(":core:net").distance(at) <= 1.0)
+    }
+
+    fun `test a pinch zooms from where it started`() {
+        val at = middleOf(":app")
+        canvas.magnificationStarted(at)
+        canvas.magnify(0.3)
+        canvas.magnify(1.0)
+        canvas.magnificationFinished(1.0)
+        assertEquals(2.0, canvas.view.scale, 0.001)
+        assertTrue(middleOf(":app").distance(at) <= 1.0)
+        canvas.magnificationStarted(at)
+        canvas.magnify(-1.0)
+        assertEquals("as far out as it was in", 1.0, canvas.view.scale, 0.001)
+    }
+
+    fun `test scrolling moves the map, but never out of sight`() {
+        val before = middleOf(":core:net")
+        wheel(2.0)
+        assertTrue(middleOf(":core:net").run { x == before.x && y < before.y })
+        wheel(2.0, InputEvent.SHIFT_DOWN_MASK)
+        assertTrue(middleOf(":core:net").x < before.x)
+        repeat(200) { wheel(5.0) }
+        assertTrue("something is left", labels().any(::isInSight))
+    }
+
+    fun `test everything fits in at first, after a resize, and when asked`() {
+        assertTrue(labels().all(::isInSight))
+        resize(300, 150)
+        assertTrue(labels().all(::isInSight))
+
+        zoomIn(times = 15, at = middleOf(":app"))
+        assertFalse(labels().all(::isInSight))
+        val scale = canvas.view.scale
+        resize(500, 250)
+        assertEquals("the zoom was chosen, so a resize leaves it", scale, canvas.view.scale)
+        perform(action("Fit"))
+        assertTrue(labels().all(::isInSight))
+    }
+
+    // Updates
+
+    fun `test an update keeps the zoom, the place and the selection`() {
+        click(":feature:login")
+        zoomIn(times = 6, at = middleOf(":feature:login"))
+        val (scale, at) = canvas.view.scale to middleOf(":feature:login")
+        include(":app", ":a:first", ":a:second", ":feature:login", ":feature:search", ":core:net", ":core:model", ":core:fakes", ":lone")
+        write("a/first/build.gradle.kts", script(":app"))
+        write("a/second/build.gradle.kts", script(":a:first", ":feature:login"))
+        waitFor("the new modules") { ":a:second" in labels() && arrows().contains(":a:second" to ":feature:login") }
+        assertEquals(scale, canvas.view.scale)
+        assertEquals(":feature:login", selected())
+        assertTrue("moved from $at to ${middleOf(":feature:login")}", middleOf(":feature:login").distance(at) <= 1.0)
+    }
+
+    fun `test an edit to a build script counts before it is saved`() {
+        assertFalse(":lone" to ":core:model" in arrows())
+        val document = FileDocumentManager.getInstance().getDocument(file("lone/build.gradle.kts"))!!
+        WriteCommandAction.runWriteCommandAction(project) { document.setText(script(":core:model")) }
+        waitFor("the arrow") { ":lone" to ":core:model" in arrows() }
+        assertTrue(FileDocumentManager.getInstance().isFileModified(file("lone/build.gradle.kts")))
+    }
+
+    fun `test a sync adds what the scripts don't say`() {
+        sync(
+            SyncedModule(":", ""), synced(":app", ":lone"), synced(":feature:login"), synced(":feature:search"), synced(":core:net"),
+            synced(":core:model"), synced(":core:fakes"), synced(":lone"),
+        )
+        waitFor("the arrow") { ":app" to ":lone" in arrows() }
+    }
+
+    fun `test a module that goes away takes the selection with it`() {
+        click(":lone")
+        waitFor("the editor") { edited() != null }
+        include(":app", ":feature:login", ":feature:search", ":core:net", ":core:model", ":core:fakes")
+        waitFor("it to go") { ":lone" !in labels() }
+        assertNull(selected())
+    }
+
+    fun `test nothing is laid out again when nothing on the map changed`() {
+        val before = canvas.drawing
+        save("lone/build.gradle.kts", "// A comment")
+        write("lone/src/main/kotlin/Some.kt")
+        settle()
+        assertSame(before, canvas.drawing)
+    }
+
+    fun `test it only works while it is on screen`() {
+        showOnScreen(false)
+        save("lone/build.gradle.kts", script(":core:model"))
+        settle()
+        assertFalse(":lone" to ":core:model" in arrows())
+        showOnScreen(true)
+        waitFor("the change it missed") { ":lone" to ":core:model" in arrows() }
+    }
+
+    // Options
+
+    fun `test tests are left out until they are switched on, and move nothing`() {
+        assertFalse(":core:net" to ":core:fakes" in arrows())
+        val before = labels().associateWith(::middleOf)
+        perform(action("ShowTestDependencies"))
+        waitFor("the arrow") { ":core:net" to ":core:fakes" in arrows() }
+        assertEquals(before, labels().associateWith(::middleOf))
+        perform(action("ShowTestDependencies"))
+        waitFor("it to go") { ":core:net" to ":core:fakes" !in arrows() }
+    }
+
+    fun `test Show Only Connected, on another module, and back to where it was`() {
+        zoomIn(times = 3, at = middleOf(":app"))
+        val view = canvas.view
+        val showOnly = action("ShowOnlyConnected")
+        assertFalse("nothing is selected", update(showOnly).presentation.isEnabled)
+
+        select(":core:net")
+        perform(showOnly)
+        waitFor("the others to go") { labels().toSet() == setOf(":app", ":feature:login", ":core:net", ":core:model") }
+        assertTrue("fits in", labels().all(::isInSight))
+        assertTrue(isOn(showOnly, ActionPlaces.TOOLWINDOW_TITLE))
+
+        select(":core:model")
+        assertFalse("the menu is about this one", isOn(showOnly, ActionPlaces.getPopupPlace("map")))
+        perform(showOnly, ActionPlaces.getPopupPlace("map"))
+        waitFor("all that need it") { labels().toSet() == setOf(":app", ":feature:login", ":feature:search", ":core:net", ":core:model") }
+
+        perform(showOnly, ActionPlaces.TOOLWINDOW_TITLE)
+        waitFor("everything") { labels().size == 7 }
+        assertEquals(view, canvas.view)
+    }
+
+    fun `test the whole map comes back if the module it was about goes`() {
+        select(":core:net")
+        perform(action("ShowOnlyConnected"))
+        waitFor("the others to go") { labels().size == 4 }
+        include(":app", ":feature:login", ":feature:search", ":core:model", ":core:fakes", ":lone")
+        waitFor("the rest") { labels().size == 6 }
+        assertFalse(isOn(action("ShowOnlyConnected"), ActionPlaces.TOOLWINDOW_TITLE))
+    }
+
+    fun `test Copy Module Path and the menu`() {
+        val menu = action("Popup") as DefaultActionGroup
+        val actions = ActionManager.getInstance().let { manager -> menu.getChildren(manager).filterNot { it is Separator } }
+        assertEquals(listOf("Open Build File", "Copy Module Path", "Show Only Connected"), actions.map { it.templatePresentation.text })
+        val place = ActionPlaces.getPopupPlace("map")
+        assertTrue("beside the modules there is no menu", actions.none { update(it, place).presentation.isVisible })
+
+        select(":core:net")
+        assertTrue(actions.all { update(it, place).presentation.isEnabledAndVisible })
+        perform(actions[1], place)
+        assertEquals(":core:net", CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor))
+        perform(actions[0], place)
+        waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
+        assertEquals(file("core/net/build.gradle.kts"), CommonDataKeys.VIRTUAL_FILE.getData(DataManager.getInstance().getDataContext(canvas)))
+    }
+
+    // What it looks like
+
+    fun `test pointing at a module brings out its arrows and neighbours and fades the rest`() {
+        val plain = paint()
+        fun fillOf(picture: BufferedImage, label: String) = middleOf(label).let { picture.getRGB(it.x, boxTop(label) + 3) }
+        move(middleOf(":core:net"))
+        val pointed = paint()
+        for (label in listOf(":core:net", ":feature:login", ":core:model")) assertEquals(label, fillOf(plain, label), fillOf(pointed, label))
+        for (label in listOf(":app", ":lone", ":feature:search")) assertFalse(label, fillOf(plain, label) == fillOf(pointed, label))
+
+        move(Point(2, 2))
+        assertEquals("all back", labels().map { fillOf(plain, it) }, labels().map { fillOf(paint(), it) })
+        select(":core:net")
+        assertEquals("the same if it is selected", fillOf(pointed, ":lone"), fillOf(paint(), ":lone"))
+    }
+
+    fun `test a screen reader finds the modules`() {
+        val map = canvas.accessibleContext
+        assertEquals("Module map", map.accessibleName)
+        val entries = (0 until map.accessibleChildrenCount).map { map.getAccessibleChild(it).accessibleContext }
+        assertEquals(labels(), entries.map { it.accessibleName })
+        val net = entries.first { it.accessibleName == ":core:net" }
+        assertEquals("depends on 1, used by 1", net.accessibleDescription)
+        assertFalse(net.accessibleStateSet.contains(AccessibleState.SELECTED))
+        select(":core:net")
+        assertTrue(net.accessibleStateSet.contains(AccessibleState.SELECTED))
+        assertSame(net, map.accessibleSelection.getAccessibleSelection(0).accessibleContext)
+        assertTrue(net.accessibleComponent.bounds.contains(middleOf(":core:net")))
+        assertEquals(AccessibleRole.LIST, map.accessibleRole)
+
+        entries.first { it.accessibleName == ":app" }.accessibleAction.doAccessibleAction(0)
+        waitFor("the editor") { edited() == "app/build.gradle.kts" }
+    }
+
+    private fun include(vararg paths: String) = save("settings.gradle.kts", paths.joinToString("\n") { "include(\"$it\")" })
+
+    private fun labels(): List<String> = canvas.drawing.modules.map { it.module.label }
+
+    private fun arrows(): List<Pair<String, String>> = canvas.drawing.arrows.map { labels()[it.from] to labels()[it.to] }
+
+    private fun selected(): String? = canvas.selectedModule()?.label
+
+    private fun select(label: String) = canvas.select(labels().indexOf(label))
+
+    /** The file in the editor, from the root of the build. */
+    private fun edited(): String? = FileEditorManager.getInstance(project).selectedFiles.firstOrNull()?.path?.removePrefix("$rootPath/")
+
+    private fun onScreen(label: String): Bounds = canvas.view.toScreen(canvas.drawing.modules[labels().indexOf(label)].box)
+
+    private fun middleOf(label: String) = onScreen(label).let { Point(it.centerX.roundToInt(), it.centerY.roundToInt()) }
+
+    private fun boxTop(label: String) = onScreen(label).y.toInt()
+
+    private fun isInSight(label: String) = onScreen(label).let { it.x >= 0 && it.y >= 0 && it.right <= canvas.width && it.bottom <= canvas.height }
+
+    private fun resize(width: Int, height: Int) {
+        panel.setSize(width, height)
+        panel.doLayout()
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun paint(): BufferedImage = BufferedImage(canvas.width, canvas.height, BufferedImage.TYPE_INT_RGB).also {
+        val g = it.createGraphics()
+        canvas.paint(g)
+        g.dispose()
+    }
+
+    private fun click(label: String) = mouse(middleOf(label), MouseEvent.BUTTON1)
+
+    private fun mouse(point: Point, button: Int) {
+        focus()
+        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) send(id, point, button)
+    }
+
+    private fun drag(from: Point, to: Point) {
+        focus()
+        send(MouseEvent.MOUSE_PRESSED, from, MouseEvent.BUTTON1)
+        send(MouseEvent.MOUSE_DRAGGED, to, MouseEvent.BUTTON1)
+        send(MouseEvent.MOUSE_RELEASED, to, MouseEvent.BUTTON1)
+    }
+
+    private fun move(point: Point) = send(MouseEvent.MOUSE_MOVED, point, MouseEvent.NOBUTTON)
+
+    private fun send(id: Int, point: Point, button: Int) {
+        val modifiers = if (id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_DRAGGED) InputEvent.getMaskForButton(button) else 0
+        canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, point.x, point.y, 1, false, button))
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun wheel(rotation: Double, modifiers: Int = 0, at: Point = Point(100, 100)) = canvas.dispatchEvent(
+        MouseWheelEvent(canvas, MouseEvent.MOUSE_WHEEL, 0, modifiers, at.x, at.y, 0, 0, 0, false, MouseWheelEvent.WHEEL_UNIT_SCROLL, 1, rotation.toInt(), rotation),
+    )
+
+    private fun zoomIn(times: Int, at: Point) = repeat(abs(times)) {
+        wheel(if (times > 0) -1.0 else 1.0, if (SystemInfoRt.isMac) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK, at)
+    }
+
+    private fun press(key: Int) {
+        canvas.getActionForKeyStroke(KeyStroke.getKeyStroke(key, 0)).actionPerformed(ActionEvent(canvas, 0, ""))
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun focus() {
+        focusManager.setGlobalFocusOwner(canvas)
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun action(name: String): AnAction = ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.modulemap.$name")
+
+    private fun update(action: AnAction, place: String = ActionPlaces.TOOLWINDOW_TITLE): AnActionEvent {
+        val kind = if (ActionPlaces.isPopupPlace(place)) ActionUiKind.POPUP else ActionUiKind.TOOLBAR
+        return AnActionEvent.createEvent(action, DataManager.getInstance().getDataContext(canvas), null, place, kind, null)
+            .also { ActionUtil.updateAction(action, it) }
+    }
+
+    private fun isOn(action: AnAction, place: String) = Toggleable.isSelected(update(action, place).presentation)
+
+    private fun perform(action: AnAction, place: String = ActionPlaces.TOOLWINDOW_TITLE) {
+        ActionUtil.performAction(action, update(action, place))
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun showOnScreen(shown: Boolean) {
+        ComponentUtil.forceMarkAsShowing(panel, shown)
+        withShowingChanged { panel.dispatchEvent(HierarchyEvent(panel, HierarchyEvent.HIERARCHY_CHANGED, panel, null)) }
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) =
+        PlatformTestUtil.waitWithEventsDispatching({ "Waited for $what, had ${labels()} and ${arrows()}" }, condition, 10)
+
+    /** Long enough for an update that shouldn't come. */
+    private fun settle(millis: Long = 1500) {
+        val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
+        PlatformTestUtil.waitWithEventsDispatching("", { System.nanoTime() > end }, 5)
+    }
+}

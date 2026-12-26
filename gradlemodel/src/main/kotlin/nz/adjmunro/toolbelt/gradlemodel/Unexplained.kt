@@ -1,5 +1,6 @@
 package nz.adjmunro.toolbelt.gradlemodel
 
+import com.intellij.openapi.progress.ProgressManager
 import java.util.BitSet
 
 /** From one number to another. */
@@ -22,6 +23,7 @@ internal fun unexplained(size: Int, known: Collection<Edge>, candidates: Collect
     val given = known.toHashSet()
     val found = ArrayList<Edge>()
     for ((from, edges) in candidates.toSet().minus(given).groupBy { it.from }) {
+        ProgressManager.checkCanceled()
         val isInCircle = reachOf(from)[from]
         val throughOthers = BitSet()
         if (!isInCircle) next[from].stream().forEach { throughOthers.or(reachOf(it)) }
