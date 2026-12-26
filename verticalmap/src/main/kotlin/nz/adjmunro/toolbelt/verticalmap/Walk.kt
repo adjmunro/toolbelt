@@ -269,8 +269,8 @@ internal class Walk(
 
     /** Whether [use] leads down, apart from where it leads to. */
     private suspend fun isFollowed(step: Step, use: OwnUse): Boolean {
-        // Putting a screen into the navigation is no use of it, or a map of the app's frame would have every screen.
-        if (use.opening == Opening.NAVIGATION && use.member.isComposable) return false
+        // What is in there belongs to the screen that navigation opens. A map of the app's frame would have every screen in it.
+        if (use.opening == Opening.NAVIGATION) return false
         // Rule 11: such a function only runs the block, unless it is there to write the state.
         if (use.hasBlock && !use.member.isComposable) return use.receiver is Receiver.Self && writesState(step.place, use.member)
         return true
@@ -436,7 +436,8 @@ internal class Walk(
 
     /** The same from the other side: a screen that gets a ViewModel, but uses nothing of it that leads anywhere. */
     private suspend fun joinViewModels(down: MutableMap<Step, Links>) {
-        for (screen in down.keys.filter { part(it.place) == Part.UI }) for (viewModel in code.holds(screen)) {
+        val screens = down.keys.filter { step -> part(step.place) == Part.UI && code.uses(step).none { it is OwnUse && it.opening == Opening.NAVIGATION } }
+        for (screen in screens) for (viewModel in code.holds(screen)) {
             if (part(viewModel) != Part.VIEW_MODEL || viewModel.isAbstract || down.kept().any { it.place == viewModel }) continue
             val steps = code.steps(viewModel)
             down[screen] = down.getValue(screen).with(steps.map { Link(it, isDashed = true) })

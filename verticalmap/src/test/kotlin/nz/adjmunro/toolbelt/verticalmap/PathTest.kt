@@ -292,7 +292,7 @@ class PathTest : VerticalMapTestCase() {
         class FineViewModel(dao: FineDao) : ViewModel() { val fines = dao.getAll() }
         class AppViewModel(dao: BadgeDao) : ViewModel() { val badges = dao.getAll() }
         @Composable fun FineScreen(viewModel: FineViewModel = hiltViewModel()) { Text(viewModel.fines.toString()) }
-        fun NavGraphBuilder.fines() { composable("fines") { FineScreen() } }
+        fun NavGraphBuilder.fines() { composable("fines") { val viewModel: FineViewModel = hiltViewModel(); println(viewModel.fines); FineScreen(viewModel) } }
         @Composable fun <caret>LibraryApp(viewModel: AppViewModel, controller: NavController) {
             Text(viewModel.badges.toString())
             NavHost(controller, "fines") { fines(); composable("more") { FineScreen() } }
