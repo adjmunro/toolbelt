@@ -130,6 +130,7 @@ The rest was left for later and planned on 2026-12-27, when Adam asked for every
 
 **Jumping between the catalogue and the scripts (5.1)**
 - First see what Android Studio does by itself in a synced project: ⌘-click on `libs.x` in a Kotlin and a Groovy script, and ⌘-click or Find Usages on an entry in the TOML. Build only what is missing.
+- It does nearly all of it, seen in a synced project on 2026-12-27. From a script to the catalogue nothing is missing. The other way, it finds a use in a Kotlin script only if the accessor is a whole argument, and never a version. So Toolbelt adds `libs.versions.x` and `libs.x.get()` to the search.
 
 **Findings of the Dependency Analysis Gradle Plugin (5.2)**
 - For projects that use that plugin already. Toolbelt doesn't add it, and does nothing without it.
