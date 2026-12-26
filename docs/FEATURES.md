@@ -152,10 +152,14 @@ Asked for on 2026-12-25.
 | 14.3 | Dashed arrows for what only a sync knows, and dotted ones for tests | Done |
 | 14.4 | Show only what is connected to a module, near or far | Done |
 
-## Next
+## 15. Vertical map
 
-Asked for on 2026-12-25. [DESIGN.md](DESIGN.md#next-ideas) has the details so far.
+Asked for on 2026-12-25. There is a [design](DESIGN.md#vertical-map) to read, and nothing is built.
 
 | | Feature | |
 |---|---|---|
-| 15 | A map of everything a class or function connects to, from network and storage up to the UI. Move from node to node, and open the exact line | Later |
+| 15.1 | A map of everything a class or function connects to, from network and storage up to the UI | Later |
+| 15.2 | Leave out what is unrelated | Later |
+| 15.3 | Move from node to node, and open the exact line | Later |
+| 15.4 | The DI module, one click away | Later |
+| 15.5 | DTOs, entities and models | Later |

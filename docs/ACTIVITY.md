@@ -66,6 +66,9 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | agent: review 8 | `modulemap` and `gradlemodel`, with test-quality. First look: 1 must-fix, 6 should-fix, mostly accessors that gave no arrow and removed dependencies that came back. 15 of 16 planted faults got past the tests. Second look: two of the fixes were at fault, one of them drawing arrows that don't exist. Probes on `review-modulemap`, `-2` and `-3` | done |
 | 2026-12-26 | main | Took out the rule that guessed which synced dependencies are direct, as it drew arrows that don't exist. What a plugin adds has no arrow if the module can get to it another way. Re-ran the reviewer's probes on the final code: two fail, both for something left out on purpose | done |
 | 2026-12-26 | main | Final run with the module map: 1,277 tests pass, verifier Compatible, zip built. Seen off screen on a made-up project: before and after a sync, one click, a double click and test dependencies, next to the Gradle files view, with nothing logged | done |
+| 2026-12-26 | main | Pushed up to `17938ca`, on Adam's word. Then the vertical map: a design in `docs/DESIGN.md` for him to read before any code, and what it rests on in `docs/vertical-map-study.md` | waiting for Adam |
+| 2026-12-26 | agents: two studies | One traced 19 starts through Now in Android, kotlinconf-app and AnkiDroid with a script and by hand. The other looked at what Android Studio can answer. Read only, nothing run in an IDE. Now in Android and kotlinconf-app were read from the web, not cloned | done |
+| 2026-12-26 | agent: review 9 | The vertical map design, with test-quality. First look: 7 must-fix, mostly rules that weren't the ones tested. Second look: 6 more, most of them from the rewrite. All taken into the design | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
