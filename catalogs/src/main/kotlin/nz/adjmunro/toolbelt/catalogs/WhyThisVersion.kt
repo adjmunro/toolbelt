@@ -101,10 +101,14 @@ internal class WhyThisVersion(private val project: Project, private val scope: C
     }
 }
 
-/** Hands a task to the IDE's Gradle runner, which shows its output in the Run tool window. */
-@Service(Service.Level.PROJECT)
-internal open class GradleTaskRunner(private val project: Project) {
-    open fun run(settings: ExternalSystemTaskExecutionSettings) =
+/** Hands a task to Gradle. An interface, so that a test can stand in for it. */
+internal fun interface GradleTaskRunner {
+    fun run(settings: ExternalSystemTaskExecutionSettings)
+}
+
+/** The IDE's own Gradle runner, which shows its output in the Run tool window. */
+internal class IdeGradleTaskRunner(private val project: Project) : GradleTaskRunner {
+    override fun run(settings: ExternalSystemTaskExecutionSettings) =
         ExternalSystemUtil.runTask(settings, DefaultRunExecutor.EXECUTOR_ID, project, GradleConstants.SYSTEM_ID)
 }
 

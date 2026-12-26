@@ -241,10 +241,17 @@ internal class ExpectActualPanel(private val project: Project) : JBPanel<ExpectA
             val column = table.columnModel.getColumn(index)
             column.preferredWidth = when (index) {
                 0 -> JBUI.scale(380)
-                1 -> JBUI.scale(170)
+                1 -> moduleColumnWidth()
                 else -> maxOf(JBUI.scale(64), header.stringWidth(tableModel.getColumnName(index)) + JBUI.scale(18))
             }
         }
+    }
+
+    /** Wide enough for the longest one, within reason. */
+    private fun moduleColumnWidth(): Int {
+        val text = table.getFontMetrics(table.font)
+        val longest = tableModel.rows.maxOfOrNull { text.stringWidth("${it.gradleProject}  ${it.sourceSet}") } ?: 0
+        return (longest + JBUI.scale(18)).coerceIn(JBUI.scale(170), JBUI.scale(320))
     }
 
     private class DeclarationRenderer : ColoredTableCellRenderer() {

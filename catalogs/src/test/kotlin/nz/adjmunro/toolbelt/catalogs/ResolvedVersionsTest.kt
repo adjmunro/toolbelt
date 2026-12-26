@@ -4,6 +4,7 @@ import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.components.service
 import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
@@ -88,7 +89,7 @@ class ResolvedVersionsTest : CatalogTestCase() {
         assertEmpty(hints())
     }
 
-    private class RecordingRunner(project: Project) : GradleTaskRunner(project) {
+    private class RecordingRunner : GradleTaskRunner {
         val runs = mutableListOf<ExternalSystemTaskExecutionSettings>()
         override fun run(settings: ExternalSystemTaskExecutionSettings) { runs += settings }
     }
@@ -100,8 +101,13 @@ class ResolvedVersionsTest : CatalogTestCase() {
         GradleExtensionsSettings.getInstance(project).add(root, mapOf<String, GradleExtensions>(module to extensions))
     }
 
-    private fun recordRuns() = RecordingRunner(project).also {
+    private fun recordRuns() = RecordingRunner().also {
         project.replaceService(GradleTaskRunner::class.java, it, testRootDisposable)
+    }
+
+    /** The tests below replace it, so this is the only one that creates the real thing. */
+    fun `test the IDE can create the runner that starts Gradle`() {
+        assertInstanceOf(project.service<GradleTaskRunner>(), IdeGradleTaskRunner::class.java)
     }
 
     fun `test why runs dependencyInsight for the module that got another version`() {
