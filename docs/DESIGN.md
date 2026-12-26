@@ -29,7 +29,8 @@ One Gradle repo, one module per feature, built into one plugin.
 | `zen` | | 11.1, 11.2 |
 | `palette` | | 12.1 to 12.4 |
 | `gradlefiles` | | 13.1, 13.2 |
-| `gradlemodel` | | shared, not a feature: which Gradle builds and modules there are |
+| `modulemap` | | 14.1 to 14.4 |
+| `gradlemodel` | | shared, not a feature: which Gradle builds and modules there are, and how they depend on each other |
 
 Rules that keep modules independent:
 

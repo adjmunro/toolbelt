@@ -80,6 +80,7 @@ Tests and the scripted sandbox runs can't press keys or click, so nobody has see
 - **Zen mode:** whether double Esc feels right on a real keyboard, full screen, the title bar, and Run staying hidden when you start an app.
 - **Palettes:** everything with a real mouse. The tabs next to the red, yellow and green buttons, dragging by the strip, snapping a window the IDE floats by its own title bar, more than one screen, and any window tiling tool.
 - **Gradle files:** the icon at its real size, the right-click menu, and whether following the editor feels right.
+- **Module map:** scrolling, ⌘ scroll and pinching on a real trackpad, in the main window and in a palette. Whether the speeds feel right, the icon at its real size, the tooltips, and VoiceOver reading the boxes. And your own projects: does each dashed arrow have a reason?
 - **The plugin:** installing and removing it without a restart.
 
 ## Order of work

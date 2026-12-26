@@ -141,11 +141,21 @@ Asked for on 2026-12-25.
 | 13.1 | A list of only the Gradle files and `libs.versions.toml` | Done |
 | 13.2 | Each build script labelled with its module, and the root one with the project's name | Done |
 
+## 14. Module map
+
+Asked for on 2026-12-25.
+
+| | Feature | |
+|---|---|---|
+| 14.1 | A map of the Gradle modules, with an arrow for each dependency | Done |
+| 14.2 | Click a module to open its build file | Done |
+| 14.3 | Dashed arrows for what only a sync knows, and dotted ones for tests | Done |
+| 14.4 | Show only what is connected to a module, near or far | Done |
+
 ## Next
 
 Asked for on 2026-12-25. [DESIGN.md](DESIGN.md#next-ideas) has the details so far.
 
 | | Feature | |
 |---|---|---|
-| 14 | A map of the Gradle modules and how they depend on each other. Click one to open its build file | Later |
 | 15 | A map of everything a class or function connects to, from network and storage up to the UI. Move from node to node, and open the exact line | Later |

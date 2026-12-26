@@ -17,8 +17,6 @@ import java.awt.Graphics2D
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.event.ActionEvent
-import java.awt.event.FocusEvent
-import java.awt.event.FocusListener
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
@@ -42,7 +40,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** Paints a [MapDrawing] and lets you move around in it. */
-internal open class MapCanvas : JComponent(), Accessible, ZoomableViewport, ComponentWithEmptyText {
+internal class MapCanvas : JComponent(), Accessible, ZoomableViewport, ComponentWithEmptyText {
     var drawing: MapDrawing = MapDrawing.EMPTY
         private set
     var view = MapView()
@@ -68,10 +66,6 @@ internal open class MapCanvas : JComponent(), Accessible, ZoomableViewport, Comp
         isFocusable = true
         isOpaque = true
         ToolTipManager.sharedInstance().registerComponent(this)
-        addFocusListener(object : FocusListener {
-            override fun focusGained(e: FocusEvent) = repaint()
-            override fun focusLost(e: FocusEvent) = repaint()
-        })
         Mouse().let {
             addMouseListener(it)
             addMouseMotionListener(it)

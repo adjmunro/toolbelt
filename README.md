@@ -1,6 +1,6 @@
 # Toolbelt
 
-One plugin for Android Studio that replaces ten others with only the features I use, and adds three of its own: zen mode, palettes and a list of Gradle files. All of its code is in this repo.
+One plugin for Android Studio that replaces ten others with only the features I use, and adds four of its own: zen mode, palettes, a list of Gradle files and a map of the Gradle modules. All of its code is in this repo.
 
 It is built for Android Studio 2026.2.3 (build 262).
 
@@ -68,6 +68,7 @@ Each feature is a module with a page of its own, which has pictures, settings, l
 | [Bongo cat](bongocat/README.md) | Taps along as you type | |
 | [Zen mode](zen/README.md) | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
 | [Gradle files](gradlefiles/README.md) | Every build script in one list, labelled with its module | View, Tool Windows, Gradle Files |
+| [Module map](modulemap/README.md) | The Gradle modules and how they depend on each other. Click one to open its build file | View, Tool Windows, Module Map |
 | [Palettes](palette/README.md) | Separate windows that hold several tool windows, with tabs | Window, Palettes, or right-click a tool window's header |
 
 ## What goes over the network
