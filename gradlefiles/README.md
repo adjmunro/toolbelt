@@ -41,7 +41,7 @@ Open it with View, Tool Windows, Gradle Files, or its button on the left. It is 
 ## Limits
 
 - **Before the first sync, modules that a loop or a function includes are guessed** from the folders that have a build script.
-- A module you removed from the settings script while the IDE was closed stays in the list until the next sync.
+- If you remove or move a module in the settings script while the IDE is closed, the list shows the old state until the next sync.
 - Convention plugins are only found in `src/main/kotlin`, `src/main/groovy` and `src/main/java`.
 
 [Back to Toolbelt](../README.md)
