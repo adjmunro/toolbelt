@@ -246,7 +246,7 @@ internal class ModuleDependencies(private val project: Project) {
         // Tests can use the code they test and what it shares for them, and with that whatever those can.
         for (key in numbers.keys.mapTo(LinkedHashSet()) { it.project }) {
             val (main, fixtures, test) = listOf(Part.MAIN, Part.FIXTURES, Part.TEST).map { number(CodePart(key, it)) }
-            knownEdges += listOf(Edge(fixtures, main), Edge(test, main), Edge(test, fixtures))
+            knownEdges += listOf(Edge(test, fixtures), Edge(fixtures, main))
         }
         val parts = numbers.keys.toList()
         return unexplained(numbers.size, knownEdges, uses).map { (from, to) -> Link(parts[from], parts[to]) }
