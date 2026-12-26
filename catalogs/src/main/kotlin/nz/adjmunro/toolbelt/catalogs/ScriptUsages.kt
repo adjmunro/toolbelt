@@ -15,12 +15,14 @@ import com.intellij.util.Processor
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtValueArgument
 import org.toml.lang.psi.TomlKeySegment
 
 /**
- * Uses of a catalogue entry in Kotlin scripts that Android Studio 2026.2 misses: every version, as in
- * `libs.versions.minSdk`, and any accessor with something after it, as in `libs.okio.get()`. The rest it finds itself,
- * and it goes from a script to the catalogue without help. Adds to Find Usages, to Cmd-click on the entry and to Rename.
+ * Uses of a catalogue entry in Kotlin scripts that Android Studio 2026.2 misses. It only looks at accessors that are a
+ * whole argument, as in `implementation(libs.okio)`, and never at versions. So `libs.versions.minSdk` and `libs.okio.get()`
+ * are left for this. From a script to the catalogue it needs no help. Adds to Find Usages, to Cmd-click on the entry and
+ * to Rename.
  */
 internal class ScriptUsages : QueryExecutorBase<PsiReference, ReferencesSearch.SearchParameters>(true) {
     override fun processQuery(parameters: ReferencesSearch.SearchParameters, consumer: Processor<in PsiReference>) {
@@ -50,7 +52,7 @@ internal class ScriptUsages : QueryExecutorBase<PsiReference, ReferencesSearch.S
             val entry = CatalogFiles.find(accessor.containingFile, names.first())
                 ?.takeIf { it == key.containingFile }?.let { Catalog.of(it).find(names.drop(1)) } ?: return false
             if (entry.key != key || plainNames(accessor)?.size != entry.accessor.count { it == '.' } + 2) return false
-            val isFoundAlready = entry !is VersionEntry && whole == accessor && accessor.parent !is KtDotQualifiedExpression
+            val isFoundAlready = entry !is VersionEntry && accessor.parent is KtValueArgument
             return !isFoundAlready
         }
     }

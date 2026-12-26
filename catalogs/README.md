@@ -14,7 +14,7 @@ Helps with `libs.versions.toml` and the build scripts that use it.
 - Completion offers coordinates, plugin IDs, versions and `version.ref` names. They come from the catalogue, Gradle's download cache and earlier version checks.
 - "Copy Dependency Declaration" copies a line such as `implementation(libs.okio)`. If your settings script gives the catalogue another name than its file has, the line has that name after a sync.
 - "Sort Catalogue Entries" sorts the entries of every table by name. With a selection, it sorts only the tables you selected something in.
-- ⌘-click an entry's name, or use Find Usages, to see where it is used. The IDE does that itself, but misses versions in Kotlin scripts, such as `libs.versions.okio`, and accessors with something after them, such as `libs.okio.get()`. Toolbelt adds those, and they get the new name when you rename the entry.
+- ⌘-click an entry's name, or use Find Usages, to see where it is used. The IDE finds most uses itself. In Kotlin scripts it misses versions, such as `libs.versions.okio`, and accessors that aren't a whole argument, such as `libs.okio.get()`. Toolbelt adds those, and they get the new name when you rename the entry.
 
 **"Why This Version?"** explains a version that isn't the one you declared. Click "resolved 3.6.0" or use the context menu. It runs Gradle's `dependencyInsight` and shows the answer in the Run tool window. If several modules got another version, it asks which one you mean.
 

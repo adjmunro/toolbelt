@@ -7,7 +7,7 @@ import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import org.toml.lang.psi.TomlFile
 import org.toml.lang.psi.TomlKeySegment
 
-/** Only for what the IDE itself misses, so the ones it finds must not turn up twice. */
+/** What Toolbelt adds to the usages that the IDE finds. */
 class ScriptUsagesTest : CatalogTestCase() {
     private lateinit var catalog: PsiFile
 
@@ -31,10 +31,10 @@ class ScriptUsagesTest : CatalogTestCase() {
 
     private fun key(accessor: String): TomlKeySegment = Catalog.of(catalog as TomlFile).find(accessor)!!.key
 
-    /** The lines that Find Usages has in Kotlin scripts, with what it points at in square brackets. */
+    /** The lines that Toolbelt adds to Find Usages, with what it points at in square brackets. */
     private fun usages(accessor: String): List<String> =
         ReferencesSearch.search(key(accessor), GlobalSearchScope.projectScope(project)).findAll()
-            .filter { it.element.containingFile.name.endsWith(".kts") }
+            .filter { it.javaClass.name.startsWith("nz.adjmunro.") }
             .map { reference ->
                 val text = reference.element.containingFile.text
                 val range = reference.absoluteRange
@@ -43,7 +43,7 @@ class ScriptUsagesTest : CatalogTestCase() {
             }
             .sorted()
 
-    fun `test finds versions, and accessors with something after them`() {
+    fun `test finds versions and accessors with something after them`() {
         script("val sdk = libs.versions.min.sdk.level.get().toInt()\nval other = min.sdk.level", "a/build.gradle.kts")
         script("val sdk = provider { libs.versions.min.sdk.level }", "b/build.gradle.kts")
         script("val found = libs.versions.min.sdk.level.orNull", "c/build.gradle.kts")
@@ -58,6 +58,11 @@ class ScriptUsagesTest : CatalogTestCase() {
         script("val module = libs.okio.get().module\nval fake = libs.okio.fake.get()", "d/build.gradle.kts")
         assertEquals(listOf("val module = libs.[okio].get().module"), usages("okio"))
         assertEquals(listOf("val fake = libs.okio.[fake].get()"), usages("okio.fake"))
+    }
+
+    fun `test finds accessors that aren't an argument by themselves`() {
+        script("val okio = libs.okio\nval later = provider { libs.okio }\ndependencies {\n  api(libs.okio.get())\n  api(platform(libs.okio)) // the IDE has this one\n}")
+        assertEquals(listOf("  api(libs.[okio].get())", "val later = provider { libs.[okio] }", "val okio = libs.[okio]"), usages("okio"))
     }
 
     fun `test tells entries with the same name apart, and catalogues`() {
