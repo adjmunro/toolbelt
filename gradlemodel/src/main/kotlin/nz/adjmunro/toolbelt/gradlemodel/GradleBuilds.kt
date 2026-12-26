@@ -1,0 +1,53 @@
+package nz.adjmunro.toolbelt.gradlemodel
+
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.util.concurrency.annotations.RequiresReadLock
+
+/** A Gradle build: a linked project, or one that it includes, `buildSrc` among them. */
+data class GradleBuild(
+    /** Under the path the user opened, even if that leads through a symlink. */
+    val root: VirtualFile,
+    /** The linked build that this one is part of, or itself. */
+    val main: VirtualFile,
+    /** What Gradle calls the build inside [main], such as `:build-logic`. `:` for [main] itself. */
+    val identityPath: String,
+    /** What the root project is called. The folder has another name more often than not. */
+    val name: String,
+    val settings: VirtualFile?,
+    /** Version catalogues that the settings script names. */
+    val catalogs: List<VirtualFile>,
+    /** Sorted by path, so the root project comes first. */
+    val modules: List<GradleModule>,
+) {
+    val isMain: Boolean get() = root == main
+}
+
+/** A project of a build that has a folder. */
+data class GradleModule(
+    /** What the build itself calls it, such as `:app`. Another build can have one with the same path. */
+    val path: String,
+    /** The path that no other module of the same linked project has, such as `:build-logic:app`. */
+    val identityPath: String,
+    val directory: VirtualFile,
+    val script: VirtualFile?,
+)
+
+/**
+ * Every Gradle build of the project. Each linked one is followed by those it includes, in the order of their folders.
+ *
+ * They come from the last sync that worked and from the settings scripts as they are now. It needs neither an index nor
+ * a sync, and never runs Gradle.
+ */
+@RequiresReadLock
+fun gradleBuilds(project: Project): List<GradleBuild> = GradleModel.getInstance(project).builds()
+
+/** The folder of each linked Gradle project, or of the project itself if that has a build no one has linked yet. */
+@RequiresReadLock
+fun linkedGradleRoots(project: Project): List<VirtualFile> = GradleModel.getInstance(project).linkedRoots()
+
+/** By segment, so that `:a:b` comes before `:a-b`. */
+internal val MODULE_ORDER: Comparator<String> = Comparator { first, second ->
+    val (a, b) = first.trim(':').split(':') to second.trim(':').split(':')
+    a.zip(b) { x, y -> naturally.compare(x, y) }.firstOrNull { it != 0 } ?: (a.size - b.size).takeIf { it != 0 } ?: first.compareTo(second)
+}

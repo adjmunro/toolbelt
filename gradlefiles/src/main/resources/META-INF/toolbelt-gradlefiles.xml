@@ -1,0 +1,56 @@
+<idea-plugin>
+  <depends>com.intellij.gradle</depends>
+  <depends>org.jetbrains.plugins.gradle</depends>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>org.intellij.groovy</depends>
+
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
+    <feature
+        id="gradlefiles"
+        displayName="Gradle files"
+        description="Every build script in one list, labelled with its module."/>
+  </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow
+        id="Gradle Files"
+        anchor="left"
+        icon="/icons/gradlefiles/toolWindow.svg"
+        factoryClass="nz.adjmunro.toolbelt.gradlefiles.GradleFilesToolWindowFactory"/>
+    <externalSystemSettingsListener implementation="nz.adjmunro.toolbelt.gradlefiles.GradleFilesLinkListener"/>
+  </extensions>
+
+  <applicationListeners>
+    <listener
+        class="nz.adjmunro.toolbelt.gradlefiles.GradleFilesToggleListener"
+        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
+  </applicationListeners>
+
+  <projectListeners>
+    <listener
+        class="nz.adjmunro.toolbelt.gradlefiles.GradleFilesSyncListener"
+        topic="com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener"/>
+  </projectListeners>
+
+  <actions>
+    <action id="nz.adjmunro.toolbelt.gradlefiles.FollowEditor" class="nz.adjmunro.toolbelt.gradlefiles.FollowEditorAction"
+        text="Always Select Opened File" description="Select the file you are editing in the Gradle Files list"/>
+    <action id="nz.adjmunro.toolbelt.gradlefiles.CopyModulePath" class="nz.adjmunro.toolbelt.gradlefiles.CopyModulePathAction"
+        text="Copy Module Path" description="Copy the Gradle path of the selected module, such as :feature:login"/>
+    <!-- The rest is the IDE's own. Local History is in VersionControlsGroup. -->
+    <group id="nz.adjmunro.toolbelt.gradlefiles.Popup">
+      <reference ref="EditSource"/>
+      <separator/>
+      <reference ref="nz.adjmunro.toolbelt.gradlefiles.CopyModulePath"/>
+      <reference ref="$Copy"/>
+      <reference ref="CopyPaths"/>
+      <separator/>
+      <reference ref="SplitRevealGroup"/>
+      <separator/>
+      <reference ref="VersionControlsGroup"/>
+      <separator/>
+      <reference ref="CompareTwoFiles"/>
+      <reference ref="CompareFileWithEditor"/>
+    </group>
+  </actions>
+</idea-plugin>

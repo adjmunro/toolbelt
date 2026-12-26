@@ -10,6 +10,8 @@ import com.intellij.openapi.editor.markup.GutterIconRenderer
 import com.intellij.openapi.project.DumbAware
 import com.intellij.psi.PsiDirectory
 import com.intellij.psi.PsiElement
+import nz.adjmunro.toolbelt.gradlemodel.script.pathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.script.pathLiteralAround
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.literals.GrLiteral
 import javax.swing.Icon

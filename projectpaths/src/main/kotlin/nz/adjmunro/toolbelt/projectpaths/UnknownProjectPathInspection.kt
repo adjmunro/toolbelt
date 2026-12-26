@@ -5,6 +5,8 @@ import com.intellij.codeInspection.ProblemHighlightType
 import com.intellij.codeInspection.ProblemsHolder
 import com.intellij.modcommand.ModPsiUpdater
 import com.intellij.modcommand.PsiUpdateModCommandQuickFix
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.externalSystem.service.internal.ExternalSystemProcessingManager
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.io.FileUtil
@@ -13,6 +15,10 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementVisitor
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.text.EditDistance
+import nz.adjmunro.toolbelt.gradlemodel.script.CallKind
+import nz.adjmunro.toolbelt.gradlemodel.script.PathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.script.childPath
+import nz.adjmunro.toolbelt.gradlemodel.script.pathLiteral
 
 /** Project paths that don't exist. Says nothing unless the synced model is there to say so. */
 class UnknownProjectPathInspection : LocalInspectionTool() {
@@ -78,6 +84,10 @@ class UnknownProjectPathInspection : LocalInspectionTool() {
         )
     }
 }
+
+private fun isSyncing(project: Project): Boolean =
+    ExternalSystemProcessingManager.getInstance()
+        .hasTaskOfTypeInProgress(ExternalSystemTaskType.RESOLVE_PROJECT, project)
 
 private class ReplacePathFix(private val path: String) : PsiUpdateModCommandQuickFix() {
     override fun getFamilyName(): String = "Change to the closest project path"

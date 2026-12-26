@@ -1,0 +1,13 @@
+<!-- Not a feature. The ones that use it need this too. -->
+<idea-plugin>
+  <depends>com.intellij.gradle</depends>
+  <depends>org.jetbrains.plugins.gradle</depends>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>org.intellij.groovy</depends>
+
+  <projectListeners>
+    <listener
+        class="nz.adjmunro.toolbelt.gradlemodel.GradleModelSyncListener"
+        topic="com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener"/>
+  </projectListeners>
+</idea-plugin>

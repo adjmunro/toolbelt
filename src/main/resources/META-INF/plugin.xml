@@ -16,6 +16,7 @@
   </extensions>
 
   <xi:include href="/META-INF/toolbelt-core.xml"/>
+  <xi:include href="/META-INF/toolbelt-gradlemodel.xml"/>
 
   <xi:include href="/META-INF/toolbelt-brackets.xml"/>
   <xi:include href="/META-INF/toolbelt-blame.xml"/>
@@ -28,4 +29,5 @@
   <xi:include href="/META-INF/toolbelt-exceptions.xml"/>
   <xi:include href="/META-INF/toolbelt-zen.xml"/>
   <xi:include href="/META-INF/toolbelt-palette.xml"/>
+  <xi:include href="/META-INF/toolbelt-gradlefiles.xml"/>
 </idea-plugin>

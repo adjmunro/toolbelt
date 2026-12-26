@@ -5,6 +5,7 @@ pluginManagement {
 rootProject.name = "toolbelt"
 
 include(":core")
+include(":gradlemodel")
 
 include(":brackets")
 include(":blame")
@@ -17,3 +18,4 @@ include(":bongocat")
 include(":exceptions")
 include(":zen")
 include(":palette")
+include(":gradlefiles")
