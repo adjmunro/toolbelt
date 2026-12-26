@@ -1,14 +1,21 @@
 package nz.adjmunro.toolbelt.gradlemodel
 
+import com.intellij.openapi.externalSystem.model.DataNode
 import com.intellij.openapi.externalSystem.model.ProjectKeys
+import com.intellij.openapi.externalSystem.model.project.ExternalSystemSourceType
+import com.intellij.openapi.externalSystem.model.project.ModuleData
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.DependencyScope
 import com.intellij.openapi.util.ModificationTracker
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
+import nz.adjmunro.toolbelt.gradlemodel.script.Part
+import nz.adjmunro.toolbelt.gradlemodel.script.partNamed
+import org.jetbrains.plugins.gradle.model.data.GradleSourceSetData
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.gradleIdentityPathOrNull
 import org.jetbrains.plugins.gradle.util.gradlePathOrNull
@@ -64,6 +71,58 @@ private fun readSyncedBuilds(project: Project): List<SyncedBuild> = gradleData(p
                 isStale = info.lastSuccessfulImportTimestamp < info.lastImportTimestamp,
             )
         }
+}
+
+/** Some of the code of a project: that of its main source sets, or that of its tests. */
+internal data class SyncedPart(
+    /** The folder of the build. */
+    val root: String,
+    val path: String,
+    val part: Part,
+)
+
+internal data class SyncedDependency(val from: SyncedPart, val to: SyncedPart)
+
+/**
+ * What the code of each project can use from the others, by the linked build it was synced with. The IDE has everything on
+ * the classpath, so what comes through another project is there too.
+ */
+internal fun syncedDependencies(project: Project): Map<String, Set<SyncedDependency>> =
+    CachedValuesManager.getManager(project).getCachedValue(project) {
+        CachedValueProvider.Result.create(readSyncedDependencies(project), syncTracker(project))
+    }
+
+private fun readSyncedDependencies(project: Project): Map<String, Set<SyncedDependency>> = gradleData(project).mapNotNull { info ->
+    val structure = info.externalProjectStructure ?: return@mapNotNull null
+    val modules = ExternalSystemApiUtil.findAll(structure, ProjectKeys.MODULE)
+    fun prefixOf(module: ModuleData) = module.gradlePathOrNull?.let { path -> (module.gradleIdentityPathOrNull ?: path).removeSuffix(path) }
+    val roots = modules.filter { it.data.gradlePathOrNull == ":" }.associate { prefixOf(it.data) to it.data.linkedExternalProjectPath }
+
+    // The IDE has a module for each source set too, and those are what the dependencies are between.
+    val parts = LinkedHashMap<DataNode<out ModuleData>, SyncedPart>()
+    for (module in modules) {
+        val whole = SyncedPart(roots[prefixOf(module.data)] ?: continue, module.data.gradlePathOrNull ?: continue, Part.MAIN)
+        parts[module] = whole
+        for (sourceSet in ExternalSystemApiUtil.findAll(module, GradleSourceSetData.KEY)) parts[sourceSet] = whole.copy(part = partOf(sourceSet))
+    }
+    val byId = parts.entries.associate { (node, part) -> node.data.id to part }
+    val dependencies = LinkedHashSet<SyncedDependency>()
+    for ((node, part) in parts) for (dependency in ExternalSystemApiUtil.findAll(node, ProjectKeys.MODULE_DEPENDENCY)) {
+        val to = byId[dependency.data.target.id] ?: continue
+        // Without a module for each source set, only the scope tells the tests apart.
+        val from = if (dependency.data.scope == DependencyScope.TEST && part.part == Part.MAIN) part.copy(part = Part.TEST) else part
+        if (from != to) dependencies += SyncedDependency(from, to)
+    }
+    structure.data.linkedExternalProjectPath to dependencies
+}.toMap()
+
+/** A test suite can have any name, but the IDE knows its folders are for tests. */
+private fun partOf(sourceSet: DataNode<GradleSourceSetData>): Part {
+    val named = partNamed(sourceSet.data.externalName.substringAfterLast(':'))
+    if (named != Part.MAIN) return named
+    val roots = ExternalSystemApiUtil.findAll(sourceSet, ProjectKeys.CONTENT_ROOT).map { it.data }
+    fun has(type: ExternalSystemSourceType) = roots.any { it.getPaths(type).isNotEmpty() }
+    return if (has(ExternalSystemSourceType.TEST) && !has(ExternalSystemSourceType.SOURCE)) Part.TEST else Part.MAIN
 }
 
 private fun gradleData(project: Project) =

@@ -53,6 +53,11 @@ class GradleChanges(private val project: Project) : Disposable {
         })
         // An edit counts before it is saved.
         EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
+            override fun beforeDocumentChange(event: DocumentEvent) {
+                val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
+                if (isScript(file.name)) ModuleDependencies.getInstance(project).aboutToEdit(file, event.document)
+            }
+
             override fun documentChanged(event: DocumentEvent) {
                 if (FileDocumentManager.getInstance().getFile(event.document)?.let { isScript(it.name) } == true) mutableChanges.tryEmit(Unit)
             }
@@ -107,6 +112,7 @@ internal class GradleModelSyncListener(private val project: Project) : ProjectDa
     override fun onImportFinished(projectPath: String?) {
         // First, so that whoever reads the scripts again finds what they said at the sync.
         runReadActionBlocking { GradleModel.getInstance(project).synced() }
+        ModuleDependencies.getInstance(project).synced()
         GradleChanges.changed(project)
     }
 
