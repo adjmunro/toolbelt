@@ -19,12 +19,6 @@
         factoryClass="nz.adjmunro.toolbelt.modulemap.ModuleMapToolWindowFactory"/>
   </extensions>
 
-  <applicationListeners>
-    <listener
-        class="nz.adjmunro.toolbelt.modulemap.ModuleMapToggleListener"
-        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
-  </applicationListeners>
-
   <actions>
     <action id="nz.adjmunro.toolbelt.modulemap.ShowTestDependencies" class="nz.adjmunro.toolbelt.modulemap.ShowTestDependenciesAction"
         text="Show Test Dependencies" description="Show what only tests need in the Module Map, with dotted arrows" icon="AllIcons.Nodes.TestSourceFolder"/>

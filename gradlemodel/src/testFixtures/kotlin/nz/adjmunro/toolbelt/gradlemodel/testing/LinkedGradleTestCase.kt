@@ -14,6 +14,7 @@ import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImp
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataManagerImpl
 import com.intellij.openapi.progress.runBlockingMaybeCancellable
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.roots.DependencyScope
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtil
 import com.intellij.openapi.vfs.VirtualFile
@@ -92,13 +93,15 @@ abstract class LinkedGradleTestCase : UsefulTestCase() {
     protected fun sync(vararg modules: SyncedModule, root: String = rootPath, linked: String = root, isNew: Boolean = true) {
         val structure = DataNode(ProjectKeys.PROJECT, ProjectData(GradleConstants.SYSTEM_ID, "root", linked, linked), null)
         val sourceSets = HashMap<String, DataNode<GradleSourceSetData>>()
+        val nodes = HashMap<String, DataNode<ModuleData>>()
         for (module in modules) {
             val dir = if (module.dir.isEmpty()) root else "$root/${module.dir}"
             val data = ModuleData(module.identity, GradleConstants.SYSTEM_ID, "", module.name, dir, dir)
             data.gradlePath = module.path
             data.gradleIdentityPath = module.identity
             val node = structure.createChild(ProjectKeys.MODULE, data)
-            for ((name, _, isTestSuite) in module.sourceSets) {
+            nodes[module.identity] = node
+            for ((name, _, _, isTestSuite) in module.sourceSets) {
                 val sourceSet = GradleSourceSetData("${module.identity}:$name", "${module.name.trim(':')}:$name", name, dir, dir)
                 sourceSets[sourceSet.id] = node.createChild(GradleSourceSetData.KEY, sourceSet).apply {
                     val type = if (isTestSuite) ExternalSystemSourceType.TEST else ExternalSystemSourceType.SOURCE
@@ -106,10 +109,16 @@ abstract class LinkedGradleTestCase : UsefulTestCase() {
                 }
             }
         }
-        for (module in modules) for ((name, dependsOn) in module.sourceSets) {
-            val from = sourceSets.getValue("${module.identity}:$name")
-            // The real model has every source set depend on itself, and a test one on what it tests.
-            for (id in dependsOn + from.data.id) from.createChild(ProjectKeys.MODULE_DEPENDENCY, ModuleDependencyData(from.data, sourceSets.getValue(id).data))
+        fun depend(from: DataNode<out ModuleData>, to: DataNode<out ModuleData>, scope: DependencyScope) =
+            from.createChild(ProjectKeys.MODULE_DEPENDENCY, ModuleDependencyData(from.data, to.data).also { it.scope = scope })
+        for (module in modules) {
+            for ((id, scope) in module.dependsOn) depend(nodes.getValue(module.identity), nodes.getValue(id), scope)
+            for ((name, compile, runtime) in module.sourceSets) {
+                val from = sourceSets.getValue("${module.identity}:$name")
+                for (id in compile) depend(from, sourceSets.getValue(id), DependencyScope.COMPILE)
+                // The real model has every source set depend on itself.
+                for (id in runtime + from.data.id) depend(from, sourceSets.getValue(id), DependencyScope.RUNTIME)
+            }
         }
         val info = InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, linked, structure)
         // Never the same twice, as two syncs never are.
@@ -123,12 +132,12 @@ abstract class LinkedGradleTestCase : UsefulTestCase() {
     }
 
     /** What the IDE does when a sync fails: it records that, and keeps the last good model. */
-    protected fun syncAndFail() {
-        val info = InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, rootPath, null)
+    protected fun syncAndFail(root: String = rootPath) {
+        val info = InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, root, null)
         syncStamp = maxOf(syncStamp + 1, System.currentTimeMillis())
         info.lastImportTimestamp = syncStamp
         ProjectDataManagerImpl.getInstance().updateExternalProjectData(project, info)
-        project.messageBus.syncPublisher(ProjectDataImportListener.TOPIC).onImportFailed(rootPath, Exception("Broken on purpose"))
+        project.messageBus.syncPublisher(ProjectDataImportListener.TOPIC).onImportFailed(root, Exception("Broken on purpose"))
     }
 
     /** A second way to the build, as a folder next to it. */
@@ -149,12 +158,17 @@ class SyncedModule(
     val identity: String = path,
     val name: String = identity,
     val sourceSets: List<SyncedSourceSet> = emptyList(),
+    /** The identities of other modules, for an IDE that is set not to make a module for each source set. */
+    val dependsOn: Map<String, DependencyScope> = emptyMap(),
 )
 
+/** As in the real model, what it uses is everything on the classpath, by an ID such as `:core:main`. */
 data class SyncedSourceSet(
     val name: String,
-    /** The IDs of other source sets, such as `:core:main`. As in the real model, that is everything on the classpath. */
-    val dependsOn: List<String> = emptyList(),
+    /** What it needs itself, and what a module it needs passes on with `api`. */
+    val compile: List<String> = emptyList(),
+    /** What a module it needs only uses inside itself, as with `implementation`. */
+    val runtime: List<String> = emptyList(),
     /** Whether its folders are marked as tests. */
     val isTestSuite: Boolean = false,
 )

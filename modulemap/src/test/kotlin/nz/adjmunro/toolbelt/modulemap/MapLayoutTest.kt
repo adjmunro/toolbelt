@@ -49,9 +49,15 @@ class MapLayoutTest : TestCase() {
     fun `test an arrow goes around the boxes in between`() {
         val layout = layOut(4, 0 to 1, 1 to 2, 2 to 3, 0 to 3)
         val route = layout.routes.last()
-        for (box in listOf(layout.boxes[1], layout.boxes[2])) for (curve in route.filter { it.y1 == it.y2 }) {
-            assertFalse("$curve runs through $box", curve.y1 > box.y && curve.y1 < box.bottom && curve.x1 < box.right && curve.x2 > box.x)
+        for (box in listOf(layout.boxes[1], layout.boxes[2])) for (curve in route) for (step in 0..50) {
+            val (x, y) = curve.at(step / 50.0)
+            assertFalse("$curve runs through $box", x > box.x && x < box.right && y > box.y && y < box.bottom)
         }
+    }
+
+    private fun Curve.at(t: Double): Pair<Double, Double> {
+        fun between(a: Double, b: Double, c: Double, d: Double) = (1 - t).let { u -> u * u * u * a + 3 * u * u * t * b + 3 * u * t * t * c + t * t * t * d }
+        return between(x1, cx1, cx2, x2) to between(y1, cy1, cy2, y2)
     }
 
     fun `test circles`() {
@@ -94,9 +100,19 @@ class MapLayoutTest : TestCase() {
         assertEquals("read like a text", loose, loose.sortedWith(compareBy({ layout.boxes[it].y }, { layout.boxes[it].x })))
     }
 
-    fun `test one more unconnected box at the end moves nothing`() {
+    fun `test boxes that come late move nothing, however wide they are`() {
         val before = layOut(30, 0 to 1).boxes
-        assertEquals(before, layOut(31, 0 to 1).boxes.dropLast(1))
+        val wide = List(30) { size } + List(3) { Size(400, 24) }
+        val after = layOut(wide, listOf(Link(0, 1)), late = 3).boxes
+        assertEquals(before, after.take(30))
+        for (late in after.drop(30)) assertTrue(after.none { it != late && it.overlaps(late) })
+    }
+
+    fun `test many small groups use the width there is`() {
+        val pairs = layOut(80, *Array(40) { it * 2 to it * 2 + 1 }).bounds!!
+        assertTrue("${pairs.width} x ${pairs.height}", pairs.width > pairs.height)
+        val loose = layOut(400).bounds!!
+        assertTrue("${loose.width} x ${loose.height}", loose.width > loose.height)
     }
 
     fun `test a chain longer than the stack is deep, and nothing at all`() {

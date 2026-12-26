@@ -4,6 +4,7 @@ import com.intellij.openapi.externalSystem.model.DataNode
 import com.intellij.openapi.externalSystem.model.ProjectKeys
 import com.intellij.openapi.externalSystem.model.project.ExternalSystemSourceType
 import com.intellij.openapi.externalSystem.model.project.ModuleData
+import com.intellij.openapi.externalSystem.model.project.ModuleDependencyData
 import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
 import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -82,18 +83,36 @@ internal data class SyncedPart(
     val part: Part,
 )
 
-internal data class SyncedDependency(val from: SyncedPart, val to: SyncedPart)
+/** Which classpath of a project another one is on, as far as the synced model can be trusted to say. */
+internal enum class Classpath {
+    /** Its code can use the other one. So it asks for it itself, or gets it from a module that passes it on. */
+    COMPILE,
+
+    /** It is only there when the code runs, and then it can have come from anywhere. */
+    RUNTIME,
+    UNKNOWN,
+}
+
+internal data class SyncedDependency(val from: SyncedPart, val to: SyncedPart, val classpath: Classpath)
+
+internal class SyncedDependencies(
+    val all: Set<SyncedDependency>,
+    /** What each source set of a project is for, by its name. */
+    private val sourceSets: Map<SyncedPart, Map<String, Part>>,
+) {
+    fun sourceSetsOf(root: String, path: String): Map<String, Part> = sourceSets[SyncedPart(root, path, Part.MAIN)].orEmpty()
+}
 
 /**
  * What the code of each project can use from the others, by the linked build it was synced with. The IDE has everything on
  * the classpath, so what comes through another project is there too.
  */
-internal fun syncedDependencies(project: Project): Map<String, Set<SyncedDependency>> =
+internal fun syncedDependencies(project: Project): Map<String, SyncedDependencies> =
     CachedValuesManager.getManager(project).getCachedValue(project) {
         CachedValueProvider.Result.create(readSyncedDependencies(project), syncTracker(project))
     }
 
-private fun readSyncedDependencies(project: Project): Map<String, Set<SyncedDependency>> = gradleData(project).mapNotNull { info ->
+private fun readSyncedDependencies(project: Project): Map<String, SyncedDependencies> = gradleData(project).mapNotNull { info ->
     val structure = info.externalProjectStructure ?: return@mapNotNull null
     val modules = ExternalSystemApiUtil.findAll(structure, ProjectKeys.MODULE)
     fun prefixOf(module: ModuleData) = module.gradlePathOrNull?.let { path -> (module.gradleIdentityPathOrNull ?: path).removeSuffix(path) }
@@ -101,28 +120,52 @@ private fun readSyncedDependencies(project: Project): Map<String, Set<SyncedDepe
 
     // The IDE has a module for each source set too, and those are what the dependencies are between.
     val parts = LinkedHashMap<DataNode<out ModuleData>, SyncedPart>()
+    val sourceSets = HashMap<SyncedPart, Map<String, Part>>()
     for (module in modules) {
         val whole = SyncedPart(roots[prefixOf(module.data)] ?: continue, module.data.gradlePathOrNull ?: continue, Part.MAIN)
         parts[module] = whole
-        for (sourceSet in ExternalSystemApiUtil.findAll(module, GradleSourceSetData.KEY)) parts[sourceSet] = whole.copy(part = partOf(sourceSet))
+        val own = ExternalSystemApiUtil.findAll(module, GradleSourceSetData.KEY)
+        for (sourceSet in own) parts[sourceSet] = whole.copy(part = partOf(sourceSet))
+        sourceSets[whole] = own.associate { it.data.sourceSetName to parts.getValue(it).part }
     }
     val byId = parts.entries.associate { (node, part) -> node.data.id to part }
     val dependencies = LinkedHashSet<SyncedDependency>()
     for ((node, part) in parts) {
         ProgressManager.checkCanceled()
-        for (dependency in ExternalSystemApiUtil.findAll(node, ProjectKeys.MODULE_DEPENDENCY)) {
-            val to = byId[dependency.data.target.id] ?: continue
+        val used = ExternalSystemApiUtil.findAll(node, ProjectKeys.MODULE_DEPENDENCY).map { it.data }
+        val tellsCompile = tellsCompileClasspath(node, sourceSets[part.copy(part = Part.MAIN)].orEmpty(), used)
+        for (dependency in used) {
+            val to = byId[dependency.target.id] ?: continue
             // Without a module for each source set, only the scope tells the tests apart.
-            val from = if (dependency.data.scope == DependencyScope.TEST && part.part == Part.MAIN) part.copy(part = Part.TEST) else part
-            if (from != to) dependencies += SyncedDependency(from, to)
+            val from = if (dependency.scope == DependencyScope.TEST && part.part == Part.MAIN) part.copy(part = Part.TEST) else part
+            val classpath = if (!tellsCompile) Classpath.UNKNOWN else if (dependency.scope == DependencyScope.RUNTIME) Classpath.RUNTIME else Classpath.COMPILE
+            if (from != to) dependencies += SyncedDependency(from, to, classpath)
         }
     }
-    structure.data.linkedExternalProjectPath to dependencies
+    structure.data.linkedExternalProjectPath to SyncedDependencies(dependencies, sourceSets)
 }.toMap()
+
+/**
+ * Whether the scopes of what [node] uses say what is on its compile classpath. I looked at what a sync leaves behind for each
+ * kind of module. For the JVM they do. An Android module only has its compile classpath, for tests with the test scope. In a
+ * multiplatform module the native and Android parts have what others only use inside themselves as well, and as compile
+ * scope. Only the common parts are right there, and those not if they were read as the only platform there is.
+ */
+private fun tellsCompileClasspath(node: DataNode<out ModuleData>, siblings: Map<String, Part>, used: List<ModuleDependencyData>): Boolean {
+    if (node.data !is GradleSourceSetData) return false
+    if (COMMON_MAIN !in siblings) return true
+    return node.data.sourceSetName in COMMON && used.all { it.target.sourceSetName in COMMON }
+}
+
+private const val COMMON_MAIN = "commonMain"
+private val COMMON = setOf(COMMON_MAIN, "commonTest")
+
+/** The last part of an ID such as `:core:model:commonMain`. */
+private val ModuleData.sourceSetName: String get() = id.substringAfterLast(':')
 
 /** A test suite can have any name, but the IDE knows its folders are for tests. */
 private fun partOf(sourceSet: DataNode<GradleSourceSetData>): Part {
-    val named = partNamed(sourceSet.data.externalName.substringAfterLast(':'))
+    val named = partNamed(sourceSet.data.sourceSetName)
     if (named != Part.MAIN) return named
     val roots = ExternalSystemApiUtil.findAll(sourceSet, ProjectKeys.CONTENT_ROOT).map { it.data }
     fun has(type: ExternalSystemSourceType) = roots.any { it.getPaths(type).isNotEmpty() }

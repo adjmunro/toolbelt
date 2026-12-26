@@ -6,9 +6,11 @@ import kotlin.random.Random
 /** What is left of everything a module can use, once it is clear what comes through what. */
 class UnexplainedTest : TestCase() {
     fun `test in a circle nothing gets lost`() {
-        // 1 and 2 need each other, and 0 can use both.
-        val left = unexplained(3, emptyList(), listOf(Edge(0, 1), Edge(0, 2), Edge(1, 2), Edge(2, 1)))
-        assertEquals(listOf(Edge(0, 2), Edge(1, 2), Edge(2, 1)), left)
+        // 1 and 2 need each other, and 0 can use both. Either way in will do.
+        val all = listOf(Edge(0, 1), Edge(0, 2), Edge(1, 2), Edge(2, 1))
+        val left = unexplained(3, emptyList(), all)
+        assertEquals(reached(3, all), reached(3, left))
+        assertEquals(3, left.size)
     }
 
     fun `test the same can be reached as before, with nothing to spare`() {

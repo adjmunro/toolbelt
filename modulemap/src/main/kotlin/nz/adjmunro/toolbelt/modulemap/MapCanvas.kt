@@ -91,33 +91,32 @@ internal class MapCanvas : JComponent(), Accessible, ZoomableViewport, Component
 
     // What is shown
 
+    /** The last one with something in it. The map can be empty for a moment, as when Git changes the branch. */
+    private var lastDrawing: MapDrawing = MapDrawing.EMPTY
+
     /**
-     * Puts [newDrawing] on screen. What was in the middle, or the selected module if that is in sight, stays where it is.
-     * Unless that would push something out of a map that has been fitted in.
+     * Puts [newDrawing] on screen. One that was fitted in is fitted in again. Otherwise what was in the middle, or the
+     * selected module if that is in sight, stays where it is.
      */
     fun show(newDrawing: MapDrawing) {
-        val before = drawing
-        val isFirst = before.modules.isEmpty()
-        val anchor = if (isFirst) null else anchorFor(newDrawing)
+        val anchor = anchorFor(newDrawing)
         drawing = newDrawing
+        if (newDrawing.modules.isNotEmpty()) lastDrawing = newDrawing
         pointedAt = null
-        if (isFirst) fit() else {
-            val wasFitted = isFitted
-            moveTo(if (anchor == null) view else view.movedBy((anchor.before.centerX - anchor.after.centerX) * view.scale, (anchor.before.centerY - anchor.after.centerY) * view.scale))
-            val all = newDrawing.bounds?.let(view::toScreen)
-            isFitted = wasFitted
-            if (wasFitted && (all == null || all.x < 0 || all.y < 0 || all.right > width || all.bottom > height)) fit()
-        }
+        forgetPictures()
+        if (isFitted) fit() else moveTo(
+            if (anchor == null) view else view.movedBy((anchor.before.centerX - anchor.after.centerX) * view.scale, (anchor.before.centerY - anchor.after.centerY) * view.scale),
+        )
         accessibleMap?.modulesChanged()
         repaint()
     }
 
     private class Anchor(val before: Bounds, val after: Bounds)
 
-    /** A module that is in both drawings, this one and [new]. */
+    /** A module that is in both the last drawing and [new]. */
     private fun anchorFor(new: MapDrawing): Anchor? {
         val (middleX, middleY) = view.toMapX(width / 2.0) to view.toMapY(height / 2.0)
-        val stillThere = drawing.modules.filter { new.indexOf(it.module.key) != null }
+        val stillThere = lastDrawing.modules.filter { new.indexOf(it.module.key) != null }
         val module = stillThere.firstOrNull { it.module.key == selected && isInSight(it.box) }
             ?: stillThere.minByOrNull { hypot(it.box.centerX - middleX, it.box.centerY - middleY) } ?: return null
         return Anchor(module.box, new.modules[new.indexOf(module.module.key)!!].box)
@@ -147,15 +146,18 @@ internal class MapCanvas : JComponent(), Accessible, ZoomableViewport, Component
         super.removeNotify()
         rest.stop()
         isMoving = false
-        beingPainted = null
-        pictures = emptyList()
+        // The pointer can be anywhere by the time it is back.
+        pointedAt = null
+        forgetPictures()
     }
 
     fun moveTo(newView: MapView, isFitted: Boolean = false) {
         this.isFitted = isFitted
-        val kept = drawing.bounds?.let { newView.keptInSight(it, width, height) } ?: newView
+        // Squeezed to nothing, as when a tool window next to it is made as big as it gets, there is no sight to keep it in.
+        val kept = drawing.bounds?.takeIf { width > 0 && height > 0 }?.let { newView.keptInSight(it, width, height) } ?: newView
         if (kept == view) return
         view = kept
+        forgetPictures()
         isMoving = true
         rest.restart()
         repaint()
@@ -172,7 +174,9 @@ internal class MapCanvas : JComponent(), Accessible, ZoomableViewport, Component
     override fun setBounds(x: Int, y: Int, width: Int, height: Int) {
         val isResized = width != this.width || height != this.height
         super.setBounds(x, y, width, height)
-        if (isResized) if (isFitted) fit() else moveTo(view)
+        if (!isResized) return
+        forgetPictures()
+        if (isFitted) fit() else moveTo(view)
     }
 
     fun scrollTo(index: Int) {
@@ -361,6 +365,12 @@ internal class MapCanvas : JComponent(), Accessible, ZoomableViewport, Component
      */
     private var pictures: List<Picture> = emptyList()
     private var beingPainted: PictureKey? = null
+
+    /** They hold on to their drawing too, and a small map never replaces them. */
+    private fun forgetPictures() {
+        pictures = emptyList()
+        beingPainted = null
+    }
 
     private fun paintPicture(key: PictureKey, g: Graphics) {
         if (beingPainted == key) return

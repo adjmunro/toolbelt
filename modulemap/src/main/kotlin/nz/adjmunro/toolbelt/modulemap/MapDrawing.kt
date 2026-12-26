@@ -69,7 +69,7 @@ internal fun draw(map: ModuleMap, options: MapOptions, checkCanceled: () -> Unit
     val places = shown.modules.withIndex().associate { it.value to it.index }
     val deciding = shown.arrows.filterNot { it.isForTests }
     val links = deciding.map { Link(places.getValue(it.from), places.getValue(it.to), if (it.isDeclared) 0 else 1) }
-    val layout = layOut(sizes, links, Spacing(JBUIScale.scale(1f).toDouble()), checkCanceled)
+    val layout = layOut(sizes, links, Spacing(JBUIScale.scale(1f).toDouble()), shown.onlyForTests, checkCanceled)
 
     val routes = deciding.zip(layout.routes).toMap()
     val arrows = shown.arrows.map { arrow ->

@@ -19,12 +19,6 @@
         factoryClass="nz.adjmunro.toolbelt.gradlefiles.GradleFilesToolWindowFactory"/>
   </extensions>
 
-  <applicationListeners>
-    <listener
-        class="nz.adjmunro.toolbelt.gradlefiles.GradleFilesToggleListener"
-        topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
-  </applicationListeners>
-
   <actions>
     <action id="nz.adjmunro.toolbelt.gradlefiles.FollowEditor" class="nz.adjmunro.toolbelt.gradlefiles.FollowEditorAction"
         text="Always Select Opened File" description="Select the file you are editing in the Gradle Files list"/>

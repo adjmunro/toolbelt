@@ -17,7 +17,7 @@ import com.intellij.pom.Navigatable
 import com.intellij.psi.PsiManager
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.JBPanel
-import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.UIUtil
 import com.intellij.util.ui.launchOnShow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,7 +38,7 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
     JBPanel<ModuleMapPanel>(BorderLayout()), UiDataProvider, Disposable {
     /** The last one read. Being the same again doesn't count as a change. */
     private val map = MutableStateFlow<ModuleMap?>(null)
-    private val options = MutableStateFlow(MapOptions(ModuleMapSettings.getInstance().showTests, null, JBFont.label()))
+    private val options = MutableStateFlow(MapOptions(ModuleMapSettings.getInstance().showTests, null, UIUtil.getLabelFont()))
 
     /** How long to wait for more changes. A branch switch or a sync comes as many of them. */
     internal var updateDelay = 300.milliseconds
@@ -55,8 +55,8 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
 
         val bus = ApplicationManager.getApplication().messageBus.connect(this)
         bus.subscribe(ShowTestsListener.TOPIC, ShowTestsListener { on -> options.update { it.copy(withTests = on) } })
-        // The size of the letters decides that of the boxes.
-        bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { options.update { it.copy(font = JBFont.label()) } })
+        // The size of the letters decides that of the boxes. Not JBFont, which changes its size by itself and so never seems new.
+        bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { options.update { it.copy(font = UIUtil.getLabelFont()) } })
     }
 
     fun start() {

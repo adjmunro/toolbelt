@@ -60,6 +60,12 @@ data class ModuleDependency(
 fun moduleDependencies(project: Project, builds: List<GradleBuild> = gradleBuilds(project)): List<ModuleDependency> =
     ModuleDependencies.getInstance(project).read(builds)
 
+/**
+ * For as long as this runs, [moduleDependencies] knows what the scripts said at the last sync. So it can tell a dependency
+ * that a plugin adds from one that someone has just taken out of a script. In doubt it leaves it out.
+ */
+suspend fun rememberScripts(project: Project): Nothing = ModuleDependencies.getInstance(project).remember()
+
 /** The folder of each linked Gradle project, or of the project itself if that has a build no one has linked yet. */
 @RequiresReadLock
 fun linkedGradleRoots(project: Project): List<VirtualFile> = GradleModel.getInstance(project).linkedRoots()

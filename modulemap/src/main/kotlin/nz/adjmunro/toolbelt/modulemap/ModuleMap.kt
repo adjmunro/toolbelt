@@ -31,8 +31,13 @@ internal data class MapArrow(val from: Int, val to: Int, val isForTests: Boolean
 /** The modules of every build, and how they depend on each other. */
 internal data class ModuleMap(val modules: List<MapModule>, val arrows: List<MapArrow>)
 
-/** What is left of a map with the options that are on. Both have the numbers of the whole map. */
-internal data class ShownMap(val modules: List<Int>, val arrows: List<MapArrow>)
+/** What is left of a map with the options that are on. All have the numbers of the whole map. */
+internal data class ShownMap(
+    val modules: List<Int>,
+    val arrows: List<MapArrow>,
+    /** Those at the end of [modules] that are only here because someone's tests need them, or theirs need someone. */
+    val onlyForTests: Int,
+)
 
 @RequiresReadLock
 internal fun readModuleMap(project: Project): ModuleMap {
@@ -81,7 +86,8 @@ internal fun ModuleMap.shown(withTests: Boolean, around: Int? = null): ShownMap 
     val byCode = shownArrows.filterNot { it.isForTests }.flatMapTo(HashSet()) { listOf(it.from, it.to) }
     val byTests = shownArrows.flatMapTo(HashSet()) { listOf(it.from, it.to) } - byCode
     val (optional, always) = kept.sorted().partition { modules[it].isOptional && it !in byCode && it != around }
-    return ShownMap(always + optional.filter { it in byTests }, shownArrows)
+    val onlyForTests = optional.filter { it in byTests }
+    return ShownMap(always + onlyForTests, shownArrows, onlyForTests.size)
 }
 
 /** Someone's tests are needed by no one, so an arrow for tests can only be the first step from [start], or the last one to it. */

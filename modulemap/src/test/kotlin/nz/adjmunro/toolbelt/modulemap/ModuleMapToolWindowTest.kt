@@ -9,6 +9,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
 import org.jetbrains.plugins.gradle.settings.GradleProjectSettings
 import org.jetbrains.plugins.gradle.settings.GradleSettings
 
@@ -44,6 +45,33 @@ class ModuleMapToolWindowTest : ModuleMapTestCase() {
             waitUntil(true, "the feature was switched on")
             GradleSettings.getInstance(project).unlinkExternalProject(rootPath)
             waitUntil(false, "the project was unlinked")
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    fun `test it only keeps track of the scripts while the feature is on`() {
+        write("settings.gradle.kts", "include(\":app\", \":core\", \":analytics\")")
+        write("app/build.gradle.kts", script(":core"))
+        write("core/build.gradle.kts")
+        write("analytics/build.gradle.kts")
+        val app = arrayOf(SyncedModule(":", ""), synced(":app", ":core", ":analytics"), synced(":core"), synced(":analytics"))
+        /** What `:app` needs once the script doesn't say anything any more. */
+        fun leftOver(): List<String> = read().run { arrows.map { modules[it.to].label } }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            scope.launch { factory.manage(MockToolWindow(project), ToolWindowManager.getInstance(project)) }
+            sync(*app)
+            save("app/build.gradle.kts", "")
+            assertEquals("a plugin adds the other one", listOf(":analytics"), leftOver())
+
+            ToolbeltSettings.getInstance().setEnabled(ModuleMapFeature.id, false)
+            save("app/build.gradle.kts", script(":core"))
+            sync(*app)
+            save("app/build.gradle.kts", "")
+            ToolbeltSettings.getInstance().setEnabled(ModuleMapFeature.id, true)
+            assertEquals("no one knows which of them the script had", emptyList<String>(), leftOver())
         } finally {
             scope.cancel()
         }

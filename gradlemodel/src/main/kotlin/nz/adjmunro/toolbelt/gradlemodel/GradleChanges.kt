@@ -5,6 +5,8 @@ import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceIfCreated
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.DocumentEvent
 import com.intellij.openapi.editor.event.DocumentListener
@@ -30,7 +32,7 @@ import org.jetbrains.plugins.gradle.settings.GradleSettings
 
 /**
  * Says when what this module knows about the project may have changed. Whoever listens hears it once at the start, and
- * has to read again to find out whether anything really did.
+ * has to read again to find out whether anything really did. While nobody listens it does nothing.
  */
 @Service(Service.Level.PROJECT)
 class GradleChanges(private val project: Project) : Disposable {
@@ -45,9 +47,21 @@ class GradleChanges(private val project: Project) : Disposable {
     /** When the project may have come to use Gradle, or stopped. Someone listens to this all the time, so an edit doesn't count. */
     val links: SharedFlow<Unit> = mutableLinks.asSharedFlow()
 
+    /** This module knows no features, but one that is switched off doesn't listen. */
+    private val isHeard: Boolean get() = mutableChanges.subscriptionCount.value > 0 || mutableLinks.subscriptionCount.value > 0
+
     init {
         project.messageBus.connect(this).subscribe(VirtualFileManager.VFS_CHANGES, object : BulkFileListener {
+            override fun before(events: List<VFileEvent>) {
+                if (!isHeard) return
+                // Git has written the file, but an open one still has its old text.
+                for (event in events) if (event is VFileContentChangeEvent && isScript(event.file.name)) {
+                    FileDocumentManager.getInstance().getCachedDocument(event.file)?.let { ModuleDependencies.getInstance(project).aboutToChange(event.file, it) }
+                }
+            }
+
             override fun after(events: List<VFileEvent>) {
+                if (!isHeard) return
                 if (events.any(::mayMatter)) mutableChanges.tryEmit(Unit)
                 if (events.any { it !is VFileContentChangeEvent && mayMatter(it) }) mutableLinks.tryEmit(Unit)
             }
@@ -55,11 +69,13 @@ class GradleChanges(private val project: Project) : Disposable {
         // An edit counts before it is saved.
         EditorFactory.getInstance().eventMulticaster.addDocumentListener(object : DocumentListener {
             override fun beforeDocumentChange(event: DocumentEvent) {
+                if (!isHeard) return
                 val file = FileDocumentManager.getInstance().getFile(event.document) ?: return
-                if (isScript(file.name)) ModuleDependencies.getInstance(project).aboutToEdit(file, event.document)
+                if (isScript(file.name)) ModuleDependencies.getInstance(project).aboutToChange(file, event.document)
             }
 
             override fun documentChanged(event: DocumentEvent) {
+                if (!isHeard) return
                 if (FileDocumentManager.getInstance().getFile(event.document)?.let { isScript(it.name) } == true) mutableChanges.tryEmit(Unit)
             }
         }, this)
@@ -67,8 +83,7 @@ class GradleChanges(private val project: Project) : Disposable {
         ExternalProjectsManager.getInstance(project).runWhenInitialized(::changed)
     }
 
-    /** For a change that only the caller knows about, such as a feature that has been switched on. */
-    fun changed() {
+    private fun changed() {
         mutableChanges.tryEmit(Unit)
         mutableLinks.tryEmit(Unit)
     }
@@ -112,14 +127,25 @@ class GradleChanges(private val project: Project) : Disposable {
 }
 
 internal class GradleModelSyncListener(private val project: Project) : ProjectDataImportListener {
-    override fun onImportFinished(projectPath: String?) {
+    override fun onImportFinished(projectPath: String?) = tellAfter(project) {
         // First, so that whoever reads the scripts again finds what they said at the sync.
         runReadActionBlocking { GradleModel.getInstance(project).synced() }
         ModuleDependencies.getInstance(project).synced()
-        GradleChanges.changed(project)
     }
 
     override fun onImportFailed(projectPath: String?, t: Throwable) = GradleChanges.changed(project)
+}
+
+/** Says that things may have changed, whatever comes of [action]. The IDE takes an exception from here for a sync that failed. */
+internal fun tellAfter(project: Project, action: () -> Unit) {
+    try {
+        action()
+    } catch (e: Throwable) {
+        if (Logger.shouldRethrow(e)) throw e
+        logger<GradleChanges>().error("Can't keep what the scripts said at this sync", e)
+    } finally {
+        GradleChanges.changed(project)
+    }
 }
 
 internal class GradleChangesLinkListener : ExternalSystemSettingsListenerEx {

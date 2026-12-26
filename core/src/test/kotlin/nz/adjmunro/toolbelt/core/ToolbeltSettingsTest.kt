@@ -8,6 +8,9 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import javax.swing.JCheckBox
 
 class ToolbeltSettingsTest : BasePlatformTestCase() {
@@ -44,6 +47,17 @@ class ToolbeltSettingsTest : BasePlatformTestCase() {
 
         assertFalse(Alpha.isEnabled)
         assertTrue(Beta.isEnabled)
+    }
+
+    fun `test whoever follows a feature hears about it now and after each flip, until they stop`() {
+        val heard = ArrayList<Boolean>()
+        settings.setEnabled("alpha", false)
+        val following = CoroutineScope(Dispatchers.Unconfined).launch { Alpha.enabled().collect { heard += it } }
+        settings.setEnabled("beta", false)
+        settings.setEnabled("alpha", true)
+        following.cancel()
+        settings.setEnabled("alpha", false)
+        assertEquals(listOf(false, true), heard)
     }
 
     fun `test disabled features survive being saved and loaded`() {

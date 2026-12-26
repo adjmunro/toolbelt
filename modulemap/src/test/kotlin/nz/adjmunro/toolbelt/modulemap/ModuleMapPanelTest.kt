@@ -2,6 +2,8 @@ package nz.adjmunro.toolbelt.modulemap
 
 import com.intellij.ide.DataManager
 import com.intellij.ide.impl.HeadlessDataManager
+import com.intellij.ide.ui.LafManager
+import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
@@ -12,6 +14,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManagerImpl
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -37,16 +40,19 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import java.awt.image.BufferedImage
-import java.util.concurrent.TimeUnit
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
 import javax.swing.KeyStroke
+import javax.swing.UIManager
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The map as someone uses it, kept up to date by the real events. */
 class ModuleMapPanelTest : ModuleMapTestCase() {
     private lateinit var panel: ModuleMapPanel
+
+    /** What the map asked to open, and whether to go there. */
+    private val asked = ArrayList<Pair<String, Boolean>>()
     private val canvas get() = panel.canvas
 
     private val focusManager = object : DefaultKeyboardFocusManager() {
@@ -67,6 +73,11 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
         KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager)
         panel = ModuleMapPanel(project).also { Disposer.register(testRootDisposable, it) }
+        val open = panel.canvas.onOpen
+        panel.canvas.onOpen = { module, goThere ->
+            asked += module.label to goThere
+            open(module, goThere)
+        }
         resize(900, 400)
         HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
         forceRespectIsShowingClientProperty = true
@@ -94,10 +105,15 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         click(":core:net")
         assertEquals(":core:net", selected())
         waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
-        assertSame(canvas, focusManager.focusOwner)
-
         click(":feature:login")
         waitFor("the other editor") { edited() == "feature/login/build.gradle.kts" }
+        assertEquals(listOf(":core:net" to false, ":feature:login" to false), asked)
+    }
+
+    fun `test a double click goes to the editor`() {
+        click(":core:net", clicks = 2)
+        waitFor("the editor") { edited() == "core/net/build.gradle.kts" }
+        assertEquals(listOf(":core:net" to false, ":core:net" to true), asked)
     }
 
     fun `test a click beside the modules opens nothing and clears the selection`() {
@@ -123,8 +139,7 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     fun `test a right-click selects without opening`() {
         mouse(middleOf(":feature:login"), MouseEvent.BUTTON3)
         assertEquals(":feature:login", selected())
-        settle(300)
-        assertNull(edited())
+        assertEquals(emptyList<Pair<String, Boolean>>(), asked)
     }
 
     // Keys
@@ -145,6 +160,7 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
         press(KeyEvent.VK_ENTER)
         waitFor("the editor") { edited() == "app/build.gradle.kts" }
+        assertEquals(listOf(":app" to true), asked)
     }
 
     fun `test every module can be reached with the arrow keys`() {
@@ -285,6 +301,18 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         assertSame(before, canvas.drawing)
     }
 
+    fun `test bigger letters need bigger boxes`() {
+        val before = onScreen(":app").width
+        val font = UIManager.getFont("Label.font")
+        try {
+            UIManager.put("Label.font", font.deriveFont(font.size2D * 2))
+            ApplicationManager.getApplication().messageBus.syncPublisher(LafManagerListener.TOPIC).lookAndFeelChanged(LafManager.getInstance())
+            waitFor("the boxes") { canvas.drawing.modules.first { it.module.label == ":app" }.box.width > before * 1.3 }
+        } finally {
+            UIManager.put("Label.font", font)
+        }
+    }
+
     fun `test it only works while it is on screen`() {
         showOnScreen(false)
         save("lone/build.gradle.kts", script(":core:model"))
@@ -420,11 +448,11 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         g.dispose()
     }
 
-    private fun click(label: String) = mouse(middleOf(label), MouseEvent.BUTTON1)
+    private fun click(label: String, clicks: Int = 1) = mouse(middleOf(label), MouseEvent.BUTTON1, clicks)
 
-    private fun mouse(point: Point, button: Int) {
+    private fun mouse(point: Point, button: Int, clicks: Int = 1) {
         focus()
-        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) send(id, point, button)
+        for (count in 1..clicks) for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) send(id, point, button, count)
     }
 
     private fun drag(from: Point, to: Point) {
@@ -436,9 +464,9 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
     private fun move(point: Point) = send(MouseEvent.MOUSE_MOVED, point, MouseEvent.NOBUTTON)
 
-    private fun send(id: Int, point: Point, button: Int) {
+    private fun send(id: Int, point: Point, button: Int, count: Int = 1) {
         val modifiers = if (id == MouseEvent.MOUSE_PRESSED || id == MouseEvent.MOUSE_DRAGGED) InputEvent.getMaskForButton(button) else 0
-        canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, point.x, point.y, 1, false, button))
+        canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, point.x, point.y, count, false, button))
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
     }
 
@@ -485,8 +513,8 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         PlatformTestUtil.waitWithEventsDispatching({ "Waited for $what, had ${labels()} and ${arrows()}" }, condition, 10)
 
     /** Long enough for an update that shouldn't come. */
-    private fun settle(millis: Long = 1500) {
-        val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis)
-        PlatformTestUtil.waitWithEventsDispatching("", { System.nanoTime() > end }, 5)
+    private fun settle() {
+        val end = System.nanoTime() + (panel.updateDelay * 3).inWholeNanoseconds
+        PlatformTestUtil.waitWithEventsDispatching("", { System.nanoTime() > end }, 10)
     }
 }

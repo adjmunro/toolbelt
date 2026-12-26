@@ -3,6 +3,7 @@ package nz.adjmunro.toolbelt.modulemap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.sqrt
 
 /** How big a box has to be for its label. */
 internal data class Size(val width: Int, val height: Int)
@@ -56,25 +57,25 @@ internal class Spacing(private val scale: Double = 1.0) {
     val betweenParts get() = 44 * scale
     val columnGap get() = 56 * scale
     val widestColumnGap get() = 360 * scale
-    val looseRowWidth get() = 900 * scale
+    val narrowestRow get() = 900 * scale
 }
 
 /**
  * Puts each box to the left of those it has links to, in columns, with few crossings. Boxes without a link are in rows
- * below. The same input always gives the same map.
+ * below. The same input always gives the same map. The last [late] boxes have no links, and move none of the others.
  *
  * It is the usual way to draw layers, first described by Sugiyama, Tagawa and Toda in 1981: break the circles, give each
  * box a column, order the columns, then line things up.
  */
-internal fun layOut(sizes: List<Size>, links: List<Link>, spacing: Spacing = Spacing(), checkCanceled: () -> Unit = {}): MapLayout {
+internal fun layOut(sizes: List<Size>, links: List<Link>, spacing: Spacing = Spacing(), late: Int = 0, checkCanceled: () -> Unit = {}): MapLayout {
     val boxes = arrayOfNulls<Bounds>(sizes.size)
     val routes = arrayOfNulls<Route>(links.size)
-    val parts = connectedParts(sizes.size, links.filter { it.from != it.to })
+    val (joined, single) = connectedParts(sizes.size, links.filter { it.from != it.to }).partition { it.size > 1 }
+    val loose = single.map { it.single() }.sorted()
 
     var y = 0.0
     var x = 0.0
     var rowHeight = 0.0
-    var widest = 0.0
     fun nextRow() {
         if (rowHeight > 0) y += rowHeight + spacing.betweenParts
         x = 0.0
@@ -82,36 +83,45 @@ internal fun layOut(sizes: List<Size>, links: List<Link>, spacing: Spacing = Spa
     }
     val linksOf = HashMap<Int, MutableList<Int>>()
     val partOf = IntArray(sizes.size) { -1 }
-    parts.forEachIndexed { part, members -> members.forEach { partOf[it] = part } }
+    joined.forEachIndexed { part, members -> members.forEach { partOf[it] = part } }
     // In an order of their own, so that it doesn't matter in which they were found.
     for (index in links.indices.sortedWith(compareBy({ links[it].from }, { links[it].to }, { links[it].kind }))) {
         if (links[index].from != links[index].to) linksOf.getOrPut(partOf[links[index].from], ::ArrayList) += index
     }
-    for ((part, members) in parts.withIndex()) {
-        if (members.size == 1) continue
-        val own = linksOf.getValue(part)
-        val placed = LayeredPart(sizes, members, own.map(links::get), spacing, checkCanceled).place()
-        if (x > 0 && x + placed.width > widest) nextRow()
+    val placedParts = joined.mapIndexed { part, members -> LayeredPart(sizes, members, linksOf.getValue(part).map(links::get), spacing, checkCanceled).place() }
+
+    // Wide enough for the widest part, and else for everything to be wider than it is high, as the window is.
+    fun widthFor(areas: List<Double>) = max(spacing.narrowestRow, sqrt(areas.sum() * WIDE))
+    val width = max(placedParts.maxOfOrNull { it.width } ?: 0.0, widthFor(placedParts.map { (it.width + spacing.betweenParts) * (it.height + spacing.betweenParts) }))
+    for ((part, placed) in placedParts.withIndex()) {
+        if (x > 0 && x + placed.width > width) nextRow()
         for ((member, box) in placed.boxes) boxes[member] = box.copy(x = box.x + x, y = box.y + y)
-        for ((index, route) in own.zip(placed.routes)) routes[index] = route.map { it.movedBy(x, y) }
+        for ((index, route) in linksOf.getValue(part).zip(placed.routes)) routes[index] = route.map { it.movedBy(x, y) }
         x += placed.width + spacing.betweenParts
         rowHeight = max(rowHeight, placed.height)
-        widest = max(widest, x - spacing.betweenParts)
     }
     nextRow()
 
-    val loose = parts.filter { it.size == 1 }.map { it.single() }.sorted()
-    if (loose.isNotEmpty()) {
-        val cell = loose.maxOf { sizes[it].width } + spacing.betweenBoxes * 2
-        val columns = max(1, (max(widest, spacing.looseRowWidth) / cell).toInt())
-        // Along each row first, so that one more at the end moves none of the others.
-        loose.forEachIndexed { index, member ->
+    // Along each row first, as a text is read.
+    fun block(members: List<Int>) {
+        if (members.isEmpty()) return
+        val cell = members.maxOf { sizes[it].width } + spacing.betweenBoxes * 2
+        val height = members.maxOf { sizes[it].height } + spacing.betweenBoxes
+        val columns = max(1, (max(if (placedParts.isEmpty()) 0.0 else width, widthFor(members.map { cell * height })) / cell).toInt())
+        members.forEachIndexed { index, member ->
             val size = sizes[member]
-            boxes[member] = Bounds(index % columns * cell, y + index / columns * (size.height + spacing.betweenBoxes), size.width.toDouble(), size.height.toDouble())
+            boxes[member] = Bounds(index % columns * cell, y + index / columns * height, size.width.toDouble(), size.height.toDouble())
         }
+        y += (members.size + columns - 1) / columns * height
     }
+    val firstLate = sizes.size - late
+    block(loose.filter { it < firstLate })
+    block(loose.filter { it >= firstLate })
     return MapLayout(boxes.map { it!! }, routes.map { it.orEmpty() })
 }
+
+/** How many times wider than high the map should be, if there is a choice. */
+private const val WIDE = 2.5
 
 /** The way for an arrow that had no say in where the boxes are, so it goes straight there. */
 internal fun directRoute(from: Bounds, to: Bounds): Route = listOf(

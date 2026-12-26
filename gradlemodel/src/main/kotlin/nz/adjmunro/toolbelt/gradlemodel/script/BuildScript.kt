@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyDelegate
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -18,21 +19,24 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.arguments.GrArgumentList
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.blocks.GrClosableBlock
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrMethodCall
+import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrParenthesizedExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrReferenceExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.literals.GrLiteral
+import java.beans.Introspector
 
 /** What of a module something belongs to. Tests can go in circles, and what tests share is passed on only to other tests. */
 internal enum class Part { MAIN, FIXTURES, TEST }
 
 /** How a build script names a project. */
 internal data class ProjectReference(val text: String, private val kind: Kind) {
-    enum class Kind { PATH, CHILD_PATH, ACCESSOR }
+    enum class Kind { PATH, CHILD_PATH, KOTLIN_ACCESSOR, GROOVY_ACCESSOR }
 
-    /** The full path, if it can be told. [accessors] has the path for each `core.network` in `projects.core.network`. */
-    fun path(ownPath: String, accessors: Map<String, String>): String? = when (kind) {
+    /** The full path, if it can be told. */
+    fun path(ownPath: String, accessors: ProjectAccessors): String? = when (kind) {
         Kind.PATH -> text
         Kind.CHILD_PATH -> childPath(ownPath, text)
-        Kind.ACCESSOR -> accessors[text]
+        Kind.KOTLIN_ACCESSOR -> accessors.kotlin[text]
+        Kind.GROOVY_ACCESSOR -> accessors.groovy[text]
     }
 }
 
@@ -40,9 +44,20 @@ internal data class ScriptDependency(
     /** The project whose dependency it is, if that isn't the script's own. */
     val from: ProjectReference?,
     val part: Part,
+    /** What could be the name of its source set, as only the sync knows what a source set with a name of its own is for. */
+    val sourceSets: Set<String>,
     val to: ProjectReference,
     /** Whether it asks for the test fixtures of [to]. */
     val onFixtures: Boolean,
+    /** Whether whoever uses the module can use [to] too, as with `api`. */
+    val isPassedOn: Boolean,
+)
+
+/** A project that a script names for a reason we can't read, such as a loop. */
+internal data class Mention(
+    val project: ProjectReference,
+    /** What it is for, or null if it could be anything. */
+    val part: Part?,
 )
 
 /**
@@ -51,10 +66,10 @@ internal data class ScriptDependency(
  */
 internal data class BuildScript(
     val dependencies: Set<ScriptDependency>,
-    /** Every project it names, for whatever reason. */
-    val mentions: Set<ProjectReference>,
-    /** Those it names inside `subprojects { }` and the like. */
-    val mentionsForOthers: Set<ProjectReference>,
+    /** Every other place where it names a project that could lead to a dependency. */
+    val mentions: Set<Mention>,
+    /** Those inside `subprojects { }` and the like. */
+    val mentionsForOthers: Set<Mention>,
 ) {
     companion object {
         val EMPTY = BuildScript(emptySet(), emptySet(), emptySet())
@@ -64,14 +79,16 @@ internal data class BuildScript(
             // Most scripts of a big project name none, or only a few. Without these there is nothing to parse for.
             if ("project" !in text && "\":" !in text && "':" !in text) return EMPTY
             val dependencies = LinkedHashSet<ScriptDependency>()
-            val mentions = LinkedHashSet<ProjectReference>()
-            val mentionsForOthers = LinkedHashSet<ProjectReference>()
+            val mentions = LinkedHashSet<Mention>()
+            val mentionsForOthers = LinkedHashSet<Mention>()
             PsiTreeUtil.processElements(file) { element ->
                 val (reference, expression) = projectIn(element) ?: return@processElements true
-                mentions += reference
-                val blocks = blocksAround(element).toList()
-                if (blocks.any { it.name in MANY_PROJECTS }) mentionsForOthers += reference
-                if (expression != null) dependency(reference, expression)?.let { dependencies += it }
+                val dependency = expression?.let { dependency(reference, it) }
+                when {
+                    blocksAround(element).any(::isForMany) -> mentionsForOthers += Mention(reference, dependency?.part)
+                    dependency != null -> dependencies += dependency
+                    else -> mentions += Mention(reference, null)
+                }
                 true
             }
             return BuildScript(dependencies, mentions, mentionsForOthers)
@@ -95,12 +112,28 @@ internal fun partNamed(name: String): Part = when {
 private val TEST_NAME = Regex("(^t|T)ests?(?![a-z])")
 private val FIXTURES_NAME = Regex("(^t|T)estFixtures(?![a-z])")
 
-/**
- * The accessor Gradle makes for a project, without the `projects.` before it: `:core:design-system` is
- * `core.designSystem`.
- */
-internal fun accessorOf(path: String): String = path.trim(':').split(':').joinToString(".") { name ->
-    name.split('-', '_', '.').joinToString("") { word -> word.replaceFirstChar(Char::uppercaseChar) }.replaceFirstChar(Char::lowercaseChar)
+/** The paths of a build's projects by what a script calls them after `projects.`, such as `core.designSystem`. */
+internal class ProjectAccessors(rootName: String, paths: Collection<String>) {
+    val kotlin: Map<String, String> = accessors(rootName, paths, ::kotlinProperty)
+    val groovy: Map<String, String> = accessors(rootName, paths, Introspector::decapitalize)
+
+    /** Every project can also be reached through the root project, but a module that is called the same comes first. */
+    private fun accessors(rootName: String, paths: Collection<String>, property: (String) -> String): Map<String, String> {
+        fun nameOf(path: String) = path.trim(':').split(':').joinToString(".") { property(capitalised(it)) }
+        val root = nameOf(rootName.replace(':', '-'))
+        val modules = paths.filter { it != ":" }.associateBy(::nameOf)
+        return mapOf(root to ":") + modules.mapKeys { "$root.${it.key}" } + modules
+    }
+
+    /** Gradle makes `getDesignSystem()` for `design-system`. */
+    private fun capitalised(name: String) = name.split('-', '_', '.').joinToString("") { it.replaceFirstChar(Char::uppercaseChar) }
+
+    /** Kotlin lowers all the capitals at the start, but not the last one if there is more to come: `getIOSApp()` is `iosApp`. */
+    private fun kotlinProperty(name: String): String {
+        val capitals = name.indexOfFirst { !it.isUpperCase() }.let { if (it < 0) name.length else it }
+        val lowered = if (capitals in 2 until name.length) capitals - 1 else maxOf(capitals, 1)
+        return name.take(lowered).lowercase() + name.drop(lowered)
+    }
 }
 
 /** A project that [element] names, and the expression that stands for the project, if there is one. */
@@ -111,6 +144,9 @@ private fun projectIn(element: PsiElement): Pair<ProjectReference, PsiElement?>?
         val text = (element as? KtStringTemplateExpression)?.plainValue() ?: (element as? GrLiteral)?.value as? String ?: return null
         return if (text.startsWith(":") && text.length > 1) ProjectReference(text.trimEnd(':'), ProjectReference.Kind.PATH) to null else null
     }
+    // This only says which project to configure first.
+    val named = generateSequence(element.parent) { it.parent }.take(CLIMB).mapNotNull(::callOf).firstOrNull { it.name != "mapOf" } ?: return null
+    if (named.name == "evaluationDependsOn") return null
     val path = literal.absolutePath(null)
     val reference = when {
         path != null -> ProjectReference(path, ProjectReference.Kind.PATH)
@@ -118,8 +154,7 @@ private fun projectIn(element: PsiElement): Pair<ProjectReference, PsiElement?>?
         literal.base(OWN) == OWN && literal.value.isNotEmpty() -> ProjectReference(literal.value.trimEnd(':'), ProjectReference.Kind.CHILD_PATH)
         else -> return null
     }
-    val call = generateSequence(element.parent) { it.parent }.take(CLIMB).mapNotNull(::callOf).firstOrNull { it.name != "mapOf" } ?: return null
-    return reference to call.expression.takeIf { call.name == "project" }
+    return reference to named.expression.takeIf { named.name == "project" }
 }
 
 private const val OWN = "own"
@@ -129,6 +164,7 @@ private const val CLIMB = 8
 private fun accessorIn(element: PsiElement): Pair<ProjectReference, PsiElement>? {
     val names = ArrayList<String>()
     var whole = element
+    val kind = if (element is GrReferenceExpression) ProjectReference.Kind.GROOVY_ACCESSOR else ProjectReference.Kind.KOTLIN_ACCESSOR
     when (element) {
         is KtNameReferenceExpression -> {
             if (element.getReferencedName() != "projects") return null
@@ -148,7 +184,7 @@ private fun accessorIn(element: PsiElement): Pair<ProjectReference, PsiElement>?
         }
         else -> return null
     }
-    return if (names.isEmpty()) null else ProjectReference(names.joinToString("."), ProjectReference.Kind.ACCESSOR) to whole
+    return if (names.isEmpty()) null else ProjectReference(names.joinToString("."), kind) to whole
 }
 
 /** [expression] stands for the project [to]. The dependency it is part of, if it is one. */
@@ -162,8 +198,7 @@ private fun dependency(to: ProjectReference, expression: PsiElement): ScriptDepe
         call = callWith(argument) ?: return null
     }
     // implementation(…), or add("implementation", …)
-    val configuration = if (call.name == "add") call.firstString else call.name
-    if (configuration == null) return null
+    val configuration = (if (call.name == "add") call.firstString else call.name) ?: return null
 
     val names = arrayListOf(configuration)
     var from: ProjectReference? = null
@@ -174,9 +209,6 @@ private fun dependency(to: ProjectReference, expression: PsiElement): ScriptDepe
         if (block.name == "dependencies" || block === call && isOnDependencies(call.receiver)) isInDependencies = true
         if (!isInDependencies) continue
         when (block.name) {
-            in MANY_PROJECTS -> return null
-            // `configure(subprojects)`. With a type it is about an extension of this very project.
-            "configure" -> if (!block.isTyped && block.receiver == null) return null
             // The `test` suite of `testing { suites { … } }`, whatever its name is.
             "testing" -> names += "test"
             "project" -> from = from ?: namedBy(block) ?: return null
@@ -186,13 +218,34 @@ private fun dependency(to: ProjectReference, expression: PsiElement): ScriptDepe
             is Call -> if (receiver.name == "project") from = from ?: namedBy(receiver) ?: return null
             is PsiElement -> if (receiver.text == "rootProject") from = from ?: ROOT
         }
-        if (block !== call && block.name != "project") names += listOfNotNull(block.name, block.label, block.firstString, block.receiver?.text?.takeIf { it.length < 200 })
+        if (block === call || block.name == "project") continue
+        names += listOfNotNull(block.name, block.label, block.firstString.takeIf { block.name in BY_NAME })
+        // `commonTest.dependencies { }` and `named("commonTest").configure { }`
+        for (receiver in generateSequence(block.receiver) { callOf(it)?.receiver }) {
+            names += callOf(receiver)?.let { listOfNotNull(it.name, it.firstString.takeIf { _ -> it.name in BY_NAME }) }
+                ?: receiver.text.split('.').map { it.trim() }
+        }
     }
     if (!isInDependencies) return null
     val parts = names.map(::partNamed)
     val part = parts.first().takeIf { it != Part.MAIN } ?: parts.firstOrNull { it != Part.MAIN } ?: Part.MAIN
-    return ScriptDependency(from, part, to, onFixtures)
+    val sourceSets = (names.drop(1) + CONFIGURATION_KINDS.filter { configuration.endsWith(it) }.map(configuration::removeSuffix)).filterTo(HashSet()) { it.isNotEmpty() }
+    return ScriptDependency(from, part, sourceSets, to, onFixtures, isPassedOn = NOT_PASSED_ON.none { configuration.endsWith(it, ignoreCase = true) })
 }
+
+/** What comes after the name of the source set in that of a configuration. */
+private val CONFIGURATION_KINDS = listOf("Implementation", "Api", "CompileOnly", "CompileOnlyApi", "RuntimeOnly")
+
+/** Of any other configuration we don't know what it does. */
+private val NOT_PASSED_ON = listOf("implementation", "runtimeOnly", "compileOnly")
+
+/** Calls whose first argument is the name of a source set. */
+private val BY_NAME = setOf("named", "getByName", "create", "register", "maybeCreate")
+
+/** Whether [block] is about several projects, so that we can't tell which: `configure(subprojects) { }`, `subprojects.each { }`. */
+private fun isForMany(block: Call): Boolean = block.name in MANY_PROJECTS || block.receiver?.text?.let(MANY_NAMED::containsMatchIn) == true ||
+    // With a type it is about an extension of this very project.
+    block.name == "configure" && !block.isTyped && block.receiver == null
 
 /** The project in `project(":a") { }`. A path without the colon would depend on where that is. */
 private fun namedBy(call: Call): ProjectReference? =
@@ -206,6 +259,7 @@ private val WRAPPERS = setOf("testFixtures", "platform", "enforcedPlatform")
 /** Blocks inside `dependencies { }` that say something else, such as which version to take if someone else needs the project. */
 private val NOT_DEPENDENCIES = setOf("constraints", "modules", "components")
 private val MANY_PROJECTS = setOf("subprojects", "allprojects", "childProjects")
+private val MANY_NAMED = Regex(MANY_PROJECTS.joinToString("|", "\\b(", ")\\b"))
 
 /** A call in either language. */
 private class Call(
@@ -248,12 +302,16 @@ private fun callOf(element: PsiElement): Call? = when (element) {
     else -> null
 }
 
-/** The call that has [expression] as an argument of its own. */
+/** The call that has [expression] as an argument of its own. Brackets around it change nothing, and neither does `.also { }`. */
 private fun callWith(expression: PsiElement): Call? = when (val parent = expression.parent) {
+    is KtParenthesizedExpression, is GrParenthesizedExpression -> callWith(parent)
+    is KtQualifiedExpression -> if (parent.receiverExpression == expression && callOf(parent)?.name in SAME_AGAIN) callWith(parent) else null
     is KtValueArgument -> ((parent.parent as? KtValueArgumentList)?.parent as? KtCallExpression)?.let(::callOf)
     is GrArgumentList -> (parent.parent as? GrMethodCall)?.let(::callOf)
     else -> null
 }
+
+private val SAME_AGAIN = setOf("also", "apply")
 
 /** The calls whose lambdas or closures are around [element], from the inside out. */
 private fun blocksAround(element: PsiElement): Sequence<Call> = generateSequence(element.parent) { it.parent }

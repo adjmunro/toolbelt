@@ -2,6 +2,12 @@ package nz.adjmunro.toolbelt.core
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.util.Disposer
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
  * A module's handle on its own on/off toggle. Each module has one object:
@@ -45,4 +51,12 @@ abstract class Feature(val id: String) {
                 if (featureId == id) action(enabled)
             })
     }
+
+    /** Whether it is on, now and after each flip. For a coroutine that has nothing to do while it is off. */
+    fun enabled(): Flow<Boolean> = callbackFlow {
+        val listening = Disposer.newDisposable("Toolbelt toggle of $id")
+        onToggle(listening) { trySend(it) }
+        trySend(isEnabled)
+        awaitClose { Disposer.dispose(listening) }
+    }.conflate().distinctUntilChanged()
 }
