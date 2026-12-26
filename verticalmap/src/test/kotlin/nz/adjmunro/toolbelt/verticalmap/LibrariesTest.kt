@@ -254,8 +254,10 @@ class LibrariesTest : VerticalMapTestCase() {
         // file: app/Calls.kt
         class FirstViewModel(private val getBooks: GetBooks) : ViewModel() { suspend fun load() = getBooks() }
         class SecondViewModel(private val cases: UseCases) : ViewModel() { suspend fun load() = cases.getBooks() }
+        class ThirdViewModel(private val getBooks: Lazy<GetBooks>) : ViewModel() { suspend fun load() = getBooks.value() }
         class FirstFragment(private val viewModel: FirstViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
         class SecondFragment(private val viewModel: SecondViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
+        class ThirdFragment(private val viewModel: ThirdViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
         """,
         """
         start: app.GetBooks.invoke
@@ -263,8 +265,10 @@ class LibrariesTest : VerticalMapTestCase() {
         boxes
         ui      app.FirstFragment : show
         ui      app.SecondFragment : show
+        ui      app.ThirdFragment : show
         vm      app.FirstViewModel : load
         vm      app.SecondViewModel : load
+        vm      app.ThirdViewModel : load
         middle  app.GetBooks : invoke
         end     app.BookApi : getBooks
 
@@ -274,6 +278,8 @@ class LibrariesTest : VerticalMapTestCase() {
         app.GetBooks -> app.BookApi
         app.SecondFragment -> app.SecondViewModel
         app.SecondViewModel -> app.GetBooks
+        app.ThirdFragment -> app.ThirdViewModel
+        app.ThirdViewModel -> app.GetBooks
         """,
     )
 }

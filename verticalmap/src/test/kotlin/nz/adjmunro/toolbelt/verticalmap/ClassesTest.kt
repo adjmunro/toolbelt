@@ -98,6 +98,29 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 9 - up from a chore leads to the base class and not to each screen`() = check(
+        """
+        // file: app/Base.kt
+        @Dao interface VisitDao { @Insert fun <caret>insert(visit: Int) }
+        abstract class BaseFragment : Fragment() {
+            lateinit var visits: VisitDao
+            override fun onViewCreated(view: android.view.View) { visits.insert(1) }
+        }
+        class BookFragment : BaseFragment() { override fun onViewCreated(view: android.view.View) { super.onViewCreated(view) } }
+        class FilmFragment : BaseFragment()
+        """,
+        """
+        start: app.VisitDao.insert
+
+        boxes
+        ui      app.BaseFragment : onViewCreated
+        end     app.VisitDao : insert
+
+        arrows
+        app.BaseFragment -> app.VisitDao
+        """,
+    )
+
     fun `test rule 9 - an Android ViewModel that hands its work to a shared one`() = check(
         """
         // file: shared/Shared.kt
@@ -499,6 +522,69 @@ class ClassesTest : VerticalMapTestCase() {
         arrows
         app.HoldFragment -> app.HoldViewModel
         app.HoldViewModel -> app.HoldApi
+        """,
+    )
+
+    fun `test a function that takes an interface, with a default value`() = check(
+        """
+        // file: app/Rooms.kt
+        interface RoomApi { @GET("rooms") fun <caret>getRooms(): Int }
+        interface Rooms { fun load() }
+        class RoomsViewModel(private val api: RoomApi) : ViewModel(), Rooms { override fun load() { api.getRooms() } }
+        @Composable fun RoomScreen(rooms: Rooms = hiltViewModel<RoomsViewModel>()) { LaunchedEffect(1) { rooms.load() } }
+        fun NavGraphBuilder.rooms() { composable("rooms") { RoomScreen() } }
+        """,
+        """
+        start: app.RoomApi.getRooms
+
+        boxes
+        ui      app.RoomScreen
+        vm      app.RoomsViewModel (app.Rooms) : load
+        end     app.RoomApi : getRooms
+
+        arrows
+        app.RoomScreen -> app.RoomsViewModel
+        app.RoomsViewModel -> app.RoomApi
+
+        opened by
+        app.RoomScreen : app.rooms
+        """,
+    )
+
+    fun `test two wrappers that each get the other come to an end`() = check(
+        """
+        // file: app/Wrappers.kt
+        interface Games { fun getGames(): Int }
+        class LoudGames(private val games: Games) : Games by games
+        class QuietGames(private val games: Games) : Games by games
+        @dagger.Module interface GameModule {
+            @dagger.Binds @Named("loud") fun loud(games: LoudGames): Games
+            @dagger.Binds @Named("quiet") fun quiet(games: QuietGames): Games
+        }
+        class GameCounter(private val games: Games) { fun <caret>count() = games.getGames() }
+        """,
+        """
+        start: app.GameCounter.count
+
+        boxes
+        middle  app.GameCounter : count
+        """,
+    )
+
+    fun `test the caret in an annotation or a comment means the function below`() = check(
+        """
+        // file: app/Notes.kt
+        class Notes {
+            /** Says <caret>hello. */
+            fun greet() = shout()
+            private fun shout() = Unit
+        }
+        """,
+        """
+        start: app.Notes.greet
+
+        boxes
+        middle  app.Notes : greet, shout
         """,
     )
 }

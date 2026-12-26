@@ -51,8 +51,8 @@ internal data class Step(
     /** Which class a parameter turned out to have, by its number, where its type leaves it open. See [Receiver.Parameter]. */
     val given: Map<Int, Place> = emptyMap(),
 ) {
-    /** If a function is called for one class, it is also called. */
-    fun covers(other: Step) = place == other.place && member == other.member && given.all { (index, type) -> other.given[index] == type }
+    /** Whether [other] is this, or this for a certain class. An argument that a call leaves out can be of any. */
+    fun covers(other: Step) = place == other.place && member == other.member && given.all { (index, type) -> (other.given[index] ?: type) == type }
 }
 
 /** Something that the code of a [Member] does. */
@@ -104,6 +104,13 @@ internal sealed interface Receiver {
         /** The annotations of the property it is kept in, which may say which of several the DI is to provide. */
         val annotations: Set<String> = emptySet(),
     ) : Receiver
+
+    /** Its static type, unless that is the class around it. */
+    fun type(): Place? = when (this) {
+        is Of -> type
+        is Parameter -> type
+        else -> null
+    }
 }
 
 /** A member of a library, by qualified names. */
@@ -150,6 +157,6 @@ internal class Definition(
 internal class Site(
     val place: Place,
     val member: Member,
-    /** What it calls it there. */
-    val words: Set<String>,
+    /** What it calls it there. Null if it can be behind any name. */
+    val words: Set<String>?,
 )

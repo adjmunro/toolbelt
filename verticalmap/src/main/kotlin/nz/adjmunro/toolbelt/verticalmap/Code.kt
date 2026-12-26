@@ -2,6 +2,8 @@ package nz.adjmunro.toolbelt.verticalmap
 
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
+import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.GeneratedSourcesFilter
 import com.intellij.openapi.roots.ProjectFileIndex
@@ -49,7 +51,9 @@ import org.jetbrains.kotlin.idea.stubindex.KotlinSuperClassIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelPropertyFqnNameIndex
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.name.Name
+import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
@@ -68,12 +72,14 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.getParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isAncestor
 import org.jetbrains.kotlin.psi.psiUtil.parents
+import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -418,11 +424,12 @@ internal class Code(
         val member = step.member
         val name = member.name
         if (name == "invoke") {
-            for (holder in holders(step)) sites(setOf(holder.name, name), holder.scope, found = found)
+            // `getBooks.value()` calls it too, if that is a `Lazy<GetBooks>`.
+            for (holder in holders(step)) sites(setOf(holder.name), holder.scope) { found(Site(it.place, it.member, words = null)) }
         }
         val word = name ?: step.place.shortName
         if (word.isEmpty()) return
-        val (scope, usage) = read { useScope(member.code.element) to if (member.isInit) Usage.ANY else if (member.code.element is KtNamedFunction) Usage.CALL else Usage.PROPERTY }
+        val (scope, usage) = read { useScope(member.code.element) to if (member.isInit || member.code.element is KtNamedFunction) Usage.CALL else Usage.PROPERTY }
         // A name like `state` is in half of all files. Those that also name the class come first, in case time runs out.
         val near = if (step.place.isClass) (listOf(step.place) + parents(step.place) + heirs(step.place)).map { it.shortName } else emptyList()
         sites(setOf(word), scope, usage, near, found)
@@ -438,7 +445,7 @@ internal class Code(
         val isCallee = (parent as? KtCallExpression)?.calleeExpression == element
         val isReference = (parent as? KtCallableReferenceExpression)?.callableReference == element
         return when (this) {
-            Usage.CALL -> isCallee || isReference || element is KtOperationReferenceExpression
+            Usage.CALL -> isCallee || isReference || element is KtOperationReferenceExpression || element.getParentOfType<KtSuperTypeCallEntry>(strict = true, KtClassOrObject::class.java) != null
             Usage.PROPERTY -> !element.isLocalName()
             Usage.ANY -> true
         }
@@ -605,7 +612,7 @@ internal class Code(
             calls += ask(site.member.code, emptyList()) { declaration ->
                 val callee = step.member.code.element as? KtNamedFunction ?: return@ask emptyList()
                 val reader = BodyReader(declaration, libraries, ::isOurs)
-                declaration.code().flatMap { it.collectDescendantsOfType<KtCallExpression>() }.filter { it.calleeExpression?.text in site.words }.mapNotNull { call ->
+                declaration.code().flatMap { it.collectDescendantsOfType<KtCallExpression>() }.filter { site.words == null || it.calleeExpression?.text in site.words }.mapNotNull { call ->
                     val origins = reader.origins(call, callee).filterKeys { parameters == null || it in parameters }.values
                     if (origins.isEmpty()) return@mapNotNull null
                     Call(Step(site.place, site.member), origins.flatMap { it.uses }.map { use -> use.filledIn { null } }, origins.flatMapTo(HashSet()) { it.parameters })
@@ -633,9 +640,13 @@ internal class Code(
     /** What the caret is in: a function, a property, or the class between them. Null outside a class. */
     suspend fun startAt(file: VirtualFile, offset: Int): Start? = read {
         val element = ktFile(file)?.findElementAt(offset) ?: return@read null
-        val declaration = codeAround(element) ?: return@read null
+        val declaration = codeAround(element.documented()) ?: return@read null
         Start(declaration.link() ?: return@read null, declaration.toMember() ?: return@read null, file, element.textRange.startOffset)
     }
+
+    /** With the caret in an annotation or a comment above a function, the user means that function. */
+    private fun PsiElement.documented(): PsiElement =
+        parentsWithSelf.lastOrNull { it is KtAnnotationEntry || it is KDoc }?.getParentOfType<KtDeclaration>(strict = true) ?: this
 
     class Start(val link: CodeLink, val member: Member, val file: VirtualFile, val offset: Int) {
         val isClass: Boolean get() = member.isInit
@@ -654,9 +665,18 @@ internal class Code(
     /** Reads with types. Gives [otherwise] if somebody has deleted the code in the meantime. */
     private suspend fun <E : KtDeclaration, T> ask(code: com.intellij.psi.SmartPsiElementPointer<out E>, otherwise: T, answer: context(KaSession) (E) -> T): T = read {
         val element = code.element ?: return@read otherwise
-        analyze(element) { answer(contextOf<KaSession>(), element) }
+        try {
+            analyze(element) { answer(contextOf<KaSession>(), element) }
+        } catch (e: Exception) {
+            if (Logger.shouldRethrow(e)) throw e
+            // The Kotlin plugin fails on some code. The map can do without one function.
+            LOG.error("Can't read ${element.containingKtFile.name}", e)
+            otherwise
+        }
     }
 }
+
+private val LOG = logger<Code>()
 
 /** What others can watch, which is how a ViewModel shows its state. */
 private val STATES = HOLDERS + setOf("StateFlow", "State", "LiveData")

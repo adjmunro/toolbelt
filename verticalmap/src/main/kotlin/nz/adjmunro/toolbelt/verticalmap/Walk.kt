@@ -59,6 +59,7 @@ internal class Walk(
 
     /** [isClass] is for a start in a whole class, with a step for each thing it has. */
     suspend fun draw(start: Set<Step>, isClass: Boolean): Drawing = coroutineScope {
+        this@Walk.start = start
         // Rule 1: up from the start and down from the start, and never from one into the other.
         val up = async { explore(start, ::above).also { joinScreens(it) } }
         val down = async { explore(start, ::below).also { joinViewModels(it); noteUnclear(it) } }
@@ -74,6 +75,8 @@ internal class Walk(
         if (drawing.steps.mapTo(HashSet()) { it.place.name }.minus(start.mapTo(HashSet()) { it.place.name }).isEmpty()) showNeighbours(start, drawing)
         drawing
     }
+
+    private var start = emptySet<Step>()
 
     // Following links
 
@@ -267,7 +270,11 @@ internal class Walk(
         val from = user.copy(given = given)
         val targets = targets(from, use)
         val link = targets.links.firstOrNull { step.covers(it.step) || it.step.isInheritedFrom(step) }
-        if (link != null) {
+        val unknown = step.given.keys.firstNotNullOfOrNull { index -> use.arguments[index]?.takeIf { link != null && index !in link.step.given } }
+        if (unknown != null) {
+            // The call above is reached, and it doesn't show which class it passes either.
+            unknown.type()?.let { notes += MapNote.UsedThrough(it.name) }
+        } else if (link != null) {
             if (use.opening != null && step.member.isComposable) code.link(user)?.let { openedBy += it }
             // The block that navigation shows belongs to the screen in it, and not to the function with every screen of the app.
             for (reader in use.screens.ifEmpty { listOf(from) }) if (rank(reader.place) <= rank(step.place)) links += Link(reader, link.through, via = link.via)
@@ -277,8 +284,9 @@ internal class Walk(
         }
     }
 
-    /** Only for a start in an abstract class, as every other step has the class that an object really is of. */
-    private suspend fun Step.isInheritedFrom(step: Step) = step.place.isAbstract && member == step.member && step.place in code.parents(place)
+    /** Only for a start in a class that others extend, as every other step has the class that an object really is of. */
+    private suspend fun Step.isInheritedFrom(step: Step) =
+        (step.place.isAbstract || step in start) && member == step.member && step.place in code.parents(place)
 
     /** What the parameters of the user must be for [use] to lead to [step]. Its own callers then have to show that. */
     private fun given(step: Step, use: OwnUse): Map<Int, Place> {
@@ -295,8 +303,8 @@ internal class Walk(
         if (!site.place.isAbstract) users += site.place
         if (step.place != site.place && site.place in code.parents(step.place)) users += step.place
         users += code.heirs(site.place).filter { !it.isAbstract && names(it, step.place) }
-        // The user asked about the base class itself.
-        if (site.place == step.place) users += site.place
+        // The user asked about the base class itself, or nobody below it knows of this.
+        if (site.place == step.place || users.isEmpty() && part(site.place) != Part.VIEW_MODEL) users += site.place
         return users.map { Step(it, site.member) }
     }
 
@@ -403,9 +411,10 @@ internal class Walk(
     }
 
     /** What [place] has for [declared]. If it hands that on to an object it wraps, what that one has. */
-    private suspend fun find(place: Place, declared: Member): List<Step> = when (val found = code.member(place, declared)) {
+    private suspend fun find(place: Place, declared: Member, seen: Set<Place> = emptySet()): List<Step> = when (val found = code.member(place, declared)) {
         is Code.Found.Here -> listOf(Step(place, found.member))
-        is Code.Found.Delegated -> classesBehind(found.to, place, emptySet()).orEmpty().filter { it != place }.flatMap { find(it, declared) }
+        // Two wrappers can each get the other, as far as anyone can tell.
+        is Code.Found.Delegated -> classesBehind(found.to, place, emptySet()).orEmpty().filter { it != place && it !in seen }.flatMap { find(it, declared, seen + place) }
         Code.Found.Nowhere -> emptyList()
     }
 
@@ -440,13 +449,13 @@ internal class Walk(
      * Rule 10: the classes that an object of [type] can be, for whoever is in [from]. Null if there are too many to follow
      * all of them.
      */
-    private suspend fun classesBehind(type: Place, from: Place, annotations: Set<String>): List<Place>? {
+    private suspend fun classesBehind(type: Place, from: Place, annotations: Set<String>, seen: Set<Place> = emptySet()): List<Place>? {
         if (!type.isAbstract || code.reach(type) != null) return listOf(type)
         val definitions = code.definitions(type).filterNot { it.passesOn }
         val qualified = definitions.filter { definition -> definition.annotations.any { it in annotations } }.ifEmpty { definitions }
         val provided = qualified.flatMap { it.makes }.distinct()
         val inner = qualified.flatMap { it.wraps }.distinct()
-        val all = (provided + inner).ifEmpty { code.heirs(type).filterNot { it.isAbstract } }.flatMap { if (it.isAbstract && it != type) classesBehind(it, from, annotations).orEmpty() else listOf(it) }.distinct()
+        val all = (provided + inner).ifEmpty { code.heirs(type).filterNot { it.isAbstract } }.flatMap { if (it.isAbstract && it != type && it !in seen) classesBehind(it, from, annotations, seen + type).orEmpty() else listOf(it) }.distinct()
         if (all.isEmpty()) return listOf(type)
         val classes = when {
             from in all -> {
