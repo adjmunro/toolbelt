@@ -17,7 +17,7 @@ If a line has several errors, the hint names the expression before each one.
 
 Rest the mouse on a hint to see both types in full.
 
-![The tooltip of a hint, with the needed function type above the one it got](images/full-types.png)
+![The tooltip below a hint, with the needed function type above the one it got](images/full-types.png)
 
 ## Using it
 
