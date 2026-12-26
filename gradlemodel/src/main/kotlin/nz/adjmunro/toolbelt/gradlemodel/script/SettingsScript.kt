@@ -38,6 +38,8 @@ data class SettingsScript(
     val hidesIncludes: Boolean,
     /** A `buildFileName` is set to something we can't read, or for some project we can't name. */
     val computesBuildFileNames: Boolean,
+    /** It applies other scripts, which can do anything that this one can. */
+    val appliesScripts: Boolean,
     val rootProjectName: String?,
     /** Directories given to `includeBuild`, as written: relative to the settings directory, or absolute. */
     val includedBuilds: Set<String>,
@@ -59,6 +61,7 @@ data class SettingsScript(
             var movesUnknownProjects = false
             var hidesIncludes = false
             var computesBuildFileNames = false
+            var appliesScripts = false
             var rootProjectName: String? = null
             val includedBuilds = LinkedHashSet<String>()
             val catalogs = LinkedHashSet<String>()
@@ -70,7 +73,10 @@ data class SettingsScript(
                 when (name) {
                     "include" -> if (!arguments.all(::isRead)) hidesIncludes = true
                     "includeFlat" -> hidesIncludes = true
-                    "apply" -> if ("from" in argumentNames) hidesIncludes = true
+                    "apply" -> if ("from" in argumentNames) {
+                        hidesIncludes = true
+                        appliesScripts = true
+                    }
                     "setProjectDir" -> movesUnknownProjects = true
                     "includeBuild" -> arguments.firstOrNull()?.let(::directory)?.let { includedBuilds += it }
                 }
@@ -141,7 +147,7 @@ data class SettingsScript(
             }
             return SettingsScript(
                 includes, projectDirs, buildFileNames, movesUnknownProjects, hidesIncludes,
-                computesBuildFileNames, rootProjectName, includedBuilds, catalogs,
+                computesBuildFileNames, appliesScripts, rootProjectName, includedBuilds, catalogs,
             )
         }
 

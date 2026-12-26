@@ -362,6 +362,13 @@ class GradleFilesReaderTest : GradleFilesTestCase() {
         assertEquals(emptyList<String>(), read().flatMap { it.files }.map { it.path }.filterNot { it.startsWith("$opened/") })
     }
 
+    fun `test a module folder that two builds share is listed once, in the first`() {
+        write("settings.gradle.kts", "includeBuild(\"tools\")\ninclude(\":lib\")\nproject(\":lib\").projectDir = file(\"tools/lib\")")
+        write("tools/settings.gradle.kts", "include(\":lib\")")
+        write("tools/lib/build.gradle.kts")
+        assertListed("# sandbox\nsettings.gradle.kts\n:lib | build.gradle.kts\n# tools\nsettings.gradle.kts")
+    }
+
     fun `test two modules that share a folder through a symlink are still two`() {
         write("settings.gradle.kts", "include(\":real\", \":alias\")")
         write("real/build.gradle.kts")

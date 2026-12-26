@@ -44,7 +44,7 @@ internal class GradleModel(private val project: Project) {
         val sources = LinkedHashMap<String, Source>()
         for (main in linkedRoots()) for (source in sourcesOf(main)) sources.putIfAbsent(source.root.realPath, source)
         val known = sources.values.flatMapTo(HashSet()) { source -> source.modules.values.map { it.realPath } }
-        return sources.values.map { build(it, known) }
+        return sources.values.map { build(it, prefixOf(it, sources.values), known) }
     }
 
     /** To be told apart later from what has been taken out of the scripts. Only keeps the text, as it may be on the EDT. */
@@ -52,18 +52,25 @@ internal class GradleModel(private val project: Project) {
         for (build in syncedBuilds(project)) {
             val root = directory(build.root) ?: continue
             val file = settingsFileIn(root) ?: continue
+            // Another linked project has been synced, not this one. What its script said at its own sync still counts.
+            if (build.isStale || build.isOlderThan(file)) continue
             scriptsAtSync[root.realPath] = ScriptAtSync(file.name, textOf(file))
         }
     }
 
     /** A build, and what is known about it. */
-    private inner class Source(val root: VirtualFile, val main: VirtualFile, val prefix: String) {
-        val synced: SyncedBuild? = syncedBuilds(project).firstOrNull { directory(it.root)?.realPath == root.realPath }
+    private inner class Source(val root: VirtualFile, val main: VirtualFile) {
+        /** From its own linked project if it can be, as another one may include the same build. */
+        val synced: SyncedBuild? = syncedBuilds(project).filter { directory(it.root)?.realPath == root.realPath }
+            .let { all -> all.firstOrNull { directory(it.mainRoot)?.realPath == main.realPath } ?: all.firstOrNull() }
         val settingsFile: VirtualFile? = settingsFileIn(root)
         val settings: SettingsScript? = settingsFile?.let(PsiManager.getInstance(project)::findFile)?.let(::settingsScript)
 
+        /** What the script said at the last sync, if it has changed since. */
+        val before: SettingsScript? = scriptBeforeEdit()
+
         /** Module paths, and folders of included builds, that the script had at the last sync and has no longer. */
-        val removed: Set<String> = removedSinceSync()
+        val removed: Set<String> = before?.let { declaredBy(it) - (settings?.let(::declaredBy) ?: emptySet()) }.orEmpty()
 
         val includedBuilds: List<VirtualFile> = settings?.let(::includedBuildsOf).orEmpty().mapNotNull { folder(it) }
 
@@ -85,25 +92,39 @@ internal class GradleModel(private val project: Project) {
 
         fun includedBuildsOf(script: SettingsScript): List<String> = script.includedBuilds.map(::resolve)
 
-        private fun removedSinceSync(): Set<String> {
+        private fun declaredBy(script: SettingsScript): Set<String> = script.paths + includedBuildsOf(script)
+
+        private fun scriptBeforeEdit(): SettingsScript? {
             val file = settingsFile
-            if (synced == null || file == null) return emptySet()
+            if (synced == null || file == null) return null
             if (!synced.isOlderThan(file)) {
                 scriptsAtSync[root.realPath] = ScriptAtSync(file.name, textOf(file))
-                return emptySet()
+                return null
             }
-            val before = scriptsAtSync.computeIfAbsent(root.realPath) { ScriptAtSync(file.name, textOf(file)) }.read(project)
-            return before.paths + includedBuildsOf(before) - settings?.paths.orEmpty() - settings?.let(::includedBuildsOf).orEmpty().toSet()
+            return scriptsAtSync.computeIfAbsent(root.realPath) { ScriptAtSync(file.name, textOf(file)) }.read(project)
+        }
+
+        /** Where [script] puts the project at [path]. */
+        private fun directoryIn(script: SettingsScript, path: String): String =
+            resolve(script.projectDirs[path] ?: path.removePrefix(":").replace(':', '/'))
+
+        /** Whether the script has given [path] another folder since the sync. */
+        private fun isMoved(script: SettingsScript, path: String): Boolean {
+            if (path in script.projectDirs && script.projectDirs[path] == null) return false
+            return before != null && directoryIn(script, path) != directoryIn(before, path)
         }
 
         private fun findModules(): Map<String, VirtualFile> {
             val found = LinkedHashMap<String, VirtualFile>()
             for ((path, dir) in synced?.projects.orEmpty()) if (path !in removed) folder(dir)?.let { found[path] = it }
+            for (path in settings?.paths.orEmpty()) {
+                if (path in found && isMoved(settings!!, path)) folder(directoryIn(settings, path))?.let { found[path] = it }
+            }
             found[":"] = root
             val taken = if (synced == null) emptySet() else found.values.mapTo(HashSet()) { it.realPath }
             for (path in settings?.paths.orEmpty()) {
                 if (path in found) continue
-                val dir = folder(resolve(settings?.projectDirs?.get(path) ?: path.removePrefix(":").replace(':', '/'))) ?: continue
+                val dir = folder(directoryIn(settings!!, path)) ?: continue
                 // The script can rename a project, and then the sync knows better than the `include`.
                 if (dir.realPath !in taken) found[path] = dir
             }
@@ -115,30 +136,38 @@ internal class GradleModel(private val project: Project) {
     private fun sourcesOf(main: VirtualFile): List<Source> {
         val found = LinkedHashMap<String, Source>()
         val removed = HashSet<String>()
-        fun visit(root: VirtualFile, prefix: String) {
+        fun visit(root: VirtualFile) {
             ProgressManager.checkCanceled()
             if (root.realPath in found) return
-            val source = Source(root, main, prefix)
+            val source = Source(root, main)
             found[root.realPath] = source
             removed += source.removed
-            for (included in source.includedBuilds) visit(included, ":" + included.name)
-            root.findChild("buildSrc")?.takeIf(::isBuildSrc)?.let { visit(it, "$prefix:buildSrc") }
+            for (included in source.includedBuilds) visit(included)
+            root.findChild("buildSrc")?.takeIf(::isBuildSrc)?.let(::visit)
         }
-        visit(main, "")
+        visit(main)
         for (build in syncedBuilds(project)) {
             if (directory(build.mainRoot)?.realPath != main.realPath || build.root in removed) continue
-            found.getValue(main.realPath).folder(build.root)?.let { visit(it, build.prefix) }
+            found.getValue(main.realPath).folder(build.root)?.let(::visit)
         }
         // The same order whether or not there has been a sync.
         return found.values.sortedWith(compareBy<Source> { it.root != main }.thenBy(naturally) { FileUtil.getRelativePath(main.path, it.root.path, '/') ?: it.root.path })
+    }
+
+    /** What Gradle puts before the paths of [source]: the name of its folder, after the build whose folder that is in. */
+    private fun prefixOf(source: Source, sources: Collection<Source>): String {
+        if (source.root == source.main) return ""
+        source.synced?.takeIf { directory(it.mainRoot)?.realPath == source.main.realPath }?.let { return it.prefix }
+        val container = sources.filter { it.main == source.main && source.root.realPath.startsWith(it.root.realPath + "/") }
+            .maxByOrNull { it.root.realPath.length }
+        return container?.let { prefixOf(it, sources) }.orEmpty() + ":" + source.root.name
     }
 
     /** Gradle takes no notice of an empty one. */
     private fun isBuildSrc(dir: VirtualFile): Boolean =
         dir.isDirectory && (settingsFileIn(dir) != null || defaultScriptIn(dir) != null || dir.findChild("src") != null)
 
-    private fun build(source: Source, known: Set<String>): GradleBuild {
-        val prefix = source.synced?.prefix ?: source.prefix
+    private fun build(source: Source, prefix: String, known: Set<String>): GradleBuild {
         val modules = HashMap(source.modules)
         if (source.synced == null && source.settings?.hidesIncludes == true) {
             // Until Gradle can say what the script includes, a folder with a build script is the best guess.
@@ -168,12 +197,12 @@ internal class GradleModel(private val project: Project) {
         // Gradle looks no further if the script gives it a name.
         settings?.buildFileNames?.get(path)?.let { name -> return dir.findFileByRelativePath(name)?.takeUnless { it.isDirectory } }
         defaultScriptIn(dir)?.let { return it }
-        if (settings?.computesBuildFileNames != true) return null
-        // The names are worked out in code. They usually have the name of the project or of its folder in them.
+        if (settings == null || !settings.computesBuildFileNames && !settings.appliesScripts) return null
+        // The names are worked out in code, or in another script. They usually have the name of the project or of its folder in them.
         val scripts = dir.children.filter { !it.isDirectory && isGradleScript(it.name) && it.name !in SETTINGS_FILE_NAMES }
         return listOf(path.substringAfterLast(':'), dir.name)
             .firstNotNullOfOrNull { name -> scripts.firstOrNull { it.name == "$name.gradle" || it.name == "$name.gradle.kts" } }
-            ?: scripts.singleOrNull()
+            ?: scripts.singleOrNull()?.takeIf { settings.computesBuildFileNames }
     }
 
     private fun directory(path: String): VirtualFile? =

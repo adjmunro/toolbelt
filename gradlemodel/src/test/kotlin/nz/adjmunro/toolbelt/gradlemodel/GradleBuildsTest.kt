@@ -8,7 +8,7 @@ import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
 class GradleBuildsTest : LinkedGradleTestCase() {
     private fun builds(): List<GradleBuild> = inBackground { readAction { gradleBuilds(project) } }
 
-    private fun paths(): List<String> = builds().flatMap { it.modules }.map { it.path } - ":"
+    private fun paths(): List<String> = builds().flatMap { it.modules }.map { it.path }.filter { it != ":" }
 
     private fun scriptOf(path: String): String? = builds().flatMap { it.modules }.first { it.path == path }.script?.path?.removePrefix("$rootPath/")
 
@@ -42,6 +42,66 @@ class GradleBuildsTest : LinkedGradleTestCase() {
         write("two/settings.gradle", "includeBuild '../one'")
         link("$rootPath/two", "$rootPath/one")
         assertEquals(listOf("one" to "one", "logic" to "one", "two" to "two"), builds().map { it.root.name to it.main.name })
+    }
+
+    fun `test an included build inside another has the other's identity path before its own`() {
+        write("settings.gradle.kts", "includeBuild(\"logic\")")
+        write("logic/settings.gradle.kts", "includeBuild(\"inner\")\nincludeBuild(\"../outside\")")
+        write("logic/inner/settings.gradle.kts")
+        write("outside/settings.gradle.kts")
+        assertEquals(listOf(":", ":logic", ":logic:inner", ":outside"), builds().map { it.identityPath })
+    }
+
+    fun `test a linked project that another includes keeps its own paths`() {
+        write("one/settings.gradle", "include ':app'")
+        write("one/app/build.gradle")
+        write("two/settings.gradle", "includeBuild '../one'")
+        link("$rootPath/two", "$rootPath/one")
+        sync(SyncedModule(":", ""), SyncedModule(":", "../one", identity = ":one"), SyncedModule(":app", "../one/app", identity = ":one:app"), root = "$rootPath/two")
+        sync(SyncedModule(":", ""), SyncedModule(":app", "app"), root = "$rootPath/one")
+        assertEquals(listOf(":", ":app"), builds().first { it.root.name == "one" }.modules.map { it.identityPath })
+    }
+
+    fun `test a sync of one linked project doesn't bring back what was removed from another`() {
+        write("a/settings.gradle.kts", "include(\":one\")")
+        write("a/one/build.gradle.kts")
+        write("b/settings.gradle.kts", "include(\":keep\", \":gone\")")
+        write("b/keep/build.gradle.kts")
+        write("b/gone/build.gradle.kts")
+        link("$rootPath/a", "$rootPath/b")
+        sync(SyncedModule(":", ""), SyncedModule(":one", "one"), root = "$rootPath/a")
+        sync(SyncedModule(":", ""), SyncedModule(":keep", "keep"), SyncedModule(":gone", "gone"), root = "$rootPath/b")
+        save("b/settings.gradle.kts", "include(\":keep\")")
+        assertEquals(listOf(":one", ":keep"), paths())
+
+        sync(SyncedModule(":", ""), SyncedModule(":one", "one"), root = "$rootPath/a")
+        assertEquals(listOf(":one", ":keep"), paths())
+    }
+
+    fun `test a module that has moved since the sync, with its old build folder left behind`() {
+        write("settings.gradle.kts", "include(\":c\", \":d\")\nproject(\":d\").projectDir = file(\"libs/d\")")
+        write("c/build.gradle.kts")
+        write("c/build/out.txt")
+        write("libs/d/build.gradle.kts")
+        // A plugin has put this one where the script doesn't say.
+        write("elsewhere/build.gradle.kts")
+        sync(SyncedModule(":", ""), SyncedModule(":c", "c"), SyncedModule(":d", "elsewhere"))
+
+        delete("c/build.gradle.kts")
+        write("libs/c/build.gradle.kts")
+        save("settings.gradle.kts", "include(\":c\", \":d\")\nproject(\":d\").projectDir = file(\"libs/d\")\nproject(\":c\").projectDir = file(\"libs/c\")")
+        assertEquals("libs/c/build.gradle.kts", scriptOf(":c"))
+        assertEquals("the script says nothing new about it", "elsewhere/build.gradle.kts", scriptOf(":d"))
+    }
+
+    fun `test a script that an applied settings script may have named`() {
+        write("settings.gradle", "apply from: 'gradle/modules.gradle'")
+        write("gradle/modules.gradle", "include ':odd', ':none'\nproject(':odd').buildFileName = 'odd.gradle'")
+        write("odd/odd.gradle")
+        write("none/helpers.gradle")
+        sync(SyncedModule(":", ""), SyncedModule(":odd", "odd"), SyncedModule(":none", "none"))
+        assertEquals("odd/odd.gradle", scriptOf(":odd"))
+        assertNull(scriptOf(":none"))
     }
 
     fun `test a failed sync keeps what the last good one said`() {

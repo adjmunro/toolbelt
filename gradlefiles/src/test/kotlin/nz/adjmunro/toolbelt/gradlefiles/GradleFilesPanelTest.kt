@@ -215,6 +215,19 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         waitFor("the moved one") { ":m7:build-files" in labels() }
     }
 
+    fun `test a branch switch, with the delay that users get`() {
+        runWriteAction {
+            for (n in 31..40) file("m$n/build.gradle.kts").setBinaryContent("// $n".toByteArray())
+            for (n in 1..20) file("m$n").delete(this)
+        }
+        save("settings.gradle.kts", modules(21..40))
+        waitFor("the new list") { ":m40" in labels() && ":m1" !in labels() }
+        settle()
+        assertEquals((21..40).map { ":m$it" }, labels().filter { it.startsWith(":m") })
+        // One, unless this machine is so slow that the changes are far apart.
+        assertTrue("$updates updates", updates <= 2)
+    }
+
     fun `test changes that come close together are one update`() {
         panel.updateDelay = 1.seconds
         for (n in 1..5) {

@@ -37,10 +37,10 @@ private class GradleFilesReader(private val project: Project) {
         fun claim(files: List<GradleFile>) = files.filter { claimed.add(it.file.realPath) }
         // Each round in full before the next, so that a file goes to the build that has the best claim to it.
         for (listed in builds.values) listed.files += claim(wholeBuildFiles(listed.build))
+        // Two modules can have the same folder through a symlink, and are still two modules. Without one, the first has it.
+        val ofModules = HashSet<VirtualFile>()
         for (listed in builds.values) {
-            // Two modules can have the same folder through a symlink, and are still two modules.
-            val modules = modules(listed.build).filter { it.file.realPath !in claimed }.distinctBy { it.file }
-            listed.files += modules
+            listed.files += modules(listed.build).filter { it.file.realPath !in claimed && ofModules.add(it.file) }
         }
         for (listed in builds.values) listed.files.mapTo(claimed) { it.file.realPath }
         for (listed in builds.values) listed.files += claim(precompiledPlugins(listed.build))
