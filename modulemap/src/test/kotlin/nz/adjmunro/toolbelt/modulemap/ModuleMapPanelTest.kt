@@ -16,7 +16,6 @@ import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
-import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManagerImpl
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
@@ -273,16 +272,10 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         waitFor("the arrow") { ":app" to ":lone" in arrows() }
     }
 
-    fun `test what the IDE kept of the last sync, which it reads after the project is open`() {
-        syncWithPlugin(isNew = false)
-        ExternalProjectsManagerImpl.getInstance(project).init()
-        waitFor("the arrow") { ":app" to ":lone" in arrows() }
-    }
-
     /** A sync that finds a dependency no script has. */
-    private fun syncWithPlugin(isNew: Boolean = true) = sync(
+    private fun syncWithPlugin() = sync(
         SyncedModule(":", ""), synced(":app", ":lone"), synced(":feature:login"), synced(":feature:search"), synced(":core:net"),
-        synced(":core:model"), synced(":core:fakes"), synced(":lone"), isNew = isNew,
+        synced(":core:model"), synced(":core:fakes"), synced(":lone"),
     )
 
     fun `test a module that goes away takes the selection with it`() {

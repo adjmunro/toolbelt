@@ -1,7 +1,10 @@
 package nz.adjmunro.toolbelt.gradlemodel
 
+import com.intellij.openapi.externalSystem.service.project.manage.ExternalProjectsManager
+import com.intellij.openapi.util.Disposer
 import com.intellij.testFramework.LoggedErrorProcessor
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.replaceService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +30,33 @@ class GradleChangesTest : LinkedGradleTestCase() {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { GradleChanges.getInstance(project).changes.collect { heard.incrementAndGet() } }
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
         heard.set(0)
+    }
+
+    /** Runs what waits for the IDE to have read what it keeps of the last sync. A test project is past that from the start. */
+    private fun afterOpening(action: () -> Unit) {
+        val waiting = ArrayList<Runnable>()
+        val real = ExternalProjectsManager.getInstance(project)
+        val opening = Disposer.newDisposable(testRootDisposable)
+        project.replaceService(ExternalProjectsManager::class.java, object : ExternalProjectsManager by real {
+            override fun runWhenInitialized(runnable: Runnable) {
+                waiting += runnable
+            }
+        }, opening)
+        GradleChanges.getInstance(project)
+        Disposer.dispose(opening)
+        listen()
+        action()
+        waiting.forEach(Runnable::run)
+    }
+
+    fun `test what the IDE kept of the last sync, which it reads once the project is open`() {
+        afterOpening { sync(SyncedModule(":", ""), isNew = false) }
+        assertEquals(1, heard.get())
+    }
+
+    fun `test an IDE that kept nothing has no news`() {
+        afterOpening { }
+        assertEquals(0, heard.get())
     }
 
     fun `test a sync, whether it works or not`() {

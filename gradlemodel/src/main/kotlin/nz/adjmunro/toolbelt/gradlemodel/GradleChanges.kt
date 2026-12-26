@@ -5,7 +5,7 @@ import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.components.serviceIfCreated
-import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.event.DocumentEvent
@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.jetbrains.plugins.gradle.settings.GradleSettings
+import java.util.concurrent.CancellationException
 
 /**
  * Says when what this module knows about the project may have changed. Whoever listens hears it once at the start, and
@@ -80,7 +81,8 @@ class GradleChanges(private val project: Project) : Disposable {
             }
         }, this)
         // What the IDE kept of the last sync is only read once the project is open, and no one says so.
-        ExternalProjectsManager.getInstance(project).runWhenInitialized(::changed)
+        val stamp = syncTracker(project).modificationCount
+        ExternalProjectsManager.getInstance(project).runWhenInitialized { if (syncTracker(project).modificationCount != stamp) changed() }
     }
 
     private fun changed() {
@@ -141,7 +143,8 @@ internal fun tellAfter(project: Project, action: () -> Unit) {
     try {
         action()
     } catch (e: Throwable) {
-        if (Logger.shouldRethrow(e)) throw e
+        // How the IDE stops something, which is no fault.
+        if (e is ControlFlowException || e is CancellationException) throw e
         logger<GradleChanges>().error("Can't keep what the scripts said at this sync", e)
     } finally {
         GradleChanges.changed(project)
