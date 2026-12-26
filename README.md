@@ -1,6 +1,6 @@
 # Toolbelt
 
-One plugin for Android Studio that replaces ten others with only the features I use, and adds two of its own: zen mode and palettes. All of its code is in this repo.
+One plugin for Android Studio that replaces ten others with only the features I use, and adds three of its own: zen mode, palettes and a list of Gradle files. All of its code is in this repo.
 
 It is built for Android Studio 2026.2.3 (build 262).
 
@@ -67,6 +67,7 @@ Each feature is a module with a page of its own, which has pictures, settings, l
 | [Checked exceptions](exceptions/README.md) | Warns about checked exceptions that Kotlin code neither catches nor declares, with fixes | ⌥⏎ on the warning |
 | [Bongo cat](bongocat/README.md) | Taps along as you type | |
 | [Zen mode](zen/README.md) | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
+| [Gradle files](gradlefiles/README.md) | Every build script in one list, labelled with its module | View, Tool Windows, Gradle Files |
 | [Palettes](palette/README.md) | Separate windows that hold several tool windows, with tabs | Window, Palettes, or right-click a tool window's header |
 
 ## What goes over the network
@@ -85,7 +86,7 @@ Two things only happen when you click:
 
 ## Work on it
 
-Each feature is a module that depends only on [`core`](core/README.md). To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
+Each feature is a module that depends only on [`core`](core/README.md), and on [`gradlemodel`](gradlemodel/README.md) if it needs to know the Gradle modules. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
 
 - [docs/FEATURES.md](docs/FEATURES.md) lists every feature that was asked for, and what is left for later.
 - [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.

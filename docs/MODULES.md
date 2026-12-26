@@ -36,6 +36,8 @@ Child settings page, in `toolbelt-<module>.xml`:
 
 Another bundled plugin needs `bundledPlugins("Git4Idea")` in the module's `build.gradle.kts` and `<depends>Git4Idea</depends>` in its XML.
 
+A module that calls `gradleBuilds` puts `gradlemodel` in its test IDE too, as `gradlefiles/build.gradle.kts` does.
+
 Tests that need types use `JvmProjectDescriptor` from `core`, and `runInDispatchThread() = false` because the Analysis API refuses the EDT. `mismatch/src/test/kotlin/nz/adjmunro/toolbelt/mismatch/AnalysisApiTest.kt` is a working example.
 
 ## Seeing it work
@@ -47,6 +49,7 @@ tools/offscreen/run.sh <project folder> <file to open> <seconds> -Dtestscript.fi
 ```
 
 - The project must be a throwaway one, never one of Adam's.
+- Don't pass a `build.gradle.kts` as the file to open. The IDE takes it for a project and stops at a question.
 - Take pictures with `%takeScreenshot` in an IDE script, or `Component.paint` from a driver plugin that you don't commit.
 - Post Java mouse and key events into the event queue. Never create input at the macOS level.
 - It can't show anything macOS draws itself: title bars, the menu bar, native window drags, full screen. Leave those for Adam and say so.

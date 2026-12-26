@@ -28,7 +28,7 @@ One Gradle repo, one module per feature, built into one plugin.
 | `exceptions` | Csense checked exceptions | 8.1 to 8.4 |
 | `zen` | | 11.1, 11.2 |
 | `palette` | | 12.1 to 12.4 |
-| `gradlefiles` | | 13 |
+| `gradlefiles` | | 13.1, 13.2 |
 | `gradlemodel` | | shared, not a feature: which Gradle builds and modules there are |
 
 Rules that keep modules independent:

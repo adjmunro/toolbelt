@@ -20,9 +20,9 @@ There is nothing to set up, and there are no options or actions. The check is an
 
 ## How it works
 
-The list of modules comes from two places. [`GradleBuilds`](src/main/kotlin/nz/adjmunro/toolbelt/projectpaths/GradleBuilds.kt) reads the model that the last Gradle sync left in the IDE. [`SettingsScript`](src/main/kotlin/nz/adjmunro/toolbelt/projectpaths/SettingsScript.kt) reads the `include` calls in the settings script without running it. So completion works before the first sync, and a module you have just included is known at once.
+The list of modules comes from [`gradlemodel`](../gradlemodel/README.md), which reads the last Gradle sync and the `include` calls in the settings script, without running anything. So completion works before the first sync, and a module you have just included is known at once.
 
-[`PathLiteral`](src/main/kotlin/nz/adjmunro/toolbelt/projectpaths/PathLiteral.kt) decides whether a string is really a Gradle path, since other code can have a function called `project` too. [`ScriptContext`](src/main/kotlin/nz/adjmunro/toolbelt/projectpaths/ScriptContext.kt) finds the build the script belongs to, which matters for included builds and convention plugins.
+[`PathLiteral`](../gradlemodel/src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/script/PathLiteral.kt) decides whether a string is really a Gradle path, since other code can have a function called `project` too. [`ScriptContext`](src/main/kotlin/nz/adjmunro/toolbelt/projectpaths/ScriptContext.kt) finds the build the script belongs to, which matters for included builds and convention plugins.
 
 ## Limits
 

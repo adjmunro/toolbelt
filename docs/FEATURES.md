@@ -132,12 +132,20 @@ Asked for on 2026-12-25.
 | 12.3 | More than one palette | Done |
 | 12.4 | Join floating windows and split them apart with the mouse | Done |
 
-## Next
+## 13. Gradle files
 
-Asked for on 2026-12-25, to come after 11 and 12. [DESIGN.md](DESIGN.md#next-ideas) has the details so far.
+Asked for on 2026-12-25.
 
 | | Feature | |
 |---|---|---|
-| 13 | A file browser for only the Gradle files and `libs.versions.toml`, each labelled with its module | Later |
+| 13.1 | A list of only the Gradle files and `libs.versions.toml` | Done |
+| 13.2 | Each build script labelled with its module, and the root one with the project's name | Done |
+
+## Next
+
+Asked for on 2026-12-25. [DESIGN.md](DESIGN.md#next-ideas) has the details so far.
+
+| | Feature | |
+|---|---|---|
 | 14 | A map of the Gradle modules and how they depend on each other. Click one to open its build file | Later |
 | 15 | A map of everything a class or function connects to, from network and storage up to the UI. Move from node to node, and open the exact line | Later |
