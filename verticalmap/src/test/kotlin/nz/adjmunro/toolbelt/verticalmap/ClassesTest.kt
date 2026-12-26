@@ -1,0 +1,349 @@
+package nz.adjmunro.toolbelt.verticalmap
+
+/** Rules 9 and 10: which class a call leads to, with base classes, interfaces and dependency injection in between. */
+class ClassesTest : VerticalMapTestCase() {
+    fun `test rule 9 - state in a base class, written through its helper`() = check(
+        """
+        // file: app/base/StateViewModel.kt
+        abstract class StateViewModel<S>(initial: S) : ViewModel() {
+            private val _state = MutableStateFlow(initial)
+            val state = _state.asStateFlow()
+            protected fun setState(reduce: S.() -> S) { _state.update { it.reduce() } }
+        }
+        // file: app/Shelves.kt
+        import app.base.StateViewModel
+
+        @Dao interface ShelfDao { @Query("SELECT 1") suspend fun getAll(): Int }
+        @Dao interface RoomDao { @Query("SELECT 1") suspend fun getAll(): Int }
+        class ShelfViewModel(private val dao: ShelfDao) : StateViewModel<Int>(0) {
+            suspend fun load() { val shelves = dao.getAll(); setState { shelves } }
+        }
+        class RoomViewModel(private val dao: RoomDao) : StateViewModel<Int>(0) {
+            suspend fun load() { val rooms = dao.getAll(); setState { rooms } }
+        }
+        class ShelfFragment(private val viewModel: ShelfViewModel) : Fragment() { fun <caret>show() { println(viewModel.state.value) } }
+        class RoomFragment(private val viewModel: RoomViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+        """,
+        """
+        start: app.ShelfFragment.show
+
+        boxes
+        ui      app.ShelfFragment : show
+        vm      app.ShelfViewModel : _state, load, setState, state
+        end     app.ShelfDao : getAll
+
+        arrows
+        app.ShelfFragment -> app.ShelfViewModel
+        app.ShelfViewModel -> app.ShelfDao
+        """,
+    )
+
+    fun `test rule 9 - up through a base class leads to one subclass and not to the others`() = check(
+        """
+        // file: app/base/StateViewModel.kt
+        abstract class StateViewModel<S>(initial: S) : ViewModel() {
+            private val _state = MutableStateFlow(initial)
+            val state = _state.asStateFlow()
+            protected fun setState(reduce: S.() -> S) { _state.update { it.reduce() } }
+        }
+        // file: app/Shelves.kt
+        import app.base.StateViewModel
+
+        @Dao interface ShelfDao { @Query("SELECT 1") suspend fun <caret>getAll(): Int }
+        class ShelfViewModel(private val dao: ShelfDao) : StateViewModel<Int>(0) {
+            suspend fun load() { val shelves = dao.getAll(); setState { shelves } }
+        }
+        class RoomViewModel : StateViewModel<Int>(0) { fun load() { setState { 1 } } }
+        class ShelfFragment(private val viewModel: ShelfViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+        class RoomFragment(private val viewModel: RoomViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+        """,
+        """
+        start: app.ShelfDao.getAll
+
+        boxes
+        ui      app.ShelfFragment : show
+        vm      app.ShelfViewModel : _state, load, setState, state
+        end     app.ShelfDao : getAll
+
+        arrows
+        app.ShelfFragment -> app.ShelfViewModel
+        app.ShelfViewModel -> app.ShelfDao
+        """,
+    )
+
+    fun `test rule 9 - the chores of a base class are not on the map of each screen`() = check(
+        """
+        // file: app/Base.kt
+        @Dao interface VisitDao { @Insert fun insert(visit: Int) }
+        @Dao interface BookDao { @Query("SELECT 1") fun getAll(): Int }
+        abstract class BaseFragment : Fragment() {
+            lateinit var visits: VisitDao
+            override fun onViewCreated(view: android.view.View) { visits.insert(1); render() }
+            abstract fun render()
+        }
+        class <caret>BookFragment(private val books: BookDao) : BaseFragment() {
+            override fun onViewCreated(view: android.view.View) { super.onViewCreated(view) }
+            override fun render() { books.getAll() }
+        }
+        """,
+        """
+        start: app.BookFragment
+
+        boxes
+        ui      app.BookFragment : onViewCreated, render
+        end     app.BookDao : getAll
+
+        arrows
+        app.BookFragment -> app.BookDao
+        """,
+    )
+
+    fun `test rule 9 - an Android ViewModel that hands its work to a shared one`() = check(
+        """
+        // file: shared/Shared.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun <caret>getAll(): Flow<Int> }
+        interface SharedViewModel<S> { val state: StateFlow<S> }
+        class BooksSharedViewModel(private val dao: BookDao, private val scope: CoroutineScope) : SharedViewModel<Int> {
+            private val _state = MutableStateFlow(0)
+            override val state: StateFlow<Int> = _state
+            init { scope.launch { dao.getAll().collect { _state.value = it } } }
+        }
+        class MembersSharedViewModel : SharedViewModel<Int> { override val state: StateFlow<Int> = MutableStateFlow(0) }
+        // file: app/Android.kt
+        import shared.*
+
+        abstract class HostViewModel<S, T : SharedViewModel<S>>(protected val shared: T) : ViewModel() {
+            val state: StateFlow<S> = shared.state
+        }
+        class BooksViewModel(shared: BooksSharedViewModel) : HostViewModel<Int, BooksSharedViewModel>(shared)
+        class MembersViewModel(shared: MembersSharedViewModel) : HostViewModel<Int, MembersSharedViewModel>(shared)
+        class BooksFragment(private val viewModel: BooksViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+        class MembersFragment(private val viewModel: MembersViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+        """,
+        """
+        start: shared.BookDao.getAll
+
+        boxes
+        ui      app.BooksFragment : show
+        vm      app.BooksViewModel : state
+        vm      shared.BooksSharedViewModel : _state, state
+        end     shared.BookDao : getAll
+
+        arrows
+        app.BooksFragment -> app.BooksViewModel
+        app.BooksViewModel -> shared.BooksSharedViewModel
+        shared.BooksSharedViewModel -> shared.BookDao
+        """,
+    )
+
+    private val repositories = """
+        // file: app/Books.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun getAll(): Flow<Int>; @Query("SELECT 2") fun count(): Int }
+        @Dao interface LogDao { @Insert fun insert(line: String) }
+        interface BookRepository { fun getBooks(): Flow<Int>; fun count(): Int }
+        class OfflineBooks(private val dao: BookDao) : BookRepository {
+            override fun getBooks() = dao.getAll()
+            override fun count() = dao.count()
+        }
+        class LoggedBooks(private val books: BookRepository, private val log: LogDao) : BookRepository by books {
+            override fun getBooks(): Flow<Int> { log.insert("read"); return books.getBooks() }
+        }
+        class DemoBooks(private val log: LogDao) : BookRepository {
+            override fun getBooks(): Flow<Int> { log.insert("demo"); return flowOf(1) }
+            override fun count(): Int { log.insert("demo"); return 1 }
+        }
+    """
+
+    fun `test rule 10 - an interface leads to the class that DI provides`() = check(
+        """
+        $repositories
+        @dagger.Module object DataModule { @dagger.Provides fun books(dao: BookDao): BookRepository = OfflineBooks(dao) }
+        class BookCounter(private val books: BookRepository) { fun <caret>count() = books.count() }
+        """,
+        """
+        start: app.BookCounter.count
+
+        boxes
+        middle  app.BookCounter : count
+        middle  app.OfflineBooks (app.BookRepository) : count
+        end     app.BookDao : count
+
+        arrows
+        app.BookCounter -> app.OfflineBooks
+        app.OfflineBooks -> app.BookDao
+
+        labels
+        app.OfflineBooks : app.DataModule.books
+        """,
+    )
+
+    private val wrapped = """
+        $repositories
+        @dagger.Module object DataModule {
+            @dagger.Provides fun books(dao: BookDao, log: LogDao): BookRepository = LoggedBooks(OfflineBooks(dao), log)
+        }
+        class BookViewModel(private val books: BookRepository) : ViewModel() {
+            val all = books.getBooks()
+            val count get() = books.count()
+        }
+    """
+
+    fun `test rule 10 - callers lead to the wrapper, and only that leads to the inner one`() = check(
+        """
+        $wrapped
+        class BookFragment(private val viewModel: BookViewModel) : Fragment() { fun <caret>show() { println(viewModel.all) } }
+        """,
+        """
+        start: app.BookFragment.show
+
+        boxes
+        ui      app.BookFragment : show
+        vm      app.BookViewModel : all
+        middle  app.LoggedBooks (app.BookRepository) : getBooks
+        middle  app.OfflineBooks (app.BookRepository) : getBooks
+        end     app.BookDao : getAll
+        end     app.LogDao : insert
+
+        arrows
+        app.BookFragment -> app.BookViewModel
+        app.BookViewModel -> app.LoggedBooks
+        app.LoggedBooks -> app.LogDao
+        app.LoggedBooks -> app.OfflineBooks
+        app.OfflineBooks -> app.BookDao
+
+        labels
+        app.LoggedBooks : app.DataModule.books
+        app.OfflineBooks : app.DataModule.books
+        """,
+    )
+
+    fun `test rule 10 - what the wrapper does not override goes straight to the inner one`() = check(
+        """
+        $wrapped
+        class BookFragment(private val viewModel: BookViewModel) : Fragment() { fun show() { println(viewModel.count) } }
+        """.replace("fun count(): Int }", "fun <caret>count(): Int }"),
+        """
+        start: app.BookDao.count
+
+        boxes
+        ui      app.BookFragment : show
+        vm      app.BookViewModel : count
+        middle  app.OfflineBooks (app.BookRepository) : count
+        end     app.BookDao : count
+
+        arrows
+        app.BookFragment -> app.BookViewModel
+        app.BookViewModel -> app.OfflineBooks
+        app.OfflineBooks -> app.BookDao
+
+        labels
+        app.OfflineBooks : app.DataModule.books
+        """,
+    )
+
+    fun `test rule 10 - a qualifier says which of two is meant`() = check(
+        """
+        $repositories
+        @dagger.Module interface DataModule {
+            @dagger.Binds @Named("offline") fun offline(books: OfflineBooks): BookRepository
+            @dagger.Binds @Named("demo") fun demo(books: DemoBooks): BookRepository
+        }
+        class BookCounter(@param:Named("offline") private val books: BookRepository) { fun <caret>count() = books.count() }
+        """,
+        """
+        start: app.BookCounter.count
+
+        boxes
+        middle  app.BookCounter : count
+        middle  app.OfflineBooks (app.BookRepository) : count
+        end     app.BookDao : count
+
+        arrows
+        app.BookCounter -> app.OfflineBooks
+        app.OfflineBooks -> app.BookDao
+
+        labels
+        app.OfflineBooks : app.DataModule.offline
+        """,
+    )
+
+    fun `test rule 10 - without DI, all implementations up to three`() = check(
+        """
+        // file: app/Notices.kt
+        interface MailApi { @POST("mail") fun send() }
+        interface TextApi { @POST("text") fun send() }
+        interface Notice { fun send() }
+        class MailNotice(private val api: MailApi) : Notice { override fun send() = api.send() }
+        class TextNotice(private val api: TextApi) : Notice { override fun send() = api.send() }
+        class NoNotice : Notice { override fun send() = Unit }
+        class Reminder(private val notice: Notice) { fun <caret>remind() = notice.send() }
+        """,
+        """
+        start: app.Reminder.remind
+
+        boxes
+        middle  app.MailNotice (app.Notice) : send
+        middle  app.Reminder : remind
+        middle  app.TextNotice (app.Notice) : send
+        end     app.MailApi : send
+        end     app.TextApi : send
+
+        arrows
+        app.MailNotice -> app.MailApi
+        app.Reminder -> app.MailNotice
+        app.Reminder -> app.TextNotice
+        app.TextNotice -> app.TextApi
+        """,
+    )
+
+    private val syncables = """
+        // file: app/Sync.kt
+        interface CatalogueApi { @GET("a") suspend fun books(): Int; @GET("b") suspend fun films(): Int; @GET("c") suspend fun maps(): Int; @GET("d") suspend fun games(): Int }
+        interface Syncable { suspend fun syncWith(): Int }
+        class Books(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.books() }
+        class Films(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.films() }
+        class Maps(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.maps() }
+        class Games(private val api: CatalogueApi) : Syncable { override suspend fun syncWith() = api.games() }
+        interface Synchronizer { suspend fun Syncable.sync() = this@sync.syncWith() }
+        class BookWorker(private val books: Books) : CoroutineWorker(), Synchronizer {
+            override suspend fun doWork(): Result { books.sync(); return Result() }
+        }
+        class FilmWorker(private val films: Films) : CoroutineWorker(), Synchronizer {
+            override suspend fun doWork(): Result { films.sync(); return Result() }
+        }
+        class EveryWorker(private val all: List<Syncable>) : CoroutineWorker() {
+            override suspend fun doWork(): Result { all.forEach { it.syncWith() }; return Result() }
+        }
+    """
+
+    fun `test rule 10 - with more than three, the call above shows which one is meant`() {
+        val caret = sample(syncables)
+        val text = String(caret.file.contentsToByteArray())
+        val boxes = """
+            boxes
+            ui      app.BookWorker : doWork, sync
+            middle  app.Books (app.Syncable) : syncWith
+            end     app.CatalogueApi : books
+
+            arrows
+            app.BookWorker -> app.Books
+            app.Books -> app.CatalogueApi
+        """.trimIndent()
+        assertEquals("start: app.BookWorker.doWork\n\n$boxes", map(Caret(caret.file, text.indexOf("doWork"))).trim())
+        // The third worker could mean any of them, so the box says that there may be more.
+        assertEquals("start: app.Books.syncWith\n\n$boxes\n\nnotes\napp.Books : Used through app.Syncable", map(Caret(caret.file, text.indexOf("syncWith() = api.books"))).trim())
+    }
+
+    fun `test rule 10 - with more than three and nothing to show which, the path stops and says so`() = check(
+        syncables.replace("class EveryWorker(private val all: List<Syncable>)", "class <caret>EveryWorker(private val all: List<Syncable>)"),
+        """
+        start: app.EveryWorker
+
+        boxes
+        ui      app.EveryWorker : doWork
+
+        notes
+        app.EveryWorker : Used through app.Syncable
+        """,
+    )
+}

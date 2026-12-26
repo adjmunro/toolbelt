@@ -1,6 +1,5 @@
 package androidx.activity
 
-import androidx.compose.runtime.Composable
 
 open class ComponentActivity : android.app.Activity()
 

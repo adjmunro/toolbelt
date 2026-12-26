@@ -35,9 +35,19 @@ tasks.named<WriteTestPluginXml>("writeTestPluginXml") {
 }
 
 tasks.test {
-    jvmArgumentProviders.add(SampleLibraries(files(standInsJar, kotlinLibraries.filter { "coroutines" in it.name })))
+    jvmArgumentProviders.add(
+        SampleLibraries(standInsJar.flatMap { it.archiveFile }, kotlinLibraries.filter { "coroutines" in it.name }, layout.buildDirectory.dir("sample-libraries")),
+    )
 }
 
-class SampleLibraries(@get:Classpath val jars: FileCollection) : CommandLineArgumentProvider {
-    override fun asArguments() = listOf("-Dtoolbelt.sample.libraries=${jars.asPath}")
+class SampleLibraries(
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) val standIns: Provider<RegularFile>,
+    @get:Classpath val coroutines: FileCollection,
+    @get:Internal val folder: Provider<Directory>,
+) : CommandLineArgumentProvider {
+    override fun asArguments() = listOf(
+        "-Dtoolbelt.sample.standIns=${standIns.get().asFile}",
+        "-Dtoolbelt.sample.coroutines=${coroutines.singleFile}",
+        "-Dtoolbelt.sample.folder=${folder.get().asFile}",
+    )
 }

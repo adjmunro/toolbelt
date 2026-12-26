@@ -10,4 +10,11 @@
         displayName="Vertical map"
         description="What a class or function connects to, from network and storage up to the UI, as text."/>
   </extensions>
+
+  <actions>
+    <action id="nz.adjmunro.toolbelt.verticalmap.CopyAsText" class="nz.adjmunro.toolbelt.verticalmap.CopyVerticalMapAction"
+        text="Copy Vertical Map as Text" description="Copy what the function or class at the caret connects to, from network and storage up to the UI">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+    </action>
+  </actions>
 </idea-plugin>

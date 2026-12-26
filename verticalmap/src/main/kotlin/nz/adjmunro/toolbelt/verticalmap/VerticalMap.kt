@@ -1,0 +1,62 @@
+package nz.adjmunro.toolbelt.verticalmap
+
+import com.intellij.psi.SmartPsiElementPointer
+import org.jetbrains.kotlin.psi.KtDeclaration
+
+/**
+ * What a class or function connects to, from network and storage up to the UI. It is a snapshot, and knows nothing of
+ * whatever shows it. Names are qualified, as two modules can have a class of the same name.
+ */
+data class VerticalMap(
+    /** What it was drawn for, as the user picked it. That can be an interface, which shares a box with its implementation. */
+    val start: String,
+    val boxes: List<MapBox>,
+    val arrows: List<MapArrow>,
+    /** The DTOs, entities and models that the functions on the map take and return. */
+    val data: List<CodeLink>,
+)
+
+/** Where a box goes, from left to right. */
+enum class Part { UI, VIEW_MODEL, MIDDLE, END }
+
+/** A class, or a function or property outside any class. */
+data class MapBox(
+    val name: String,
+    val part: Part,
+    /** Interfaces that share the box, because this is what callers get for them. */
+    val interfaces: List<String>,
+    /** Only those on the path. Empty for a box that is a function itself. */
+    val functions: List<MapFunction>,
+    /** The DI definitions that provide it. */
+    val labels: List<CodeLink>,
+    /** What opens it, if it is a screen. */
+    val openedBy: List<CodeLink>,
+    val notes: List<MapNote>,
+    /** More than one for an `expect` and its `actual`, and for functions of the same name. */
+    val code: List<CodePointer>,
+)
+
+/** A function or property. More than one pointer means overloads. */
+data class MapFunction(val name: String, val code: List<CodePointer>)
+
+/** From what calls to what is called, by the names of the boxes. */
+data class MapArrow(
+    val from: String,
+    val to: String,
+    /** Whether a rule joined the two. A solid one is in the code. */
+    val isDashed: Boolean,
+)
+
+/** Something to show by name that a click can open. */
+data class CodeLink(val name: String, val code: CodePointer)
+
+typealias CodePointer = SmartPsiElementPointer<out KtDeclaration>
+
+/** Why the map ends at a box that doesn't look like an end. */
+sealed interface MapNote {
+    /** There are too many implementations of [type] to follow all of them, and the code doesn't show which one it is. */
+    data class UsedThrough(val type: String) : MapNote
+
+    /** The search for what uses it ran out of time. */
+    data object MoreUses : MapNote
+}
