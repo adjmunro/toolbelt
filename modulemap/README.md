@@ -45,7 +45,7 @@ Open it with View, Tool Windows, Module Map, or its button at the bottom left. I
 
 [`MapCanvas`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/MapCanvas.kt) paints it. When there are more lines in sight than it can draw smoothly in time, they have rough edges while you move, and a smooth picture made in the background replaces them once you stop.
 
-[`ModuleMapPanel`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/ModuleMapPanel.kt) reads the modules again after a sync, an edit to a script, saved or not, and when files come or go. Reading and layout happen off the EDT, and nothing happens while the tool window is hidden.
+[`ModuleMapPanel`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/ModuleMapPanel.kt) reads the modules again after a sync, an edit to a script, saved or not, and when files come or go. Reading and layout happen off the EDT. While the tool window is hidden, all it does is remember what the scripts said at the last sync. Switched off, not even that.
 
 With 500 modules and nearly 4,000 dependencies, the layout takes less than 0.1 s. A read takes about 0.2 s once there has been a sync, and up to a second the first time.
 
