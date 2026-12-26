@@ -69,6 +69,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | main | Pushed up to `17938ca`, on Adam's word. Then the vertical map: a design in `docs/DESIGN.md` for him to read before any code, and what it rests on in `docs/vertical-map-study.md` | waiting for Adam |
 | 2026-12-26 | agents: two studies | One traced 19 starts through Now in Android, kotlinconf-app and AnkiDroid with a script and by hand. The other looked at what Android Studio can answer. Read only, nothing run in an IDE. Now in Android and kotlinconf-app were read from the web, not cloned | done |
 | 2026-12-26 | agent: review 9 | The vertical map design, with test-quality. First look: 7 must-fix, mostly rules that weren't the ones tested. Second look: 6 more, most of them from the rewrite. All taken into the design | done |
+| 2026-12-27 | main | Adam named the libraries for the vertical map. Its rules now cover shared ViewModels, state in base classes, decorators, and Hilt with Koin, and repositories close when a map gets too big. Tried on paper only. The exact rules moved to the study | waiting for Adam |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 

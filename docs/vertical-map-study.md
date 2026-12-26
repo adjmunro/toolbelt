@@ -73,10 +73,42 @@ Use cases with `operator fun invoke`, `stateIn` properties, `viewModel::onClick`
 
 - Where a composable screen begins. The script went up to the navigation entry. Stopping at the first composable with its own ViewModel lost both real screens of `YearlyApi.vote`.
 - About half of `StudyOptionsFragment`'s 16 boxes are plumbing, such as crash reports and translations. How often a class is used doesn't tell them apart, because the real data classes are just as popular.
-- By what a class is alone, 20 of 27 boxes in Now in Android got a column, 45 of 48 in kotlinconf-app, and 39 of 71 in AnkiDroid. The others are placed by what they touch. The script didn't tell Domain from Data, so that split is untested. It also decided the columns of AnkiDroid's own `Collection` and `Scheduler`, which call a library nobody has a rule for. The design puts callers of such a library in Data.
+- By what a class is alone, 20 of 27 boxes in Now in Android got a column, 45 of 48 in kotlinconf-app, and 39 of 71 in AnkiDroid. The others are placed by what they touch. The script didn't tell Domain from Data, and what a class is doesn't either: where a source and a client sit below each repository, only the client touches the network. So the design has one part for both.
 - Arrows between boxes in the same column are common: 13 of the 19 maps have some. The layout has to draw them.
 - Two real implementations of one interface, or one for each build flavour, are barely tested.
 - Now in Android's fakes are in main source sets, so leaving out test folders isn't enough. Only test configurations use those modules, which is how to tell.
+
+### Patterns still to test
+
+The three apps have few of these or none, so the rules for them have only been tried on paper.
+
+Where repositories call each other, one screen can easily pass 40 boxes. That is why the design closes a repository that is only there because of another one, if ViewModels use it directly elsewhere.
+
+| Pattern | What it needs |
+|---|---|
+| A ViewModel for Android that hands its work to a shared one in `commonMain`, through a property that a generic base class declares | Read the base class as the subclass sees it, with the type arguments filled in. The shared class doesn't extend `ViewModel`, so it is recognised by being where the state comes from |
+| State in a base class, written through inherited helpers such as `setState { }` | Treat the helpers as the subclass's own, and join readers and writers through them. Going up from the base class would reach every ViewModel in the app |
+| Hilt and Koin in one app, where one only passes on what the other makes | Follow the type on to the definition that puts the class together |
+| A decorator around a repository, with `by` for whatever it doesn't override | The DI definition names both classes. A function that isn't overridden goes straight to the inner one |
+| Strategies: an interface with two or three implementations, chosen by a function at runtime | Follow all of them, up and down |
+| Screens that only generated code opens | Recognise the annotation, and look for uses of the generated destination |
+| `viewModel: TopicViewModel = hiltViewModel()` as a default value | Read the parameter's type as well as the body |
+
+## The rules, exactly
+
+For whoever builds it. The design has the short version.
+
+1. From the start, go up to what uses it and down to what it uses. Never turn round, except for rules 6 and 8.
+2. Calls, property reads and writes, and function references count. Being mentioned in a constructor or a signature doesn't.
+3. Going down only moves towards the data, and going up only towards the UI. Moving within one part is fine.
+4. End at a screen or a worker at the top, and at the first network or storage class at the bottom. A screen is an Activity, a Fragment, or a composable that navigation or `setContent` opens. So is one with an annotation that generates its navigation. Its box lists what opens it, or whoever names its generated destination.
+5. Keep a box only if it leads to one of those ends. A library without a rule counts as a possible end, except for a short list of loggers, analytics and image loaders. If only the start is left, show one step each way.
+6. If the map reaches storage but not the network, join it with a dashed arrow to whatever fills that table from the network: functions of the same DAO that take the type being read, called by something that also uses the network.
+7. In a ViewModel, join whatever reads its state to whatever writes it, both going up and going down. State is what it keeps in a `MutableStateFlow`, `mutableStateOf`, `LiveData` or `var`. If the state can't be followed, join the screen to the ViewModel it gets, with a dashed arrow.
+8. From a composable that only takes `uiState`, follow that argument to where it is set, then go down from there only.
+9. What a class inherits counts as its own, with its own types filled in. Never go on to the other subclasses. Inherited code only counts where it leads to something that the class itself declares or names, or every screen gets the chores of its base class. Going up from a shared ViewModel, go to the one that names it as its own.
+10. An interface leads to the implementation that DI provides. If that one wraps another, callers lead to the wrapper, and only the wrapper leads to the inner one. What the wrapper doesn't override goes straight to the inner one. If DI provides none, follow all implementations, up and down, if there are three or fewer. With more, the call, or the one above it, has to show which class is meant. Otherwise the last box stays and says "Used through" and the interface's name.
+11. Leave out tests, previews, generated code, modules that only tests use, and the Kotlin, Android and Compose libraries. Going down, don't go into a function that is called with a block after its brackets, such as `launchCatchingTask { }`, unless it is a composable. What is in the block still counts.
 
 ## What Android Studio can answer
 
@@ -105,8 +137,8 @@ The Kotlin call hierarchy, and the classes behind it, are internal. Don't build 
 2. Whether a search from an implementation really misses the calls through its interface.
 3. What `resolveToCall()` makes of `by viewModels()`, `by inject()`, and `hiltViewModel()` as a default value.
 4. Whether a table name in a Kotlin `@Query` leads to the entity.
-5. Whether searches cross from `commonMain` to the platforms.
-6. Whether missing Metro declarations break what is around them.
+5. Whether searches cross from `commonMain` to the platforms and back. The shared ViewModel depends on it.
+6. How the Analysis API shows a member of a generic base class, seen from the subclass.
 
 ### How it has to run
 
@@ -120,6 +152,6 @@ The Kotlin call hierarchy, and the classes behind it, are internal. Don't build 
 
 - Compare a whole map as text: boxes, columns, functions, arrows and labels. Never only the number of boxes.
 - One sample for each rule, with something in it that the rule removes. The test must fail when the rule is off.
-- Room, Retrofit and the like come from a real library jar in the samples, or rule 10 is never put to use.
-- Keep five maps checked by hand as the reference, not the script's output.
+- Room, Retrofit and the like come from a real library jar in the samples, or rule 11 is never put to use.
+- Keep the six maps checked by hand as the reference, not the script's output.
 - Time the search in a real IDE. The slow way of finding `invoke` doesn't exist in tests.

@@ -256,12 +256,12 @@ Adam asked for this on 2026-12-25: the Gradle modules and how they depend on eac
 
 ## Vertical map
 
-Adam asked for this on 2026-12-25: pick a class or function and see everything it connects to, from network and storage up to the UI, with unrelated code left out. You can move from one to the next, and open the exact line. **Draft of 2026-12-26 for Adam to read. Nothing is built yet.** The rules come from 19 starting points traced through three real apps. The [study](vertical-map-study.md) has the numbers, and what the IDE can and can't answer.
+Adam asked for this on 2026-12-25: pick a class or function and see everything it connects to, from network and storage up to the UI, with unrelated code left out. You can move from one to the next, and open the exact line. **Draft of 2026-12-26 for Adam to read. Nothing is built yet.** Most rules come from 19 starting points traced through three real apps. Those for shared ViewModels, decorators and base classes have only been tried on paper. The [study](vertical-map-study.md) has the numbers, and what the IDE can and can't answer.
 
 A sketch of what `TopicsRepository` in Google's Now in Android would give, shortened, for its prod variant:
 
 ```
-UI                VIEWMODEL               DOMAIN                DATA                NETWORK AND STORAGE
+UI                VIEWMODEL               DOMAIN AND DATA                           NETWORK AND STORAGE
 
 TopicScreen ----> TopicViewModel -----------------------------> TopicsRepository --> TopicDao
                    topicUiState                             |    getTopic        |    getTopicEntity
@@ -286,38 +286,39 @@ Data: NetworkTopic > TopicEntity > Topic
 
 **What it shows**
 - A box for each class, listing only the functions and properties that take part. A composable, or any other top-level function, has its own box.
-- An interface shares a box with its implementation. If there are several, it is the one that the DI module provides, and the box lists the others.
-- Five columns. A class goes in the first that fits, in this order, whatever its package is called:
+- An interface shares a box with its implementation. If there are several, it is the one that the DI module provides, and the box lists the others. If that one wraps another, such as a decorator around a repository, both are on the map.
+- Four parts, from left to right. A class goes in the first that fits, whatever its name or package:
   1. **UI**: composables, Activities and Fragments, and the workers and services that also start things.
-  2. **ViewModel**: subclasses of `ViewModel`.
-  3. **Network and storage**: whatever calls such a library itself.
-  4. **Data**: whatever calls that column, or a library without a rule.
-  5. **Domain**: the rest.
-- The DI module is a label on what it provides, such as `[DataModule]`. A click opens the exact function.
+  2. **ViewModel**: subclasses of `ViewModel`, and a class that one gets its state from.
+  3. **Network and storage**: whatever calls such a library itself or is annotated for it, such as a DAO or an interface with `@GET` functions.
+  4. **Domain and data**: the rest. It is as many columns wide as the path is long, so use cases, repositories and sources follow each other in the order they are called.
+- The DI module is a label on what it provides, such as `[DataModule]`. A click opens the exact function. If one definition builds several of the boxes, each has its label. If it only passes on what another one makes, the label is the other's, and right-click has both.
 - DTOs, entities and models are in a strip along the bottom. A click opens one.
 - A solid arrow is in the code: a call, or an interface and its implementation. A dashed one is there because a rule joined two things that never call each other.
 
 **What it follows**
 
-Following everything from one function in AnkiDroid reaches 11,794 declarations, nearly the whole app. With these rules, 13 of the 19 starts have 17 boxes or fewer.
+Following everything from one function in AnkiDroid reaches 11,794 declarations, nearly the whole app. With the rules below, 13 of the 19 starts have 17 boxes or fewer. The study has [the exact wording](vertical-map-study.md#the-rules-exactly).
 
-1. From the start, it goes up to what uses it and down to what it uses. What else those things use is not on the map. Rules 6 and 8 are the only exceptions.
-2. Calls, property reads and writes, and function references count. Being mentioned in a constructor or a signature doesn't.
-3. Going down only moves towards the data, and going up only towards the UI. So a screen that opens another screen isn't followed. Domain and Data count as one here, and moving within a column is fine.
-4. It ends at a screen or a worker at the top, and at the first network or storage class at the bottom. A screen is an Activity, a Fragment, or a composable that navigation or `setContent` opens. Its box lists what opens it.
-5. A box stays only if it leads to one of those ends. That takes out buttons and themes. A library without a rule of its own counts as a possible end, except for a short list of loggers, analytics and image loaders. If only the start is left, the map shows one step each way.
-6. If the map reaches storage but not the network, a dashed arrow leads to whatever fills that table from the network. A screen that reads topics then shows the sync that fetches them.
-7. In a ViewModel, whatever reads a `MutableStateFlow` or a `var` is joined to whatever writes it.
-8. From a composable that only takes `uiState`, it follows that argument to where it is set, then goes down from there only.
-9. If an interface has several implementations and no DI module picks one, it is only followed where the call, or the one above it, shows which class is meant. Otherwise the box says "Used through" and the interface's name.
-10. Left out: tests, previews, generated code, modules that only tests use, and the Kotlin, Android and Compose libraries. It also doesn't go into functions that take a block, such as `launchCatchingTask { }`, unless they are composables. What you write in the block still counts.
+- It goes up from the start to what uses it, and down to what it uses. The other things that a screen or a repository does are not on the map.
+- Down, it only moves towards the data, and up, only towards the UI. It ends at a screen or a worker, and at the first network or storage class. What opens a screen is listed on its box.
+- Only what leads to one of those ends stays. That takes out buttons, themes and loggers.
+- It follows state through a ViewModel, from whatever writes it to the screen that reads it. That also works if the state is in a base class, or if the ViewModel hands its work to a shared one.
+- From a small composable that only takes `uiState`, it finds where that comes from.
+- An interface leads to the implementation that DI provides, through a decorator if there is one.
+- If the map reaches storage but not the network, a dashed arrow leads to whatever fills that table from the network. A screen that reads topics then shows the sync that fetches them.
+- Left out are tests, previews, generated code, modules that only tests use, and the Kotlin, Android and Compose libraries.
+
+**When there is too much**
+- Over 25 boxes, a repository that is only there because another repository asks it closes, if other ViewModels use it directly. It has a map of its own. Its box says "+12", and a click opens it.
+- More than 8 screens or ViewModels fold into one box, such as "25 screens".
+- If it still has more than 25 boxes, those furthest from the start close too.
 
 **Getting around**
 - Click a function to open its file at that line, and the map keeps the focus. Double click or Enter goes to the editor. It still finds the line after you edit the file.
 - Where an interface shares a box, a click opens the implementation, and right-click has "Open Interface".
 - Point at a function or select it, and its path stands out from the screen to the table. The left and right arrow keys follow it.
 - "Start Here", on any function or class, draws the map from there. Back and Forward return to earlier maps.
-- A column with more than 8 boxes folds into one, such as "25 screens", which a click opens.
 - Moving, zooming and typing to find something work as in the Module Map.
 
 **Keeping up**
@@ -326,22 +327,24 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - A search that takes too long stops, and the box says "More uses. Keep looking?".
 
 **What it can't see**
-- Event buses, fragment results, and what fills a key-value store such as DataStore.
+- Event buses, fragment results, what fills a key-value store such as DataStore, and what a repository only keeps in memory.
 - Which server route a Ktor or Retrofit path belongs to.
 - What a library without a rule does. AnkiDroid's sync is inside one, so logging in ends at its preferences and shows no network.
-- Inside a Java class, or another build variant than the selected one.
+- Inside a Java class, Swift code that uses a shared class, or another build variant than the selected one.
 
 **What it needs**
 - A module `verticalmap` with its own layout, and a shared `canvas` for what it has in common with the Module Map. That is a second exception to the rule on what a feature may depend on, after `gradlemodel`.
 
 **Order of work**
-1. The search alone, without a picture: every rule, with Hilt, Retrofit and Room. **This decides whether the rest is worth building.** First, list by hand what belongs on five maps: `getTopics` and `TopicScreen` in Now in Android, and `login`, `refreshInterface` and `deckDueTree` in AnkiDroid. Then run it on both, off screen. Stop and rethink if two of the five take over 10 seconds after indexing, with no time limit set, or if the wrong and missing boxes together are more than a fifth of those listed.
+1. The search alone, without a picture, but with every rule, and the libraries that its maps need. **This decides whether the rest is worth building.** First, list by hand what belongs on six maps: `getTopics` and `TopicScreen` in Now in Android, `login`, `refreshInterface` and `deckDueTree` in AnkiDroid, and a screen in a small multiplatform sample of our own with Koin, Hilt, a shared ViewModel and a decorator. Then run it on all three, off screen. Stop and rethink if two of the six take over 10 seconds after indexing, with no time limit set, or if the wrong and missing boxes together are more than a fifth of those listed.
 2. The map: columns, opening the exact line, DI labels, data classes, "Start Here", Back and Forward. From here on it is usable.
-3. Folding, and rules for the other libraries Adam uses.
+3. The rest of the libraries, and closing boxes when there are too many.
 4. Perhaps later: "Leave This Out", for plumbing that no rule recognises.
 
+**Libraries with a rule**
+- Hilt and Koin, also together. Retrofit, and other interfaces annotated the same way. Ktor, Room, DataStore, SharedPreferences and WorkManager. Compose Navigation, also when its code is generated from annotations. **decided 2026-12-27**
+
 **For Adam to decide**
-- Which libraries do your apps use? Without an answer: Hilt, Retrofit, Room and DataStore, then Koin, Ktor, Metro and SQLDelight.
 - May Claude download Now in Android, about 200 Kotlin files of Google's? Step 1 needs it, because AnkiDroid has no DI library.
 - Is a snapshot all right, or should the map redraw itself when you come back to it?
 
