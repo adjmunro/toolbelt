@@ -128,17 +128,17 @@ internal class GradleFilesList(private val project: Project, private val rows: G
             this.value = value.file
             // The colour of the selection says whether the list has the focus, as in the Project view.
             setPaintFocusBorder(false)
-            fill(value.file.label)
+            fill(value.file.label, value.file.detail)
         }
 
-        private fun fill(label: String) {
+        private fun fill(label: String, detail: String?) {
             val file = value.file
             icon = if (file.isValid) IconUtil.getIcon(file, 0, project) else null
             val status = if (file.isValid) FileStatusManager.getInstance(project).getStatus(file).color else null
             append(label, SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, status), true)
             SpeedSearchUtil.applySpeedSearchHighlighting(list, this, true, mySelected)
             val grey = if (mySelected) SimpleTextAttributes(SimpleTextAttributes.STYLE_PLAIN, mySelectionForeground) else SimpleTextAttributes.GRAYED_ATTRIBUTES
-            value.detail?.let { appendWithClipping("  $it", grey, DefaultFragmentTextClipper.INSTANCE) }
+            detail?.let { appendWithClipping("  $it", grey, DefaultFragmentTextClipper.INSTANCE) }
         }
 
         /** Only here is the real width known. The size asked for has to stay that of the whole text. */
@@ -149,7 +149,7 @@ internal class GradleFilesList(private val project: Project, private val rows: G
                 val room = metrics.stringWidth(value.label) - excess
                 val shorter = shorten(value.label, value.differsAtEnd) { metrics.stringWidth(it) <= room }
                 clear()
-                fill(shorter)
+                fill(shorter, null)
             }
             super.paintComponent(g)
         }

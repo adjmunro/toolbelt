@@ -2,6 +2,9 @@ package nz.adjmunro.toolbelt.gradlefiles
 
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.module.ModuleManager
+import com.intellij.openapi.roots.ModuleRootModificationUtil
+import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.testFramework.DumbModeTestUtils
 
 /** What is in the list, for all the ways a project can be laid out. */
@@ -271,6 +274,16 @@ class GradleFilesReaderTest : GradleFilesTestCase() {
         write("app/build.gradle.kts", "apply(from = \"build/generated/versions.gradle\")")
         write("app/build/generated/versions.gradle")
         assertListed("# sandbox\nsettings.gradle.kts\n:app | build.gradle.kts")
+    }
+
+    fun `test nothing is lost while the whole project is excluded, as Android Studio has it before a sync`() {
+        write("settings.gradle.kts", "listOf(\":app\").forEach { include(it) }")
+        write("app/build.gradle.kts", "apply(from = rootProject.file(\"gradle/lint.gradle.kts\"))")
+        write("gradle/lint.gradle.kts")
+        val module = ModuleManager.getInstance(project).modules.single()
+        ModuleRootModificationUtil.updateExcludedFolders(module, file("app").parent.parent, emptyList(), listOf(file("app").parent.url))
+        assertTrue(ProjectFileIndex.getInstance(project).isExcluded(file("gradle/lint.gradle.kts")))
+        assertListed("# sandbox\nsettings.gradle.kts\n:app | build.gradle.kts\nlint.gradle.kts | gradle")
     }
 
     fun `test a plugin of an included build applies scripts of the main build`() {

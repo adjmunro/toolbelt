@@ -2,7 +2,6 @@ package nz.adjmunro.toolbelt.gradlefiles
 
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.NaturalComparator
 import com.intellij.openapi.vfs.LocalFileSystem
@@ -222,10 +221,9 @@ internal class GradleFilesReader(private val project: Project) {
         for ((build, files) in applied) build.files += files.sortedWith(compareBy(NaturalComparator.INSTANCE) { it.label + "/" + it.detail })
     }
 
-    /** Whether [file] is under the build folder of a module, or excluded from the project. */
+    /** Whether [file] is under the build folder of a module. Before a sync, Android Studio excludes the whole project, so that can't be asked. */
     private fun isGenerated(view: BuildView, file: VirtualFile): Boolean =
-        ProjectFileIndex.getInstance(project).isExcluded(file) || generateSequence(file) { it.parent }
-            .takeWhile { it != view.root }
+        generateSequence(file) { it.parent }.takeWhile { it != view.root }
             .any { dir -> dir.name == "build" && dir.isDirectory && dir.parent?.let(view::pathOf) != null }
 
     /** Gradle calls an included build after its folder, whatever its root project is called. */
