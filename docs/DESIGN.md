@@ -314,7 +314,7 @@ Data: NetworkTopic > TopicEntity > Topic
   4. **Domain and data**: the rest. It is as many columns wide as the path is long, so use cases, repositories and sources follow each other in the order they are called.
 - The DI module is a label on what it provides, such as `[DataModule]`. A click opens the exact function. If one definition builds several of the boxes, each has its label. If it only passes on what another one makes, the label is the other's, and right-click has both.
 - DTOs, entities and models are in a strip along the bottom. A click opens one.
-- A solid arrow is in the code: a call, or an interface and its implementation. A dashed one is there because a rule joined two things that never call each other.
+- A solid arrow is in the code: a call, or an interface and its implementation. A dashed one is there because a rule joined two things that never call each other, such as a worker and what enqueues it.
 
 **What it follows**
 
@@ -326,7 +326,7 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - It follows state through a ViewModel, from whatever writes it to the screen that reads it. That also works if the state is in a base class, or if the ViewModel hands its work to a shared one.
 - From a small composable that only takes `uiState`, it finds where that comes from.
 - An interface leads to the implementation that DI provides, through a decorator if there is one.
-- If the map reaches storage but not the network, a dashed arrow leads to whatever fills that table from the network. A screen that reads topics then shows the sync that fetches them.
+- If the map reaches storage but not the network, whatever fills that table from the network joins it. A screen that reads topics then shows the sync that fetches them.
 - Left out are tests, previews, generated code, modules that only tests use, and the Kotlin, Android and Compose libraries.
 
 **When there is too much**
