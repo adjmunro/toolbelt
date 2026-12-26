@@ -7,10 +7,12 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
+import kotlinx.coroutines.Job
 import nz.adjmunro.toolbelt.core.FeatureBean
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import java.util.concurrent.CompletableFuture
 
 class CopyVerticalMapActionTest : BasePlatformTestCase() {
     private val action = "nz.adjmunro.toolbelt.verticalmap.CopyAsText"
@@ -71,5 +73,5 @@ class CopyVerticalMapActionTest : BasePlatformTestCase() {
         return event.presentation.isEnabledAndVisible
     }
 
-    private fun kotlinx.coroutines.Job.asFuture() = java.util.concurrent.CompletableFuture<Unit>().also { future -> invokeOnCompletion { future.complete(Unit) } }
+    private fun Job.asFuture() = CompletableFuture<Unit>().also { future -> invokeOnCompletion { future.complete(Unit) } }
 }

@@ -374,7 +374,7 @@ class PathTest : VerticalMapTestCase() {
     fun `test rule 6 - whatever fills the table from the network joins the map`() = check(
         """
         // file: app/Books.kt
-        @Entity(tableName = "books") data class BookEntity(val title: String)
+        @Entity(tableName = "books") class BookEntity(val title: String)
         data class BookWithLoans(@Embedded val book: BookEntity, val loans: Int)
         @Dao interface BookDao {
             @Query("SELECT * FROM books") fun getAll(): Flow<List<BookWithLoans>>

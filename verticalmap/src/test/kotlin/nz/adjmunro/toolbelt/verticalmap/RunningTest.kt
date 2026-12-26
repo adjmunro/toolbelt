@@ -5,7 +5,7 @@ import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.runBlockingMaybeCancellable
 import com.intellij.testFramework.DumbModeTestUtils
-import com.intellij.testFramework.IndexingTestUtil
+import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -99,23 +99,22 @@ class RunningTest : VerticalMapTestCase() {
 
     fun `test it waits for indexing`() {
         val caret = sample(loans)
-        lateinit var token: com.intellij.openapi.application.AccessToken
-        runInEdtAndWait { token = DumbModeTestUtils.startEternalDumbModeTask(project).let { task -> object : com.intellij.openapi.application.AccessToken() {
-            override fun finish() = DumbModeTestUtils.endEternalDumbModeTaskAndWaitForSmartMode(project, task)
-        } } }
-        var isRunning = true
+        val indexing = runInEdtAndGet { DumbModeTestUtils.startEternalDumbModeTask(project) }
+        var isIndexing = true
+        fun finish() {
+            if (isIndexing) runInEdtAndWait { DumbModeTestUtils.endEternalDumbModeTaskAndWaitForSmartMode(project, indexing) }
+            isIndexing = false
+        }
         try {
             runBlockingMaybeCancellable {
                 val search = async { verticalMap(project, caret.file, caret.offset, limit = null) }
                 delay(300.milliseconds)
                 assertFalse(search.isCompleted)
-                runInEdtAndWait { token.finish() }
-                isRunning = false
+                finish()
                 assertEquals(map, withTimeout(60.seconds) { search.await() }?.asText()?.trim())
             }
         } finally {
-            if (isRunning) runInEdtAndWait { token.finish() }
-            IndexingTestUtil.waitUntilIndexesAreReady(project)
+            finish()
         }
     }
 
@@ -135,4 +134,23 @@ class RunningTest : VerticalMapTestCase() {
         """.trimIndent(),
         map(sample(loans), limit = Duration.ZERO).trim(),
     )
+
+    // One name in ten doesn't resolve in a project that was never built.
+    fun `test it goes on around code that does not compile`() {
+        val caret = sample(loans)
+        myFixture.addFileToProject(
+            "app/Broken.kt",
+            """
+            package app
+            class BrokenFragment(private val viewModel: LoanViewModel, private val gone: Gone) : androidx.fragment.app.Fragment() {
+                fun show() { gone.start(R.layout.loans) { binding.list.text = "" }; val x: Missing = viewModel.loans; missing(x)
+            }
+            """.trimIndent(),
+        )
+        assertEquals(
+            map.replace("ui      app.LoanFragment : show", "ui      app.BrokenFragment : show\nui      app.LoanFragment : show")
+                .replace("arrows\n", "arrows\napp.BrokenFragment -> app.LoanViewModel\n"),
+            map(caret).trim(),
+        )
+    }
 }

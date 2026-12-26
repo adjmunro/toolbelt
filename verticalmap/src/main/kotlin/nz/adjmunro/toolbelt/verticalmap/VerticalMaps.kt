@@ -86,9 +86,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
         return when {
             member.isInit -> classSteps(place)
             !place.isClass -> code.actuals(member).ifEmpty { listOf(member) }.mapTo(LinkedHashSet()) { Step(it.writtenIn, it) }
-            member.isAbstract -> walk.startsFor(place).mapNotNullTo(LinkedHashSet()) { type ->
-                (code.member(type, member) as? Code.Found.Here)?.let { Step(type, it.member) }
-            }
+            member.isAbstract -> walk.startsFor(member).toSet()
             else -> setOf(Step(place, member))
         }
     }

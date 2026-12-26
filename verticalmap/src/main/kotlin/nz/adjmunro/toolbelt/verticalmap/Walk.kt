@@ -540,8 +540,22 @@ internal class Walk(
         }
     }
 
-    /** The classes that [type] can be for anyone, to start from an interface. */
-    suspend fun startsFor(type: Place): List<Place> = classesBehind(type, type, emptySet()) ?: listOf(type)
+    // The start
+
+    /** What an interface stands for: the class that callers get, and what that one wraps. */
+    suspend fun startsFor(type: Place): List<Place> {
+        val found = LinkedHashSet<Place>()
+        val open = ArrayDeque(classesBehind(type, type, emptySet()) ?: listOf(type))
+        while (open.isNotEmpty()) {
+            val next = open.removeFirst()
+            if (found.add(next) && next != type && code.wraps(next, type)) open += classesBehind(type, next, emptySet()).orEmpty()
+        }
+        return found.toList()
+    }
+
+    /** What callers of [declared], a function without a body, get to. */
+    suspend fun startsFor(declared: Member): List<Step> =
+        classesBehind(declared.writtenIn, declared.writtenIn, emptySet()).orEmpty().flatMap { find(it, declared) }.distinct().ifEmpty { listOf(Step(declared.writtenIn, declared)) }
 
     companion object {
         /** Rule 10: with more implementations than this, the code has to show which one is meant. */

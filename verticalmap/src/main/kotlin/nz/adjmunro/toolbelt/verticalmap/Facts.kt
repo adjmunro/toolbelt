@@ -1,5 +1,8 @@
 package nz.adjmunro.toolbelt.verticalmap
 
+import com.intellij.psi.SmartPsiElementPointer
+import org.jetbrains.kotlin.psi.KtElement
+
 // What the walk knows of the code. None of it holds on to a syntax tree, so it outlives the read action it was made in.
 
 /** A class, or a function or property outside any class. Each has a box. */
@@ -150,7 +153,7 @@ internal class Definition(
     /** Whether it asks another container, which has a definition of its own. */
     val passesOn: Boolean,
     /** Where it is, to find the one at the caret. */
-    val range: com.intellij.psi.SmartPsiElementPointer<out org.jetbrains.kotlin.psi.KtElement>,
+    val range: SmartPsiElementPointer<out KtElement>,
 )
 
 /** Code that may use what was searched for. */

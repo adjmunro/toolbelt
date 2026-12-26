@@ -2,22 +2,24 @@ package nz.adjmunro.toolbelt.verticalmap
 
 import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
-import com.intellij.openapi.diagnostic.Logger
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.GeneratedSourcesFilter
 import com.intellij.openapi.roots.ProjectFileIndex
 import com.intellij.openapi.roots.TestSourcesFilter
-import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiManager
+import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.impl.cache.CacheManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.SearchScope
 import com.intellij.psi.search.UsageSearchContext
 import com.intellij.util.text.StringSearcher
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -50,8 +52,8 @@ import org.jetbrains.kotlin.idea.stubindex.KotlinFullClassNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinSuperClassIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelPropertyFqnNameIndex
-import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -63,6 +65,7 @@ import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry
+import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtFunction
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
@@ -81,6 +84,7 @@ import org.jetbrains.kotlin.psi.psiUtil.isAncestor
 import org.jetbrains.kotlin.psi.psiUtil.parents
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * Answers what the walk asks about the code, and remembers it for as long as one map takes. It knows no rules, only what
@@ -274,7 +278,7 @@ internal class Code(
     }
 
     private fun KtClassOrObject.members(): List<Member> {
-        val inEntries = (this as? KtClass)?.takeIf { it.isEnum() }?.declarations.orEmpty().filterIsInstance<org.jetbrains.kotlin.psi.KtEnumEntry>().flatMap { it.declarations }
+        val inEntries = (this as? KtClass)?.takeIf { it.isEnum() }?.declarations.orEmpty().filterIsInstance<KtEnumEntry>().flatMap { it.declarations }
         val written = (declarations + inEntries).filter { it is KtNamedFunction || it is KtProperty } + primaryConstructorParameters.filter { it.hasValOrVar() }
         return (written + this).filterNot { it.isPreview() }.mapNotNull { it.toMember() }
     }
@@ -606,7 +610,7 @@ internal class Code(
     /** What each call of [step] passes for its parameters, or only for those in [parameters]. */
     suspend fun arguments(step: Step, parameters: Set<Int>?): List<Call> {
         val calls = ArrayList<Call>()
-        val sites = java.util.concurrent.ConcurrentLinkedQueue<Site>()
+        val sites = ConcurrentLinkedQueue<Site>()
         sites(step) { sites += it }
         for (site in sites.sortedBy { it.member.key }) {
             calls += ask(site.member.code, emptyList()) { declaration ->
@@ -629,11 +633,11 @@ internal class Code(
         ask(step.member.code, emptyList()) { declaration ->
             val symbol = declaration.symbol as? KaCallableSymbol ?: return@ask emptyList()
             val types = listOf(symbol.returnType) + (symbol as? KaFunctionSymbol)?.valueParameters.orEmpty().map { it.returnType }
-            types.flatMap { it.classes() }.filter { isOurs(it) && it.isData() }.mapNotNull { it.link() }
+            types.flatMap { it.classes() }.filter { isOurs(it) && it.isModel() }.mapNotNull { it.link() }
         }
     }
 
-    private fun KtClassOrObject.isData(): Boolean = this is KtClass && (isData() || hasAnnotation("Entity", "Serializable", "JsonClass"))
+    private fun KtClassOrObject.isModel(): Boolean = this is KtClass && (isData() || hasAnnotation("Entity", "Serializable", "JsonClass"))
 
     // The start
 
@@ -648,9 +652,7 @@ internal class Code(
     private fun PsiElement.documented(): PsiElement =
         parentsWithSelf.lastOrNull { it is KtAnnotationEntry || it is KDoc }?.getParentOfType<KtDeclaration>(strict = true) ?: this
 
-    class Start(val link: CodeLink, val member: Member, val file: VirtualFile, val offset: Int) {
-        val isClass: Boolean get() = member.isInit
-    }
+    class Start(val link: CodeLink, val member: Member, val file: VirtualFile, val offset: Int)
 
     /** The definition at the caret, the innermost if there are several. */
     suspend fun definitionAt(start: Start): Definition? {
@@ -663,12 +665,13 @@ internal class Code(
     private fun KtDeclaration.link(): CodeLink? = ((this as? KtNamedDeclaration)?.fqName ?: containingClassOrObject?.fqName)?.let { CodeLink(it.shown(), pointer()) }
 
     /** Reads with types. Gives [otherwise] if somebody has deleted the code in the meantime. */
-    private suspend fun <E : KtDeclaration, T> ask(code: com.intellij.psi.SmartPsiElementPointer<out E>, otherwise: T, answer: context(KaSession) (E) -> T): T = read {
+    private suspend fun <E : KtDeclaration, T> ask(code: SmartPsiElementPointer<out E>, otherwise: T, answer: context(KaSession) (E) -> T): T = read {
         val element = code.element ?: return@read otherwise
         try {
             analyze(element) { answer(contextOf<KaSession>(), element) }
         } catch (e: Exception) {
-            if (Logger.shouldRethrow(e)) throw e
+            // These only mean that it has to stop, or to try again later.
+            if (e is CancellationException || e is ControlFlowException || e is IndexNotReadyException) throw e
             // The Kotlin plugin fails on some code. The map can do without one function.
             LOG.error("Can't read ${element.containingKtFile.name}", e)
             otherwise

@@ -2,6 +2,7 @@ package nz.adjmunro.toolbelt.verticalmap
 
 import com.intellij.psi.PsiElement
 import com.intellij.psi.SmartPointerManager
+import com.intellij.psi.SmartPsiElementPointer
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
@@ -34,7 +35,6 @@ import org.jetbrains.kotlin.psi.KtPackageDirective
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
-import org.jetbrains.kotlin.psi.KtSecondaryConstructor
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
@@ -93,7 +93,7 @@ internal fun KtDeclaration.isComposable(): Boolean =
 /** By its short name. The library rules look for annotations wherever they are from. */
 internal fun KtAnnotated.hasAnnotation(vararg names: String): Boolean = annotationEntries.any { it.shortName?.asString() in names }
 
-internal fun <T : KtElement> T.pointer(): com.intellij.psi.SmartPsiElementPointer<T> = SmartPointerManager.createPointer(this)
+internal fun <T : KtElement> T.pointer(): SmartPsiElementPointer<T> = SmartPointerManager.createPointer(this)
 
 /**
  * The file, and the names and parameter types that lead to this in it. Unlike an offset, that stays the same when

@@ -587,4 +587,68 @@ class ClassesTest : VerticalMapTestCase() {
         middle  app.Notes : greet, shout
         """,
     )
+
+    fun `test from a function of the interface, to the class that has it`() = check(
+        wrapped.replace("interface BookRepository { fun getBooks(): Flow<Int>; fun count(): Int }", "interface BookRepository { fun getBooks(): Flow<Int>; fun <caret>count(): Int }"),
+        """
+        start: app.BookRepository.count
+
+        boxes
+        middle  app.OfflineBooks (app.BookRepository) : count
+        end     app.BookDao : count
+
+        arrows
+        app.OfflineBooks -> app.BookDao
+
+        labels
+        app.OfflineBooks : app.DataModule.books
+        """,
+    )
+
+    fun `test from the interface itself, to the wrapper and what it wraps`() = check(
+        wrapped.replace("interface BookRepository {", "interface <caret>BookRepository {"),
+        """
+        start: app.BookRepository
+
+        boxes
+        middle  app.LoggedBooks (app.BookRepository) : getBooks
+        middle  app.OfflineBooks (app.BookRepository) : count, getBooks
+        end     app.BookDao : count, getAll
+        end     app.LogDao : insert
+
+        arrows
+        app.LoggedBooks -> app.LogDao
+        app.LoggedBooks -> app.OfflineBooks
+        app.OfflineBooks -> app.BookDao
+
+        labels
+        app.LoggedBooks : app.DataModule.books
+        app.OfflineBooks : app.DataModule.books
+        """,
+    )
+
+    fun `test a function that is imported under another name`() = check(
+        """
+        // file: app/data/Loans.kt
+        interface LoanApi { @GET("loans") fun load(): Int }
+        fun <caret>load(api: LoanApi) = api.load()
+        // file: app/ui/LoanFragment.kt
+        import app.data.LoanApi
+        import app.data.load as loadLoans
+
+        class LoanFragment(private val api: LoanApi) : Fragment() { fun show() { loadLoans(api) } }
+        """,
+        """
+        start: app.data.load
+
+        boxes
+        ui      app.ui.LoanFragment : show
+        middle  app.data.load
+        end     app.data.LoanApi : load
+
+        arrows
+        app.data.load -> app.data.LoanApi
+        app.ui.LoanFragment -> app.data.load
+        """,
+    )
 }

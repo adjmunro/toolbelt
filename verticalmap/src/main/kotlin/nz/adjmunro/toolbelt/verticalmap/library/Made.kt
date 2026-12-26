@@ -16,10 +16,13 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
+import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
 import org.jetbrains.kotlin.psi.KtWhenExpression
 
 /** What the code of a definition returns. See [nz.adjmunro.toolbelt.verticalmap.Definition]. */
@@ -64,14 +67,14 @@ private fun KtExpression.call(): KtCallExpression? = (if (this is KtQualifiedExp
 internal fun KtExpression.results(): List<KtExpression> {
     if (this !is KtBlockExpression) return listOf(this)
     val found = ArrayList<KtExpression>()
-    accept(object : org.jetbrains.kotlin.psi.KtTreeVisitorVoid() {
+    accept(object : KtTreeVisitorVoid() {
         override fun visitReturnExpression(expression: KtReturnExpression) {
             expression.returnedExpression?.let(found::add)
         }
 
         // Its `return` may be its own.
-        override fun visitLambdaExpression(expression: org.jetbrains.kotlin.psi.KtLambdaExpression) = Unit
-        override fun visitNamedFunction(function: org.jetbrains.kotlin.psi.KtNamedFunction) = Unit
+        override fun visitLambdaExpression(expression: KtLambdaExpression) = Unit
+        override fun visitNamedFunction(function: KtNamedFunction) = Unit
     })
     return found
 }
