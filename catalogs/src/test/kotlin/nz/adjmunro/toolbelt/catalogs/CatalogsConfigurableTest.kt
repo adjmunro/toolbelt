@@ -17,7 +17,7 @@ class CatalogsConfigurableTest : CatalogTestCase() {
             page.reset()
             assertFalse(page.isModified)
             val expected = mapOf<String, (CatalogsSettings.Data) -> Boolean>(
-                "Show what each" to { it.scriptHints }, "Complete" to { it.completion }, "Show resolved" to { it.resolvedVersions },
+                "Show what each" to { it.scriptHints }, "Show what the" to { it.dependencyFindings }, "Complete" to { it.completion }, "Show resolved" to { it.resolvedVersions },
                 "Offer to copy" to { it.copyDeclaration }, "Offer to sort" to { it.sorting },
                  "Open libraries" to { it.webLinks }, "Mark versions" to { it.updates },
                 "Offer pre-releases" to { it.preReleases }, "Allow network" to { it.network },
@@ -47,7 +47,7 @@ class CatalogsConfigurableTest : CatalogTestCase() {
     fun `test every option survives a restart`() {
         val defaults = CatalogsSettings.Data()
         val changed = CatalogsSettings.Data(
-            scriptHints = false, completion = false, updates = false, webLinks = false, resolvedVersions = false,
+            scriptHints = false, dependencyFindings = false, completion = false, updates = false, webLinks = false, resolvedVersions = false,
             copyDeclaration = false, sorting = false, network = false, preReleases = true, browserTarget = BrowserTarget.MVN_REPOSITORY,
         )
         // So that a new option can't be forgotten here.

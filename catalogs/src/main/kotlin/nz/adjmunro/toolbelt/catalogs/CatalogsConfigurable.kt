@@ -23,6 +23,11 @@ class CatalogsConfigurable :
                         .bindSelected({ draft.scriptHints }, { draft = draft.copy(scriptHints = it) })
                         .comment("Takes the place of the IDE's own hint in Kotlin scripts while it is on.")
                 }
+                row {
+                    checkBox("Show what the Dependency Analysis plugin found")
+                        .bindSelected({ draft.dependencyFindings }, { draft = draft.copy(dependencyFindings = it) })
+                        .comment("For projects that use this Gradle plugin. Marks dependencies that are unused, missing or in the wrong configuration.")
+                }
             }
             group("Catalogue File") {
                 row {

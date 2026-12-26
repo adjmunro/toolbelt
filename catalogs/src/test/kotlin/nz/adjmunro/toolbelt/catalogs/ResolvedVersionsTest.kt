@@ -89,7 +89,7 @@ class ResolvedVersionsTest : CatalogTestCase() {
 
     private class RecordingRunner : GradleTaskRunner {
         val runs = mutableListOf<ExternalSystemTaskExecutionSettings>()
-        override fun run(settings: ExternalSystemTaskExecutionSettings) { runs += settings }
+        override fun run(settings: ExternalSystemTaskExecutionSettings, ended: (Boolean) -> Unit) { runs += settings }
     }
 
     private fun configurations(module: String, vararg names: String) {

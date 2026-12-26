@@ -66,7 +66,7 @@ internal fun plainNames(expression: KtDotQualifiedExpression): List<String>? {
 internal class GroovyScriptHints : ScriptHints(".gradle") {
     override fun chainAt(element: PsiElement): Chain? {
         if (element !is GrReferenceExpression || element.parent is GrReferenceExpression) return null
-        val names = names(element) ?: return null
+        val names = plainNames(element) ?: return null
         val call = (element.parent as? GrMethodCallExpression)?.takeIf { it.invokedExpression == element }
             ?: return Chain(names, element.textRange.endOffset)
         // The last name is the method.
@@ -74,16 +74,16 @@ internal class GroovyScriptHints : ScriptHints(".gradle") {
         val end = if (names.last() in UNWRAP_CALLS) call else receiver
         return Chain(names.dropLast(1), end.textRange.endOffset)
     }
+}
 
-    private fun names(expression: GrReferenceExpression): List<String>? {
-        val names = ArrayDeque<String>()
-        var current: PsiElement? = expression
-        while (current is GrReferenceExpression) {
-            names.addFirst(current.referenceName ?: return null)
-            current = current.qualifierExpression ?: return names
-        }
-        return null
+internal fun plainNames(expression: GrReferenceExpression): List<String>? {
+    val names = ArrayDeque<String>()
+    var current: PsiElement? = expression
+    while (current is GrReferenceExpression) {
+        names.addFirst(current.referenceName ?: return null)
+        current = current.qualifierExpression ?: return names
     }
+    return null
 }
 
 /** Shows what a catalogue accessor stands for, right after the accessor. */

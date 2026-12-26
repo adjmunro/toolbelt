@@ -37,6 +37,16 @@
     <psi.referenceContributor language="TOML" implementation="nz.adjmunro.toolbelt.catalogs.LibraryLinks"/>
     <referencesSearch implementation="nz.adjmunro.toolbelt.catalogs.ScriptUsages"/>
 
+    <!-- No language: one inspection covers Kotlin and Groovy scripts. -->
+    <localInspection
+        shortName="ToolbeltDependencyFindings"
+        displayName="Finding of the Dependency Analysis plugin"
+        groupName="Gradle"
+        enabledByDefault="true"
+        level="WARNING"
+        implementationClass="nz.adjmunro.toolbelt.catalogs.DependencyFindingsInspection"/>
+    <externalSystemTaskNotificationListener implementation="nz.adjmunro.toolbelt.catalogs.DependencyReportListener"/>
+
     <intentionAction>
       <language>TOML</language>
       <className>nz.adjmunro.toolbelt.catalogs.CopyDeclarationIntention</className>
@@ -71,6 +81,8 @@
           text="Why This Version?" description="Runs Gradle's dependencyInsight for this library"/>
       <action id="nz.adjmunro.toolbelt.catalogs.sort" class="nz.adjmunro.toolbelt.catalogs.SortEntriesAction"
           text="Sort Catalogue Entries" description="Sorts by name between blank lines, in every table or in the selected ones"/>
+      <action id="nz.adjmunro.toolbelt.catalogs.checkDependencies" class="nz.adjmunro.toolbelt.catalogs.CheckDependenciesAction"
+          text="Check Dependencies" description="Has the Dependency Analysis plugin look for unused, missing and misplaced dependencies"/>
       <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="CutCopyPasteGroup"/>
     </group>
   </actions>

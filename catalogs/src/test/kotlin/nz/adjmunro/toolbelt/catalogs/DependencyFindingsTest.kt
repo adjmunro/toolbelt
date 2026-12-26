@@ -1,0 +1,527 @@
+package nz.adjmunro.toolbelt.catalogs
+
+import com.intellij.codeInsight.daemon.ProblemHighlightFilter
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
+import com.intellij.openapi.externalSystem.model.project.ModuleData
+import com.intellij.openapi.externalSystem.model.project.ProjectData
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.externalSystem.ExternalSystemModulePropertyManager
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.ui.TestDialog
+import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.testFramework.ExtensionTestUtil
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.replaceService
+import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.gradlemodel.testing.LinkedGradleTestCase
+import org.jetbrains.plugins.gradle.model.DefaultGradleExtension
+import org.jetbrains.plugins.gradle.model.DefaultGradleExtensions
+import org.jetbrains.plugins.gradle.model.GradleExtensions
+import org.jetbrains.plugins.gradle.settings.GradleExtensionsSettings
+import org.jetbrains.plugins.gradle.util.GradleConstants
+import org.jetbrains.plugins.gradle.util.gradlePath
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.FileTime
+
+private const val CHECK = "nz.adjmunro.toolbelt.catalogs.checkDependencies"
+
+class DependencyFindingsTest : LinkedGradleTestCase() {
+    private val settings: CatalogsSettings get() = CatalogsSettings.getInstance()
+
+    override fun setUp() {
+        super.setUp()
+        // Kotlin refuses to highlight a build script outside a real Gradle project.
+        ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
+        fixture.enableInspections(DependencyFindingsInspection())
+        write("settings.gradle.kts", """
+            rootProject.name = "marina"
+            include(":app", ":core:tide", ":core:charts", ":tools")
+            """)
+        write("gradle/libs.versions.toml", """
+            [libraries]
+            okio = "com.squareup.okio:okio:3.9.0"
+            gson = "com.google.code.gson:gson:2.11.0"
+            slf4j-api = "org.slf4j:slf4j-api:2.0.13"
+            lang = "org.apache.commons:commons-lang3:3.17.0"
+            [bundles]
+            text = ["gson", "lang"]
+            """)
+        for (module in listOf("core/tide", "core/charts", "tools")) write("$module/build.gradle.kts")
+    }
+
+    override fun tearDown() {
+        try {
+            settings.loadState(CatalogsSettings.Data())
+            ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    private fun reportPath(module: String): Path = Path.of(rootPath, module, "build/reports/dependency-analysis/final-advice.json")
+
+    /** Leaves a report that is a second newer than the script. */
+    private fun report(module: String, script: String, json: String) {
+        val file = reportPath(module)
+        Files.createDirectories(file.parent)
+        Files.writeString(file, json)
+        Files.setLastModifiedTime(file, FileTime.fromMillis(file("$module/$script").timeStamp + 1000))
+    }
+
+    /** As after `./gradlew buildHealth` in the Gradle tool window. */
+    private fun gradleHasRun() {
+        val id = ExternalSystemTaskId.create(GradleConstants.SYSTEM_ID, ExternalSystemTaskType.EXECUTE_TASK, project)
+        ExternalSystemTaskNotificationListener.EP_NAME.extensionList.filterIsInstance<DependencyReportListener>().single().onEnd(rootPath, id)
+        settle()
+    }
+
+    private fun settle() = PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+
+    /** As the plugin writes it. [advice] has `name from to` each, with a dash for none. */
+    private fun json(path: String, vararg advice: String): String = advice.joinToString(
+        ",", """{"projectPath":"$path","dependencyAdvice":[""", """],"pluginAdvice":[],"moduleAdvice":[],"warning":{"duplicateClasses":[]},"shouldFail":false}""",
+    ) { line ->
+        val (name, from, to) = line.split(" ")
+        val id = name.removeSuffix("+fixtures")
+        val capabilities = if (id == name) "" else "\"marina:${id.substringAfterLast(':')}-test-fixtures\""
+        val coordinates = if (id.startsWith(":")) """"type":"project","identifier":"$id","buildPath":":""""
+        else """"type":"module","identifier":"${id.substringBeforeLast(':')}","resolvedVersion":"${id.substringAfterLast(':')}""""
+        listOfNotNull(
+            """"coordinates":{$coordinates,"gradleVariantIdentification":{"capabilities":[$capabilities],"attributes":{}}}""",
+            from.takeIf { it != "-" }?.let { """"fromConfiguration":"$it"""" }, to.takeIf { it != "-" }?.let { """"toConfiguration":"$it"""" },
+        ).joinToString(",", "{", "}")
+    }
+
+    private fun open(path: String) = fixture.openFileInEditor(file(path))
+
+    private fun script(text: String, vararg advice: String, name: String = "build.gradle.kts") {
+        write("app/$name", text)
+        report("app", name, json(":app", *advice))
+        open("app/$name")
+    }
+
+    /** What is marked, and the message without where it comes from. */
+    private fun findings(): List<Pair<String, String>> = fixture.doHighlighting()
+        .filter { "(Dependency Analysis, " in it.description.orEmpty() }
+        .map { it.text to it.description.substringBefore(" (Dependency Analysis, ") }
+
+    private fun fixes(): List<String> = fixture.getAllQuickFixes().map { it.text }
+        .filter { it.startsWith("Remove the unused") || it.startsWith("Change to") || it.startsWith("Declare") }
+
+    /** The script after the fix called [name]. */
+    private fun fixed(name: String): String {
+        fixture.launchAction(fixture.getAllQuickFixes().first { it.text == name })
+        return fixture.editor.document.text
+    }
+
+    private fun startAgain(script: String = "app/build.gradle.kts") {
+        FileDocumentManager.getInstance().saveAllDocuments()
+        delete(script)
+    }
+
+    fun `test shows a real report, whatever way the script writes a dependency`() {
+        write("app/build.gradle.kts", """
+            dependencies {
+                implementation(libs.gson)
+                implementation("com.squareup.okio:okio:3.9.0")
+                implementation(kotlin("reflect"))
+                implementation(projects.core.charts)
+                implementation(project(":tools"))
+                implementation(libs.bundles.text)
+
+                testImplementation("org.hamcrest:hamcrest:${'$'}version") { isTransitive = false }
+                testImplementation(testFixtures(project(":tools")))
+                testImplementation(project(":tools"))
+                api(libs.gson)
+            }
+            """)
+        report("app", "build.gradle.kts", javaClass.getResource("/reports/3.21.0.json")!!.readText())
+        open("app/build.gradle.kts")
+        assertEquals(
+            listOf(
+                "dependencies" to "Used in this module but not declared: org.slf4j:slf4j-api, :core:tide",
+                "implementation(libs.gson)" to "com.google.code.gson:gson isn't used in this module",
+                "implementation(\"com.squareup.okio:okio:3.9.0\")" to "com.squareup.okio:okio isn't used in this module",
+                "implementation" to "org.jetbrains.kotlin:kotlin-reflect should be 'runtimeOnly', not 'implementation'",
+                "implementation(projects.core.charts)" to ":core:charts isn't used in this module",
+                "implementation(project(\":tools\"))" to ":tools isn't used in this module",
+                "implementation(libs.bundles.text)" to "com.google.code.gson:gson, org.apache.commons:commons-lang3 aren't used in this module",
+                "testImplementation(\"org.hamcrest:hamcrest:\$version\") { isTransitive = false }" to "org.hamcrest:hamcrest isn't used in this module",
+                "testImplementation(testFixtures(project(\":tools\")))" to ":tools (test fixtures) isn't used in this module",
+            ),
+            findings(),
+        )
+    }
+
+    fun `test shows the same in a Groovy script`() {
+        script(
+            """
+            dependencies {
+                implementation libs.gson
+                implementation 'com.squareup.okio:okio:3.9.0'
+                implementation "org.hamcrest:hamcrest:${'$'}version"
+                api(projects.core.charts)
+                testImplementation project(':tools')
+                testImplementation testFixtures(project(':tools'))
+                add('runtimeOnly', libs.lang)
+            }
+            """,
+            "com.google.code.gson:gson:2.11.0 implementation -", "com.squareup.okio:okio:3.9.0 implementation api",
+            "org.hamcrest:hamcrest:2.2 implementation compileOnly", ":core:charts api implementation", ":tools+fixtures testImplementation -",
+            "org.apache.commons:commons-lang3:3.17.0 runtimeOnly -", ":core:tide - implementation",
+            name = "build.gradle",
+        )
+        assertEquals(
+            listOf(
+                "dependencies" to "Used in this module but not declared: :core:tide",
+                "implementation libs.gson" to "com.google.code.gson:gson isn't used in this module",
+                "implementation" to "com.squareup.okio:okio is part of this module's API, so it should be 'api', not 'implementation'",
+                "implementation" to "org.hamcrest:hamcrest could be 'compileOnly', not 'implementation'",
+                "api" to ":core:charts isn't part of this module's API, so it should be 'implementation', not 'api'",
+                "testImplementation testFixtures(project(':tools'))" to ":tools (test fixtures) isn't used in this module",
+                "add('runtimeOnly', libs.lang)" to "org.apache.commons:commons-lang3 isn't used in this module",
+            ),
+            findings(),
+        )
+    }
+
+    fun `test the fixes in a Kotlin script leave the other lines alone`() {
+        val text = """
+            dependencies {
+                // Reads the timetable
+                implementation(libs.gson) // for now
+                implementation(libs.okio)
+
+                "implementation"(projects.tools) {
+                    exclude(group = "a")
+                }
+                testImplementation(libs.lang)
+            }
+            """.trimIndent()
+        fun after(fix: String): String {
+            script(
+                text, "com.google.code.gson:gson:2.11.0 implementation -", "com.squareup.okio:okio:3.9.0 implementation api",
+                ":tools implementation runtimeOnly", "org.slf4j:slf4j-api:2.0.13 - implementation", ":core:tide - testImplementation", "a:b:1.0 - api",
+            )
+            return fixed(fix).also { startAgain() }
+        }
+        assertEquals(text.replace("    implementation(libs.gson) // for now\n", ""), after("Remove the unused dependency"))
+        assertEquals(text.replace("implementation(libs.okio)", "api(libs.okio)"), after("Change to 'api'"))
+        assertEquals(text.replace("\"implementation\"", "\"runtimeOnly\""), after("Change to 'runtimeOnly'"))
+        assertEquals(text.replace("    }\n", "    }\n    implementation(libs.slf4j.api)\n"), after("Declare implementation(libs.slf4j.api)"))
+        assertEquals(text.replace("lang)\n", "lang)\n    testImplementation(projects.core.tide)\n"), after("Declare testImplementation(projects.core.tide)"))
+        assertEquals(text.replace("    }\n", "    }\n    api(\"a:b:1.0\")\n"), after("Declare api(\"a:b:1.0\")"))
+        assertEquals(
+            text.replace("    }\n", "    }\n    implementation(libs.slf4j.api)\n    api(\"a:b:1.0\")\n")
+                .replace("lang)\n", "lang)\n    testImplementation(projects.core.tide)\n"),
+            after("Declare all 3"),
+        )
+    }
+
+    fun `test the fixes in a Groovy script write as it does`() {
+        val text = "dependencies {\n\timplementation 'a:a:1', { transitive = false }\n\timplementation 'a:b:1'\n}"
+        script(text, "a:b:1 implementation -", ":core:tide - implementation", "b:c:2 - api", name = "build.gradle")
+        assertSameElements(
+            fixes(), "Declare all 2", "Declare implementation project(':core:tide')", "Declare api 'b:c:2'", "Remove the unused dependency",
+        )
+        assertEquals(text.replace("'a:b:1'\n", "'a:b:1'\n\timplementation project(':core:tide')\n"),
+            fixed("Declare implementation project(':core:tide')"))
+    }
+
+    fun `test a statement that shares its line leaves the others`() {
+        val removals = mapOf(
+            "dependencies { implementation(\"a:b:1\") }" to "dependencies { }",
+            "dependencies { implementation(\"a:b:1\"); api(\"a:c:1\") }" to "dependencies { api(\"a:c:1\") }",
+            "dependencies { api(\"a:c:1\"); implementation(\"a:b:1\") }" to "dependencies { api(\"a:c:1\") }",
+            "dependencies {\n    implementation(\"a:b:1\");\n}" to "dependencies {\n}",
+            "dependencies {\n    if (x) {\n        implementation(\"a:b:1\") /* why */\n    }\n}" to "dependencies {\n    if (x) {\n    }\n}",
+        )
+        for ((before, after) in removals) {
+            script(before, "a:b:1 implementation -")
+            assertEquals(after, fixed("Remove the unused dependency"))
+            startAgain()
+        }
+        val additions = mapOf(
+            "dependencies {}" to "dependencies { api(\"a:b:1\") }",
+            "dependencies { }" to "dependencies { api(\"a:b:1\") }",
+            "dependencies { api(\"a:c:1\") }" to "dependencies { api(\"a:c:1\"); api(\"a:b:1\") }",
+            "dependencies {\n}" to "dependencies {\n    api(\"a:b:1\")\n}",
+            "dependencies {\n    // None yet\n\n}" to "dependencies {\n    // None yet\n    api(\"a:b:1\")\n\n}",
+        )
+        for ((before, after) in additions) {
+            script(before, "a:b:1 - api")
+            assertEquals(after, fixed("Declare api(\"a:b:1\")"))
+            startAgain()
+        }
+    }
+
+    fun `test source sets have configurations of their own`() {
+        script(
+            """
+            kotlin {
+                sourceSets {
+                    commonMain.dependencies {
+                        implementation(libs.gson)
+                        implementation(libs.okio)
+                    }
+                    val jvmMain by getting {
+                        dependencies {
+                            implementation(libs.gson)
+                        }
+                    }
+                }
+            }
+            dependencies {
+                implementation(libs.okio)
+            }
+            """,
+            "com.google.code.gson:gson:2.11.0 commonMainImplementation -", "com.squareup.okio:okio:3.9.0 commonMainImplementation commonMainApi",
+            "com.google.code.gson:gson:2.11.0 jvmMainImplementation commonMainImplementation",
+            "org.slf4j:slf4j-api:2.0.13 - jvmMainImplementation", "a:b:1 - iosMainImplementation",
+        )
+        assertEquals(
+            listOf(
+                "implementation(libs.gson)" to "com.google.code.gson:gson isn't used in this module",
+                "implementation" to "com.squareup.okio:okio is part of this module's API, so it should be 'api', not 'implementation'",
+                "dependencies" to "Used in this module but not declared: org.slf4j:slf4j-api",
+                "implementation" to "com.google.code.gson:gson should be 'commonMainImplementation', not 'jvmMainImplementation'",
+                "dependencies" to "Used in this module but not declared: a:b",
+            ),
+            findings(),
+        )
+        assertSameElements(
+            fixes(), "Remove the unused dependency", "Change to 'api'", "Declare implementation(libs.slf4j.api)",
+            "Declare iosMainImplementation(\"a:b:1\")",
+        )
+    }
+
+    fun `test a test suite is not the fixtures`() {
+        script(
+            """
+            testing {
+                suites {
+                    val test by getting(JvmTestSuite::class) {
+                        dependencies {
+                            implementation(libs.gson)
+                        }
+                    }
+                }
+            }
+            dependencies {
+                testFixturesImplementation(libs.gson)
+            }
+            """,
+            "com.google.code.gson:gson:2.11.0 testImplementation -", "a:b:1 - testFixturesApi", "a:c:1 - testImplementation",
+        )
+        assertEquals(
+            listOf(
+                "dependencies" to "Used in this module but not declared: a:c",
+                "implementation(libs.gson)" to "com.google.code.gson:gson isn't used in this module",
+                "dependencies" to "Used in this module but not declared: a:b",
+            ),
+            findings(),
+        )
+    }
+
+    fun `test blocks about other projects and unclear lines are left alone`() {
+        script(
+            """
+            buildscript { dependencies { implementation("a:b:1") } }
+            subprojects { dependencies { implementation("a:b:1") } }
+            project(":tools") { dependencies { implementation("a:b:1") } }
+            dependencies {
+                constraints { implementation("a:b:1") }
+                implementation(platform("a:b:1"))
+                implementation(project(":tools", "other"))
+                if (x) implementation("a:b:1")
+                listOf("a:b:1").forEach { implementation(it) }
+            }
+            """,
+            "a:b:1 implementation -", ":tools implementation -",
+        )
+        assertEmpty(findings())
+    }
+
+    fun `test part of a bundle is only pointed out`() {
+        script("dependencies {\n    implementation(libs.bundles.text)\n}", "com.google.code.gson:gson:2.11.0 implementation -")
+        assertEquals(listOf("implementation(libs.bundles.text)" to "com.google.code.gson:gson, from this bundle, isn't used in this module"), findings())
+        assertEmpty(fixes())
+    }
+
+    fun `test says nothing about a script that has changed since`() {
+        val text = "dependencies {\n    implementation(libs.gson)\n    api(libs.gson)\n}\n"
+        script(text, "com.google.code.gson:gson:2.11.0 implementation -", "com.google.code.gson:gson:2.11.0 api -")
+        assertSize(2, findings())
+        fixed("Remove the unused dependency")
+        assertEmpty("unsaved", findings())
+        FileDocumentManager.getInstance().saveAllDocuments()
+        for ((millis, count) in listOf(-1L to 0, 1L to 1)) {
+            Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(file("app/build.gradle.kts").timeStamp + millis))
+            gradleHasRun()
+            assertSize(count, findings())
+        }
+    }
+
+    fun `test says nothing without a report it understands`() {
+        val known = json(":app", "a:b:1 implementation -")
+        script("dependencies {\n    implementation(\"a:b:1\")\n}\n", "a:b:1 implementation -")
+        assertSize(1, findings())
+        val others = listOf(
+            "", "{", "[]", "null", "{}", known.replace("projectPath", "path"), known.replace("dependencyAdvice", "advice"),
+            known.replace("coordinates", "dependency"), known.replace("identifier", "id"), known.replace("fromConfiguration", "from"),
+            known.replace("\"type\"", "\"kind\""), known.replace("\"implementation\"", "[1]"), known.dropLast(20),
+            known.replace("\"module\"", "\"satellite\""),
+        )
+        for ((index, other) in others.withIndex()) {
+            assertFalse(other, other == known)
+            report("app", "build.gradle.kts", other)
+            // A file with the same time isn't read again.
+            Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(System.currentTimeMillis() + 5000 + index))
+            gradleHasRun()
+            assertEmpty(other, findings())
+            // So that the next one has something to hide.
+            report("app", "build.gradle.kts", known)
+            gradleHasRun()
+            assertSize(1, findings())
+        }
+        Files.delete(reportPath("app"))
+        gradleHasRun()
+        assertEmpty("no report", findings())
+    }
+
+    /** What the last sync knows of the module that the scripts are in. */
+    private fun syncWith(vararg extensions: String) {
+        val project = ProjectData(GradleConstants.SYSTEM_ID, "marina", rootPath, rootPath)
+        val data = ModuleData(":app", GradleConstants.SYSTEM_ID, "", ":app", "$rootPath/app", "$rootPath/app").apply { gradlePath = ":app" }
+        ExternalSystemModulePropertyManager.getInstance(fixture.module).setExternalOptions(GradleConstants.SYSTEM_ID, data, project)
+        val synced = DefaultGradleExtensions().also { all -> extensions.forEach { all.extensions += DefaultGradleExtension(it, "some.Type") } }
+        GradleExtensionsSettings.getInstance(this.project).add(rootPath, mapOf<String, GradleExtensions>(":app" to synced))
+    }
+
+    fun `test an old report says nothing once the plugin is gone`() {
+        script("dependencies {\n    implementation(\"a:b:1\")\n}", "a:b:1 implementation -")
+        syncWith("java", "dependencyAnalysis")
+        assertSize(1, findings())
+        assertTrue(isCheckOffered())
+        syncWith("java")
+        refreshOpenEditors(project)
+        settle()
+        assertEmpty(findings())
+        assertFalse(isCheckOffered())
+    }
+
+    fun `test a script that belongs to no module gets nothing`() {
+        write("notes/extra.gradle.kts", "dependencies {\n    implementation(\"a:b:1\")\n}")
+        report("notes", "extra.gradle.kts", json(":notes", "a:b:1 implementation -"))
+        open("notes/extra.gradle.kts")
+        assertEmpty(findings())
+    }
+
+    fun `test switching off and on again`() {
+        script("dependencies {\n    implementation(libs.gson)\n}", "com.google.code.gson:gson:2.11.0 implementation -")
+        assertSize(1, findings())
+        settings.change { it.copy(dependencyFindings = false) }
+        settle()
+        assertEmpty(findings())
+        assertFalse(isCheckOffered())
+        settings.change { it.copy(dependencyFindings = true) }
+        settle()
+        assertSize(1, findings())
+        assertTrue(isCheckOffered())
+        ToolbeltSettings.getInstance().setEnabled("catalogs", false)
+        settle()
+        assertEmpty(findings())
+        assertFalse(isCheckOffered())
+    }
+
+    private class Probe(private val action: AnAction) : AnAction() {
+        override fun getActionUpdateThread() = action.actionUpdateThread
+        override fun update(e: AnActionEvent) = action.update(e)
+        override fun actionPerformed(e: AnActionEvent) = Unit
+    }
+
+    private fun isCheckOffered() = fixture.testAction(Probe(ActionManager.getInstance().getAction(CHECK))).isEnabledAndVisible
+
+    private class Runner : GradleTaskRunner {
+        val runs = mutableListOf<ExternalSystemTaskExecutionSettings>()
+        lateinit var end: (Boolean) -> Unit
+        override fun run(settings: ExternalSystemTaskExecutionSettings, ended: (Boolean) -> Unit) {
+            end = ended
+            runs += settings
+        }
+    }
+
+    private fun recordRuns() = Runner().also { project.replaceService(GradleTaskRunner::class.java, it, testRootDisposable) }
+
+    private fun check(runner: Runner) {
+        val before = runner.runs.size
+        fixture.testAction(ActionManager.getInstance().getAction(CHECK))
+        PlatformTestUtil.waitWithEventsDispatching("Gradle was never asked", { runner.runs.size > before }, 30)
+    }
+
+    fun `test a check runs the plugin's task, and counts even if the report stays the same`() {
+        val runner = recordRuns()
+        script("dependencies {\n    implementation(libs.gson)\n}", "com.google.code.gson:gson:2.11.0 implementation -")
+        assertEmpty("never without a click", runner.runs)
+        WriteCommandAction.runWriteCommandAction(project) { fixture.editor.document.insertString(0, "// Another comment\n") }
+        assertEmpty(findings())
+
+        check(runner)
+        assertEquals(listOf(":app:projectHealth"), runner.runs.single().taskNames)
+        assertEquals(rootPath, runner.runs.single().externalProjectPath)
+        assertFalse("Gradle has to see the change", FileDocumentManager.getInstance().isFileModified(file("app/build.gradle.kts")))
+        Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(file("app/build.gradle.kts").timeStamp - 5000))
+        runner.end(false)
+        assertEmpty("the check failed", findings())
+        check(runner)
+        runner.end(true)
+        settle()
+        assertSize(1, findings())
+    }
+
+    fun `test a check from the top script is about every module`() {
+        val runner = recordRuns()
+        write("build.gradle.kts")
+        report("", "build.gradle.kts", json(":"))
+        open("build.gradle.kts")
+        check(runner)
+        assertEquals(listOf(":buildHealth"), runner.runs.single().taskNames)
+    }
+
+    fun `test offered only where the plugin is`() {
+        write("app/build.gradle.kts", "dependencies { }")
+        open("app/build.gradle.kts")
+        assertFalse("no sync, no report", isCheckOffered())
+        report("app", "build.gradle.kts", json(":app"))
+        assertTrue("a report", isCheckOffered())
+        open("settings.gradle.kts")
+        assertFalse(isCheckOffered())
+        open("gradle/libs.versions.toml")
+        assertFalse(isCheckOffered())
+    }
+
+    fun `test every unused dependency can go at once, and one undo brings them back`() {
+        val text = "dependencies {\n    implementation(\"a:a:1\")\n    api(\"a:b:1\")\n    implementation(\"a:c:1\")\n}"
+        script(text, "a:a:1 implementation -", "a:c:1 implementation -")
+        fixture.editor.caretModel.moveToOffset(text.indexOf("a:a"))
+        fixture.doHighlighting()
+        val fix = fixture.availableIntentions
+        val all = fix.singleOrNull { it.text.startsWith("Fix all") } ?: throw AssertionError(fix.map { it.text }.toString())
+        fixture.launchAction(all)
+        assertEquals("dependencies {\n    api(\"a:b:1\")\n}", fixture.editor.document.text)
+        // It asks first, as after any "Fix all".
+        TestDialogManager.setTestDialog(TestDialog.OK, testRootDisposable)
+        fixture.performEditorAction(IdeActions.ACTION_UNDO)
+        assertEquals(text, fixture.editor.document.text)
+    }
+}
