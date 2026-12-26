@@ -231,7 +231,7 @@ Adam asked for this on 2026-12-25: the Gradle modules and how they depend on eac
 **What it shows**
 - A box for each module, labelled with its path, such as `:feature:login`. The root project has its name instead, and is only there if something connects to it. Boxes are tinted by the first part of the path, so `:feature` and `:core` stand apart.
 - An arrow for each dependency that a build script declares, in either language: `project(":core:model")`, `projects.core.model`, and inside Kotlin Multiplatform source sets.
-- A dashed arrow for one that only the last sync knows, because a convention plugin or code added it. The synced model also lists what a module gets through its dependencies. Those aren't drawn, or everything would point at everything.
+- A dashed arrow for one that only the last sync knows, because a convention plugin or code added it. The synced model also lists what a module gets through its dependencies. Those aren't drawn, or everything would point at everything. Where the two can't be told apart, there is no arrow.
 - Test dependencies are left out until you switch them on, and then they are dotted. They can go in circles, and never decide where a box goes.
 - Modules that nothing connects are in a block of their own. A folder that is only a module because of the ones inside it is left out.
 - Modules of included builds are there too, with the path the main build would use, such as `:build-logic:convention`.

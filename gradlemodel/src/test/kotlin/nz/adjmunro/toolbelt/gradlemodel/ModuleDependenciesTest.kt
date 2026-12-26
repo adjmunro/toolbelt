@@ -49,6 +49,14 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
 
     private fun assertDependencies(vararg expected: String) = assertEquals(expected.sorted(), dependencies())
 
+    /** With the module map switched off, or the IDE closed. */
+    private fun whileNobodyIsThere(action: () -> Unit) {
+        remembering.cancel()
+        PlatformTestUtil.waitWithEventsDispatching("still running", { remembering.isCompleted }, 10)
+        action()
+        remember()
+    }
+
     /** Includes [paths], each with a folder but no script yet. */
     private fun modules(vararg paths: String, name: String = "shop") {
         for (path in paths) fixture.tempDirFixture.findOrCreateDir("sandbox/${dir(path)}")
@@ -491,20 +499,27 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
     fun `test a script that changed while no one was there says nothing about what plugins add`() {
         shop()
         syncedShop(isNew = false)
-        // No editor has it, so what it said is gone. The arrow to :analytics could be one that someone has just removed.
-        writeOutside("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later")
+        // What it said is gone, so the arrow to :analytics could be one that someone has removed.
+        whileNobodyIsThere { save("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later") }
         assertDependencies(":app -> :feature", ":feature -> :core", ":analytics -> :logging")
         syncedShop()
         assertDependencies(":app -> :feature", ":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")
     }
 
+    fun `test the same for the script of a parent, which can add things to every module`() {
+        shop()
+        write("build.gradle.kts", "subprojects { }")
+        syncedShop(isNew = false)
+        whileNobodyIsThere { save("build.gradle.kts", "") }
+        assertDependencies(":app -> :feature", ":feature -> :core", ":analytics -> :logging")
+    }
+
     fun `test switched off it keeps nothing, and on again it is careful`() {
         shop()
-        remembering.cancel()
-        PlatformTestUtil.waitWithEventsDispatching("still running", { remembering.isCompleted }, 10)
-        syncedShop()
-        save("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later")
-        remember()
+        whileNobodyIsThere {
+            syncedShop()
+            save("feature/build.gradle.kts", needs("implementation(project(\":core\"))") + "\n// Later")
+        }
         // The arrow to :analytics could be one that someone took out in the meantime.
         assertDependencies(":app -> :feature", ":feature -> :core", ":analytics -> :logging")
 

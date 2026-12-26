@@ -10,9 +10,9 @@ Knows which Gradle builds and modules a project has, and how the modules depend 
 [`moduleDependencies(project)`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/GradleBuilds.kt) puts the same two sources together:
 
 - **The build scripts as they are now.** [`BuildScript`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/script/BuildScript.kt) reads `project(":a")`, `projects.a` and the like, in Kotlin and Groovy, and notes whether they are for tests. Those are declared.
-- **The last sync, for what the scripts don't explain.** The IDE has a module's whole classpath, so [`unexplained`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/Unexplained.kt) leaves out whatever comes through another module. [`ModuleDependencies`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/ModuleDependencies.kt) remembers what the scripts said at that sync, so a dependency you have just removed doesn't come back as one that a plugin added.
+- **The last sync, for what the scripts don't explain.** The IDE has a module's whole classpath, so [`unexplained`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/Unexplained.kt) leaves out whatever comes through another module. If the code of a module can use another one directly, and nothing on the way there passes it on with `api`, then something added it right there. [`ModuleDependencies`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/ModuleDependencies.kt) remembers what the scripts said at that sync, so a dependency you have just removed doesn't come back as one that a plugin added. It only does that while someone runs `rememberScripts(project)`.
 
-[`GradleChanges`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/GradleChanges.kt) says when any of this may have changed.
+[`GradleChanges`](src/main/kotlin/nz/adjmunro/toolbelt/gradlemodel/GradleChanges.kt) says when any of this may have changed. While nobody listens it does nothing.
 
 It never runs Gradle and needs no index.
 

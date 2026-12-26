@@ -17,20 +17,13 @@ import nz.adjmunro.toolbelt.gradlemodel.script.Mention
 import nz.adjmunro.toolbelt.gradlemodel.script.Part
 import nz.adjmunro.toolbelt.gradlemodel.script.ProjectAccessors
 import nz.adjmunro.toolbelt.gradlemodel.script.buildScript
+import java.util.BitSet
 import java.util.concurrent.ConcurrentHashMap
 
 /** Puts the synced dependencies and the build scripts together. */
 @Service(Service.Level.PROJECT)
 internal class ModuleDependencies(private val project: Project) {
     private val model get() = GradleModel.getInstance(project)
-
-    /** A project of a build, by the real path of the build's folder. */
-    private data class Key(val root: String, val path: String)
-
-    /** Some of the code of a project. */
-    private data class Node(val project: Key, val part: Part)
-
-    private data class Link(val from: Node, val to: Node)
 
     /** Whether someone wants to know what the scripts said at the last sync. Without that nothing is kept. */
     @Volatile
@@ -40,7 +33,7 @@ internal class ModuleDependencies(private val project: Project) {
      * What each build script said at the last sync. A dependency that is synced and that no script has may come from a
      * plugin or from code we can't read. If the script did have it, someone has removed it.
      */
-    private val scriptsAtSync = ConcurrentHashMap<Key, Lazy<BuildScript>>()
+    private val scriptsAtSync = ConcurrentHashMap<ProjectKey, Lazy<BuildScript>>()
 
     private class Original(val stamp: Long, val script: Lazy<BuildScript>)
 
@@ -91,9 +84,9 @@ internal class ModuleDependencies(private val project: Project) {
     }
 
     fun read(builds: List<GradleBuild>): List<ModuleDependency> {
-        val modules = LinkedHashMap<Key, GradleModule>()
+        val modules = LinkedHashMap<ProjectKey, GradleModule>()
         for (build in builds) for (module in build.modules) modules[keyOf(build, module)] = module
-        val dependencies = LinkedHashMap<Pair<Key, Key>, ModuleDependency>()
+        val dependencies = LinkedHashMap<Pair<ProjectKey, ProjectKey>, ModuleDependency>()
         fun add(link: Link, isDeclared: Boolean) {
             val pair = link.from.project to link.to.project
             val one = ModuleDependency(modules[pair.first] ?: return, modules[pair.second] ?: return, link.from.part != Part.MAIN, isDeclared)
@@ -126,9 +119,9 @@ internal class ModuleDependencies(private val project: Project) {
         private val then = scriptsAtSync.filterTo(HashMap()) { it.key.root == root }
 
         /** Projects whose script has changed since, and no one knows what it said. */
-        private val unknown = HashSet<Key>()
+        private val unknown = HashSet<ProjectKey>()
 
-        private val now: Map<Key, BuildScript> = build.modules.associate { module ->
+        private val now: Map<ProjectKey, BuildScript> = build.modules.associate { module ->
             ProgressManager.checkCanceled()
             val key = keyOf(build, module)
             val file = module.script
@@ -148,14 +141,14 @@ internal class ModuleDependencies(private val project: Project) {
         fun declared(): List<Link> = declaredIn(now, accessors(build.modules.map { it.path })).map { it.first }
 
         /** Every dependency in [scripts], and whether whoever uses the module can use it too. */
-        private fun declaredIn(scripts: Map<Key, BuildScript>, accessors: ProjectAccessors): List<Pair<Link, Boolean>> = scripts.flatMap { (key, script) ->
+        private fun declaredIn(scripts: Map<ProjectKey, BuildScript>, accessors: ProjectAccessors): List<Pair<Link, Boolean>> = scripts.flatMap { (key, script) ->
             script.dependencies.mapNotNull { dependency ->
                 val from = if (dependency.from == null) key.path else dependency.from.path(key.path, accessors) ?: return@mapNotNull null
                 val to = dependency.to.path(key.path, accessors) ?: return@mapNotNull null
                 // A test source set can have any name, and the sync knows what it is for.
-                val sourceSets = synced?.let { syncedDependencies?.sourceSetsOf(it.root, from) }.orEmpty()
+                val sourceSets = syncedDependencies?.sourceSets?.get(ProjectKey(root, from)).orEmpty()
                 val part = dependency.sourceSets.mapNotNull(sourceSets::get).firstOrNull { it != Part.MAIN } ?: dependency.part
-                Link(Node(Key(root, from), part), Node(Key(root, to), if (dependency.onFixtures) Part.FIXTURES else Part.MAIN)) to dependency.isPassedOn
+                Link(CodePart(ProjectKey(root, from), part), CodePart(ProjectKey(root, to), if (dependency.onFixtures) Part.FIXTURES else Part.MAIN)) to dependency.isPassedOn
             }
         }
 
@@ -165,62 +158,70 @@ internal class ModuleDependencies(private val project: Project) {
          */
         fun onlySynced(): Pair<List<Link>, List<Link>> {
             if (synced == null || syncedDependencies == null) return emptyList<Link>() to emptyList()
-            val roots = HashMap<String, String>()
-            fun nodeOf(part: SyncedPart) = Node(Key(roots.getOrPut(part.root) { model.directory(part.root)?.realPath ?: part.root }, part.path), part.part)
-            val all = HashMap<Link, MutableSet<Classpath>>()
-            for ((from, to, classpath) in syncedDependencies.all) {
-                val link = Link(nodeOf(from), nodeOf(to))
-                if (link.from.project != link.to.project) all.getOrPut(link, ::HashSet) += classpath
-            }
-
             val then = then.mapValues { it.value.value }
             val accessors = accessors(synced.projects.keys + build.modules.map { it.path })
             val declared = declaredIn(then, accessors)
-            val certain = notPassedOn(all, declared)
+            val certain = notPassedOn(syncedDependencies, declared)
             // The other builds are part of the way from one module to the next, but each reports for itself.
             val removed = Removed(then, accessors)
-            fun isWanted(link: Link) = link.from.project.root == root && link.from.project !in unknown && !removed.has(link)
-            return certain.filter(::isWanted) to unexplained(declared.map { it.first } + certain, all.keys).filter(::isWanted)
+            // A project above may have said something about this one too.
+            fun isKnown(key: ProjectKey) = above(key).none { it in unknown }
+            fun isWanted(link: Link) = link.from.project.root == root && isKnown(link.from.project) && !removed.has(link)
+            return certain.filter(::isWanted) to unexplained(declared.map { it.first } + certain, syncedDependencies.links.keys).filter(::isWanted)
         }
 
         /**
-         * Those of [all] that the code itself can use, and that no other module it uses can have passed on. So something has
+         * Those of [synced] that the code itself can use, and that no other module it uses can have passed on. So something has
          * added them right there. In doubt it leaves one out.
          */
-        private fun notPassedOn(all: Map<Link, Set<Classpath>>, declared: List<Pair<Link, Boolean>>): List<Link> {
-            val passedOn = declared.groupBy({ it.first }, { it.second }).mapValues { (_, each) -> each.any { it } }
-            val onCompile = all.filterValues { Classpath.COMPILE in it }.keys.groupBy({ it.from }, { it.to })
-            fun mayPassOn(link: Link): Boolean = link.from.project == link.to.project || passedOn[link]
-                ?: all[link]?.any { it != Classpath.RUNTIME } ?: false
-            return onCompile.flatMap { (from, targets) ->
+        private fun notPassedOn(synced: SyncedDependencies, declared: List<Pair<Link, Boolean>>): List<Link> {
+            val isPassedOn = declared.groupBy({ it.first }, { it.second }).mapValues { (_, each) -> each.any { it } }
+            // Numbers, as there can be a great many of these, and each is compared with all that are next to it.
+            val numbers = HashMap<CodePart, Int>()
+            fun number(node: CodePart) = numbers.getOrPut(node) { numbers.size }
+            val passedOnBy = HashMap<Int, BitSet>()
+            fun passOn(link: Link) = passedOnBy.getOrPut(number(link.from), ::BitSet).set(number(link.to))
+            for ((link, classpaths) in synced.links) if (link !in isPassedOn && classpaths.any { it != Classpath.RUNTIME }) passOn(link)
+            for ((link, isPassed) in isPassedOn) if (isPassed) passOn(link)
+
+            return synced.onCompile.flatMap { (from, targets) ->
                 ProgressManager.checkCanceled()
+                val fromOthers = BitSet()
+                fun has(node: CodePart) = passedOnBy[number(node)]?.let(fromOthers::or)
+                for (to in targets) {
+                    has(to)
+                    // The fixtures of a module can pass on the module itself.
+                    if (to.part != Part.MAIN) fromOthers.set(number(to.copy(part = Part.MAIN)))
+                }
                 val main = from.copy(part = Part.MAIN)
-                val fixtures = from.copy(part = Part.FIXTURES)
-                targets.filter { to ->
-                    val link = Link(from, to)
-                    link !in passedOn && targets.none { it != to && mayPassOn(Link(it, to)) } &&
-                        // Tests have whatever the code they test has, and what the fixtures pass on.
-                        (from.part != Part.TEST || Link(main, to) !in all && Link(main, to) !in passedOn && !mayPassOn(Link(fixtures, to)))
-                }.map { Link(from, it) }
+                if (from.part == Part.TEST) has(from.copy(part = Part.FIXTURES))
+                targets.map { Link(from, it) }.filter { link ->
+                    // Tests have whatever the code they test has.
+                    val isInherited = from.part == Part.TEST && Link(main, link.to).let { it in synced.links || it in isPassedOn }
+                    link !in isPassedOn && !isInherited && !fromOthers[number(link.to)]
+                }
             }
         }
 
+        /** [key] and every project above it. */
+        private fun above(key: ProjectKey): Sequence<ProjectKey> =
+            generateSequence(key.path) { path -> path.takeIf { it != ":" }?.substringBeforeLast(':')?.ifEmpty { ":" } }.map { ProjectKey(root, it) }
+
         /** What the scripts named at the sync and don't any longer. */
-        private inner class Removed(private val then: Map<Key, BuildScript>, private val accessors: ProjectAccessors) {
-            private val byProject = HashMap<Key, List<Pair<String, Part?>>>()
+        private inner class Removed(private val then: Map<ProjectKey, BuildScript>, private val accessors: ProjectAccessors) {
+            private val byProject = HashMap<ProjectKey, List<Pair<String, Part?>>>()
 
             fun has(link: Link): Boolean = link.to.project.root == root && removedFrom(link.from.project).any { (path, part) ->
                 // Something that was there for tests says nothing about the rest.
                 path == link.to.project.path && (part == null || part == Part.MAIN || link.from.part != Part.MAIN)
             }
 
-            private fun removedFrom(key: Key): List<Pair<String, Part?>> = byProject.getOrPut(key) {
+            private fun removedFrom(key: ProjectKey): List<Pair<String, Part?>> = byProject.getOrPut(key) {
                 // `subprojects { }` in the script of a project above.
-                val above = generateSequence(key.path) { path -> path.takeIf { it != ":" }?.substringBeforeLast(':')?.ifEmpty { ":" } }.map { Key(root, it) }
-                difference(key, BuildScript::mentions) + above.flatMap { difference(it, BuildScript::mentionsForOthers) }
+                difference(key, BuildScript::mentions) + above(key).flatMap { difference(it, BuildScript::mentionsForOthers) }
             }
 
-            private fun difference(key: Key, mentions: (BuildScript) -> Set<Mention>): List<Pair<String, Part?>> {
+            private fun difference(key: ProjectKey, mentions: (BuildScript) -> Set<Mention>): List<Pair<String, Part?>> {
                 fun paths(script: BuildScript?) = script?.let(mentions).orEmpty().mapNotNull { (project, part) -> project.path(key.path, accessors)?.let { it to part } }
                 return paths(then[key]) - paths(now[key]).toSet()
             }
@@ -228,27 +229,23 @@ internal class ModuleDependencies(private val project: Project) {
     }
 
     private fun unexplained(known: Collection<Link>, candidates: Collection<Link>): List<Link> {
-        val numbers = LinkedHashMap<Node, Int>()
-        fun number(node: Node) = numbers.getOrPut(node) { numbers.size }
+        val numbers = LinkedHashMap<CodePart, Int>()
+        fun number(node: CodePart) = numbers.getOrPut(node) { numbers.size }
         fun edges(links: Collection<Link>) = links.map { (from, to) -> Edge(number(from), number(to)) }
         val knownEdges = edges(known).toMutableList()
-        // In a circle the order decides, and a map has none.
-        val candidateEdges = edges(candidates.sortedWith(ORDER))
+        val candidateEdges = edges(candidates)
         // Tests can use the code they test and what it shares for them, and with that whatever those can.
         for (key in numbers.keys.mapTo(LinkedHashSet()) { it.project }) {
-            val (main, fixtures, test) = listOf(Part.MAIN, Part.FIXTURES, Part.TEST).map { number(Node(key, it)) }
+            val (main, fixtures, test) = listOf(Part.MAIN, Part.FIXTURES, Part.TEST).map { number(CodePart(key, it)) }
             knownEdges += listOf(Edge(fixtures, main), Edge(test, main), Edge(test, fixtures))
         }
         val nodes = numbers.keys.toList()
         return unexplained(numbers.size, knownEdges, candidateEdges).map { (from, to) -> Link(nodes[from], nodes[to]) }
     }
 
-    private fun keyOf(build: GradleBuild, module: GradleModule) = Key(build.root.realPath, module.path)
+    private fun keyOf(build: GradleBuild, module: GradleModule) = ProjectKey(build.root.realPath, module.path)
 
     companion object {
-        private val NODES = compareBy<Node>({ it.project.root }, { it.project.path }, { it.part })
-        private val ORDER = compareBy<Link, Node>(NODES) { it.from }.thenBy(NODES) { it.to }
-
         fun getInstance(project: Project): ModuleDependencies = project.service()
     }
 }

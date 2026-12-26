@@ -12,6 +12,8 @@ import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.DependencyScope
 import com.intellij.openapi.util.ModificationTracker
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
@@ -21,6 +23,7 @@ import org.jetbrains.plugins.gradle.model.data.GradleSourceSetData
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.gradleIdentityPathOrNull
 import org.jetbrains.plugins.gradle.util.gradlePathOrNull
+import java.util.EnumSet
 
 /** A build as the last sync that worked left it. */
 data class SyncedBuild(
@@ -75,13 +78,13 @@ private fun readSyncedBuilds(project: Project): List<SyncedBuild> = gradleData(p
         }
 }
 
-/** Some of the code of a project: that of its main source sets, or that of its tests. */
-internal data class SyncedPart(
-    /** The folder of the build. */
-    val root: String,
-    val path: String,
-    val part: Part,
-)
+/** A project of a build, by the real path of the build's folder. */
+internal data class ProjectKey(val root: String, val path: String)
+
+/** Some of the code of a project. */
+internal data class CodePart(val project: ProjectKey, val part: Part)
+
+internal data class Link(val from: CodePart, val to: CodePart)
 
 /** Which classpath of a project another one is on, as far as the synced model can be trusted to say. */
 internal enum class Classpath {
@@ -93,20 +96,21 @@ internal enum class Classpath {
     UNKNOWN,
 }
 
-internal data class SyncedDependency(val from: SyncedPart, val to: SyncedPart, val classpath: Classpath)
-
+/**
+ * What the code of each project can use from the others. The IDE has everything on the classpath, so what comes through
+ * another project is there too. A big project has a great many of these, and they only change with a sync.
+ */
 internal class SyncedDependencies(
-    val all: Set<SyncedDependency>,
+    /** By which classpaths of its source sets say so. */
+    val links: Map<Link, Set<Classpath>>,
     /** What each source set of a project is for, by its name. */
-    private val sourceSets: Map<SyncedPart, Map<String, Part>>,
+    val sourceSets: Map<ProjectKey, Map<String, Part>>,
 ) {
-    fun sourceSetsOf(root: String, path: String): Map<String, Part> = sourceSets[SyncedPart(root, path, Part.MAIN)].orEmpty()
+    /** What the code of each project can use itself. */
+    val onCompile: Map<CodePart, List<CodePart>> = links.entries.filter { Classpath.COMPILE in it.value }.groupBy({ it.key.from }, { it.key.to })
 }
 
-/**
- * What the code of each project can use from the others, by the linked build it was synced with. The IDE has everything on
- * the classpath, so what comes through another project is there too.
- */
+/** By the linked build it was synced with. */
 internal fun syncedDependencies(project: Project): Map<String, SyncedDependencies> =
     CachedValuesManager.getManager(project).getCachedValue(project) {
         CachedValueProvider.Result.create(readSyncedDependencies(project), syncTracker(project))
@@ -116,34 +120,37 @@ private fun readSyncedDependencies(project: Project): Map<String, SyncedDependen
     val structure = info.externalProjectStructure ?: return@mapNotNull null
     val modules = ExternalSystemApiUtil.findAll(structure, ProjectKeys.MODULE)
     fun prefixOf(module: ModuleData) = module.gradlePathOrNull?.let { path -> (module.gradleIdentityPathOrNull ?: path).removeSuffix(path) }
-    val roots = modules.filter { it.data.gradlePathOrNull == ":" }.associate { prefixOf(it.data) to it.data.linkedExternalProjectPath }
+    val roots = modules.filter { it.data.gradlePathOrNull == ":" }.associate { prefixOf(it.data) to realPathOf(it.data.linkedExternalProjectPath) }
 
     // The IDE has a module for each source set too, and those are what the dependencies are between.
-    val parts = LinkedHashMap<DataNode<out ModuleData>, SyncedPart>()
-    val sourceSets = HashMap<SyncedPart, Map<String, Part>>()
+    val parts = LinkedHashMap<DataNode<out ModuleData>, CodePart>()
+    val sourceSets = HashMap<ProjectKey, Map<String, Part>>()
     for (module in modules) {
-        val whole = SyncedPart(roots[prefixOf(module.data)] ?: continue, module.data.gradlePathOrNull ?: continue, Part.MAIN)
-        parts[module] = whole
+        val key = ProjectKey(roots[prefixOf(module.data)] ?: continue, module.data.gradlePathOrNull ?: continue)
+        parts[module] = CodePart(key, Part.MAIN)
         val own = ExternalSystemApiUtil.findAll(module, GradleSourceSetData.KEY)
-        for (sourceSet in own) parts[sourceSet] = whole.copy(part = partOf(sourceSet))
-        sourceSets[whole] = own.associate { it.data.sourceSetName to parts.getValue(it).part }
+        for (sourceSet in own) parts[sourceSet] = CodePart(key, partOf(sourceSet))
+        sourceSets[key] = own.associate { it.data.sourceSetName to parts.getValue(it).part }
     }
     val byId = parts.entries.associate { (node, part) -> node.data.id to part }
-    val dependencies = LinkedHashSet<SyncedDependency>()
+    val links = LinkedHashMap<Link, EnumSet<Classpath>>()
     for ((node, part) in parts) {
         ProgressManager.checkCanceled()
         val used = ExternalSystemApiUtil.findAll(node, ProjectKeys.MODULE_DEPENDENCY).map { it.data }
-        val tellsCompile = tellsCompileClasspath(node, sourceSets[part.copy(part = Part.MAIN)].orEmpty(), used)
+        val tellsCompile = tellsCompileClasspath(node, sourceSets[part.project].orEmpty(), used)
         for (dependency in used) {
             val to = byId[dependency.target.id] ?: continue
+            if (to.project == part.project) continue
             // Without a module for each source set, only the scope tells the tests apart.
             val from = if (dependency.scope == DependencyScope.TEST && part.part == Part.MAIN) part.copy(part = Part.TEST) else part
             val classpath = if (!tellsCompile) Classpath.UNKNOWN else if (dependency.scope == DependencyScope.RUNTIME) Classpath.RUNTIME else Classpath.COMPILE
-            if (from != to) dependencies += SyncedDependency(from, to, classpath)
+            links.getOrPut(Link(from, to)) { EnumSet.noneOf(Classpath::class.java) } += classpath
         }
     }
-    structure.data.linkedExternalProjectPath to SyncedDependencies(dependencies, sourceSets)
+    structure.data.linkedExternalProjectPath to SyncedDependencies(links, sourceSets)
 }.toMap()
+
+private fun realPathOf(path: String): String = LocalFileSystem.getInstance().findFileByPath(FileUtil.toSystemIndependentName(path))?.realPath ?: path
 
 /**
  * Whether the scopes of what [node] uses say what is on its compile classpath. I looked at what a sync leaves behind for each

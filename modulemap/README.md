@@ -8,7 +8,7 @@ Shows the Gradle modules and how they depend on each other. Click one to open it
 
 - **A box for each module**, with the app on the left and what it depends on to its right. Modules that share the first part of their path, such as `:feature`, have the same tint. Modules of included builds are there too, and those that nothing connects are at the bottom.
 - **A plain arrow** is a dependency that a build script declares.
-- **A dashed arrow** is one that only the last sync knows, because a convention plugin or some code added it. What a module merely gets through another one has no arrow.
+- **A dashed arrow** is one that only the last sync knows, because a convention plugin or some code added it. What a module merely gets through another one has no arrow, and neither has anything where the sync can't tell.
 - **A dotted arrow** is a dependency for tests. These are hidden until you turn on "Show Test Dependencies" at the top of the tool window. Turning them on moves no boxes.
 
 Point at a module or select it, and its arrows and the modules at the other ends stand out.
@@ -47,13 +47,16 @@ Open it with View, Tool Windows, Module Map, or its button at the bottom left. I
 
 [`ModuleMapPanel`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/ModuleMapPanel.kt) reads the modules again after a sync, an edit to a script, saved or not, and when files come or go. Reading and layout happen off the EDT, and nothing happens while the tool window is hidden.
 
-With 500 modules and 3,700 dependencies, a read takes about 50 ms, or 600 ms the first time, and the layout about 20 ms.
+With 500 modules and nearly 4,000 dependencies, the layout takes less than 0.1 s. A read takes about 0.2 s once there has been a sync, and up to a second the first time.
 
 ## Limits
 
 - **A dependency that a loop, a function or a convention plugin adds is only known after a sync.** If you take it out of the plugin, its dashed arrow stays until the next one.
+- **Some of what a plugin adds looks just like what comes through another module, and then it has no arrow.** If a plugin adds `:analytics` to both `:app` and `:feature`, and `:app` uses `:feature`, only `:feature` has a dashed arrow to it. The same goes for a module that is only needed at run time, and for the native and Android parts of a multiplatform module, unless it's needed there and nothing else leads to it.
+- If a script changes while the IDE is closed or the map is switched off, nobody knows what a plugin added and what was taken out. So its module, and those below it, have no dashed arrows until the next sync.
+- A script that you save while a sync is running counts as what that sync saw. If you took something out of it just then, it has a dashed arrow until the next sync.
 - A dependency on an included build that a script writes as `group:name` has a dashed arrow.
-- If you take a dependency out of a script while the IDE is closed, it has a dashed arrow until the next sync.
+- A few ways to write a dependency are only understood after a sync, such as a Groovy list of projects.
 - Arrows for tests go straight to their module, behind any boxes in between.
 - There are eight tints. With more groups than that, some have none.
 - A module that nothing depends on is next to the first thing it needs, so a second app can be further to the right.
