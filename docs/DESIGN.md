@@ -219,6 +219,40 @@ Adam asked for this on 2026-12-25: a file browser for only the Gradle files and 
 - The list is right before the first sync too, from the settings script. It keeps up with syncs, edits to the settings script, and files that come and go.
 - Everything slow happens off the EDT. The selection and the scroll position survive an update.
 
+## Module map
+
+Adam asked for this on 2026-12-25: the Gradle modules and how they depend on each other, on a canvas, where clicking a module opens its build file. The details are **decided 2026-12-26**.
+
+**Where it is**
+- A tool window of its own, "Module Map", at the bottom, so it is wide. It can sit in a palette, on another screen for instance. An editor tab would be hidden by the build file that a click opens.
+- It is only there in projects that use Gradle.
+
+**What it shows**
+- A box for each module, labelled with its path, such as `:feature:login`. The root project has its name instead, and is only there if something connects to it. Boxes are tinted by the first part of the path, so `:feature` and `:core` stand apart.
+- An arrow for each dependency that a build script declares, in either language: `project(":core:model")`, `projects.core.model`, and inside Kotlin Multiplatform source sets.
+- A dashed arrow for one that only the last sync knows, because a convention plugin or code added it. The synced model also lists what a module gets through its dependencies. Those aren't drawn, or everything would point at everything.
+- Test dependencies are left out until you switch them on, and then they are dotted. They can go in circles, and never decide where a box goes.
+- Modules that nothing connects are in a block of their own. A folder that is only a module because of the ones inside it is left out.
+- Modules of included builds are there too, with the path the main build would use, such as `:build-logic:convention`.
+
+**How it is laid out**
+- From left to right: the app on the left, what it depends on to its right. Labels are wide and flat, so stacking them fits far more than putting them side by side.
+- The order in each column keeps crossings low. The same modules always give the same map.
+- Drawn by us with Swing. The IDE's own diagrams are only in the paid IntelliJ IDEA, and a graph library would be one more thing to trust.
+
+**How it behaves**
+- Click a module to select it and open its build file. The map keeps the focus. Double click or Enter goes to the editor.
+- Pointing at a module, or selecting one, brings out its arrows and the modules at the other ends, and fades the rest.
+- "Show Only Connected" leaves the selected module, everything it depends on and everything that depends on it, near or far.
+- Drag the background or scroll to move around. ⌘ scroll or pinch to zoom where the pointer is. A button fits everything in.
+- Type to jump to a module. The arrow keys go from box to box.
+- Right-click has "Open Build File", "Copy Module Path" and "Show Only Connected".
+- It is right before the first sync too, from the scripts, and keeps up with edits, syncs and files that come and go. The zoom, the place and the selection survive an update.
+- Everything slow happens off the EDT. 500 modules must stay smooth.
+
+**What it needs from `gradlemodel`**
+- The dependencies between modules, and a signal that something may have changed. The Gradle files view has that signal today, and will share it.
+
 ## Definition of done
 
 - Unit or fixture tests cover each feature's logic, and `./gradlew check buildPlugin verifyPlugin` passes.
@@ -228,9 +262,8 @@ Adam asked for this on 2026-12-25: a file browser for only the Gradle files and 
 
 ## Next ideas
 
-Adam listed these on 2026-12-25, with the Gradle files view. Neither is designed yet.
+Adam listed this on 2026-12-25, with the Gradle files view and the module map. It isn't designed yet.
 
-- **Module map.** The Gradle modules and how they depend on each other, on a canvas. Clicking a module opens its build file.
 - **Vertical map.** Pick a class or function and see everything it connects to from network and storage up to the UI, on a canvas, with unrelated code left out. From a repository you'd see the screens, the network classes and the DI module. From a screen, its domain layer, data layer and DTOs.
   - You can navigate through it, following connections from one node to the next.
   - Opening a node goes to the exact line of that function, not just the file.

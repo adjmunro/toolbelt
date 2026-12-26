@@ -61,6 +61,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | agent: readmes | A README with pictures for each module, linked from the main one. Taking the pictures found that "Why This Version?" never worked in a real IDE | merged |
 | 2026-12-26 | main | Fixed "Why This Version?": the IDE refuses a light service whose class is open. `ServicesTest` now checks every module for that. Also the mismatch tooltip's frame and place, the width of the Module column, and the wrong text under "Allow network access" | done |
 | 2026-12-26 | main | Final run with the Gradle files view: 1,163 tests pass, verifier Compatible, zip built, seen off screen on its own and in a palette with nothing logged | done |
+| 2026-12-26 | main | Pushed up to `3b98a94`, on Adam's word. He said to move on, so the module map is next. Design written | done |
+| 2026-12-26 | agent: modulemap | `gradlemodel` learns dependencies between modules, and the new `modulemap` module draws them | running |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
