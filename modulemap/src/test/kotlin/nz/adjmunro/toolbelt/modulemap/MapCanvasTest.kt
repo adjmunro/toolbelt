@@ -78,11 +78,19 @@ class MapCanvasTest : BasePlatformTestCase() {
         canvas.show(drawing(ModuleMap(emptyList(), emptyList())))
         canvas.show(drawing(map))
         assertEquals(view, canvas.view)
+
+        // Another branch, with more modules.
+        val middle = map.modules.indices.minBy { canvas.middleOf(it).distance(600.0, 200.0) }
+        val at = canvas.middleOf(middle)
+        canvas.select(middle)
+        canvas.show(drawing(ModuleMap(emptyList(), emptyList())))
+        canvas.show(drawing(many(70, 2)))
+        assertTrue("from $at to ${canvas.middleOf(middle)}", canvas.middleOf(middle).distance(at) <= 1.0)
     }
 
     fun `test the zoom and the place survive being squeezed to nothing`() {
         val canvas = canvas(many(40, 2))
-        canvas.zoom(4.0, Point(300, 200))
+        canvas.zoom(0.5, Point(300, 200))
         val view = canvas.view
         canvas.setBounds(0, 0, 1200, 0)
         canvas.setBounds(0, 0, 1200, 400)

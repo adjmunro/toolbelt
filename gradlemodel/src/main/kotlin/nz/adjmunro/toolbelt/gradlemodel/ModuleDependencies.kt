@@ -77,8 +77,6 @@ internal class ModuleDependencies(private val project: Project) {
         val builds = runReadActionBlocking { model.builds() }
         for (build in builds) {
             val synced = runReadActionBlocking { model.syncedBuildOf(build.root, build.main) } ?: continue
-            // Another linked project has been synced, not this one.
-            if (synced.isStale) continue
             scriptsAtSync.keys.removeIf { it.root == build.root.realPath && it.path !in synced.projects }
             for (module in build.modules) runReadActionBlocking {
                 val script = module.script?.takeIf { it.isValid && !synced.isOlderThan(it) } ?: return@runReadActionBlocking

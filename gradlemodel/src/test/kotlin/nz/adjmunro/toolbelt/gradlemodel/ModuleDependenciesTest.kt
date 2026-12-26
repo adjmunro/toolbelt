@@ -221,8 +221,8 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         )
         // What the last two end up doing is for the sync to say.
         assertDependencies(":app -> :a", ": -> :app")
-        script(":b", "rootProject.dependencies { \"implementation\"(project(\":b\")) }\nconfigure<JavaPluginExtension> { dependencies { implementation(project(\":a\")) } }")
-        assertDependencies(":app -> :a", ": -> :app", ": -> :b", ":b -> :a")
+        script(":b", "rootProject.dependencies { \"implementation\"(project(\":b\")) }\nrootProject { dependencies { \"api\"(project(\":a\")) } }\nconfigure<JavaPluginExtension> { dependencies { implementation(project(\":a\")) } }")
+        assertDependencies(":app -> :a", ": -> :app", ": -> :a", ": -> :b", ":b -> :a")
     }
 
     fun `test an accessor belongs to the build of its script`() {
@@ -325,8 +325,11 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
         script(":app", needs("implementation(project(\":a\"))"))
         val opened = symlink("opened")
         link(opened)
-        sync(SyncedModule(":", ""), synced(":app", main = listOf(":a", ":b")), synced(":a"), synced(":b"), linked = opened)
-        assertDependencies(":app -> :a", ":app -> :b (synced)")
+        // Gradle may report the folder by either path.
+        for (root in listOf(rootPath, opened)) {
+            sync(SyncedModule(":", ""), synced(":app", main = listOf(":a", ":b")), synced(":a"), synced(":b"), root = root, linked = opened)
+            assertDependencies(":app -> :a", ":app -> :b (synced)")
+        }
     }
 
     fun `test a sync of one linked project doesn't forget what another one's scripts said`() {
@@ -480,9 +483,9 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
     fun `test a branch switch after a restart, with a script open`() {
         shop()
         syncedShop(isNew = false)
-        assertNotNull(FileDocumentManager.getInstance().getDocument(file("app/build.gradle.kts")))
-        writeOutside("app/build.gradle.kts", "// Another branch")
-        assertDependencies(":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        assertNotNull(FileDocumentManager.getInstance().getDocument(file("feature/build.gradle.kts")))
+        writeOutside("feature/build.gradle.kts", "// Another branch")
+        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
     }
 
     fun `test a script that changed while no one was there says nothing about what plugins add`() {
@@ -513,11 +516,12 @@ class ModuleDependenciesTest : LinkedGradleTestCase() {
     fun `test a dependency removed after a restart, before anyone asked`() {
         shop()
         syncedShop(isNew = false)
-        val document = FileDocumentManager.getInstance().getDocument(file("app/build.gradle.kts"))!!
+        val document = FileDocumentManager.getInstance().getDocument(file("feature/build.gradle.kts"))!!
         WriteCommandAction.runWriteCommandAction(project) { document.setText("// Later") }
         WriteCommandAction.runWriteCommandAction(project) { document.setText("") }
         PsiDocumentManager.getInstance(project).commitAllDocuments()
-        assertDependencies(":feature -> :core", ":feature -> :analytics (synced)", ":analytics -> :logging")
+        // The first is gone, and the second is still known to be from a plugin.
+        assertDependencies(":app -> :feature", ":feature -> :analytics (synced)", ":analytics -> :logging")
     }
 
     fun `test a dependency that a loop adds, removed from the script`() {
