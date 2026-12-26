@@ -19,6 +19,7 @@ import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vcs.FileStatusListener
+import com.intellij.openapi.vcs.FileStatusManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.pom.Navigatable
 import com.intellij.psi.PsiFile
@@ -70,17 +71,16 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
         putClientProperty(FileEditorManagerKeys.OPEN_IN_PREVIEW_TAB, true)
         add(ScrollPaneFactory.createScrollPane(list, true), BorderLayout.CENTER)
 
-        val bus = project.messageBus.connect(this)
-        bus.subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
+        project.messageBus.connect(this).subscribe(FileEditorManagerListener.FILE_EDITOR_MANAGER, object : FileEditorManagerListener {
             override fun selectionChanged(event: FileEditorManagerEvent) {
                 // With the focus in the list, the user is looking for something else.
                 if (UIUtil.isShowing(list) && !list.hasFocus()) event.newFile?.let(::follow)
             }
         })
-        bus.subscribe(FileStatusListener.TOPIC, object : FileStatusListener {
+        FileStatusManager.getInstance(project).addFileStatusListener(object : FileStatusListener {
             override fun fileStatusesChanged() = list.repaint()
             override fun fileStatusChanged(virtualFile: VirtualFile) = list.repaint()
-        })
+        }, this)
     }
 
     fun start() {
