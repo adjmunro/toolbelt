@@ -104,7 +104,7 @@ private val TEST_NAME = Regex("(^t|T)ests?(?![a-z])")
 private val FIXTURES_NAME = Regex("(^t|T)estFixtures(?![a-z])")
 
 /** The paths of a build's projects by what a script calls them after `projects.`, such as `core.designSystem`. */
-internal class ProjectAccessors(rootName: String, paths: Collection<String>) {
+class ProjectAccessors(rootName: String, paths: Collection<String>) {
     val kotlin: Map<String, String> = accessors(rootName, paths, ::kotlinProperty)
     val groovy: Map<String, String> = accessors(rootName, paths, Introspector::decapitalize)
 
@@ -250,7 +250,7 @@ private val MANY_PROJECTS = setOf("subprojects", "allprojects", "childProjects")
 private val MANY_NAMED = Regex(MANY_PROJECTS.joinToString("|", "\\b(", ")\\b"))
 
 /** A call in either language. */
-private class Call(
+class Call(
     /** With its receiver. */
     val expression: PsiElement,
     val name: String?,
@@ -261,7 +261,7 @@ private class Call(
     val isTyped: Boolean,
 )
 
-private fun callOf(element: PsiElement): Call? = when (element) {
+fun callOf(element: PsiElement): Call? = when (element) {
     is KtQualifiedExpression -> (element.selectorExpression as? KtCallExpression)?.let(::callOf)
     is KtCallExpression -> {
         val qualified = (element.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == element }
@@ -302,6 +302,6 @@ private fun callWith(expression: PsiElement): Call? = when (val parent = express
 private val SAME_AGAIN = setOf("also", "apply")
 
 /** The calls whose lambdas or closures are around [element], from the inside out. */
-private fun blocksAround(element: PsiElement): Sequence<Call> = generateSequence(element.parent) { it.parent }
+fun blocksAround(element: PsiElement): Sequence<Call> = generateSequence(element.parent) { it.parent }
     .filter { it is KtLambdaExpression || it is GrClosableBlock }
     .mapNotNull { block -> generateSequence(block.parent) { it.parent }.take(3).firstNotNullOfOrNull(::callOf) }
