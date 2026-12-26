@@ -6,6 +6,7 @@ plugins {
 
 dependencies {
     implementation(project(":gradlemodel"))
+    testImplementation(testFixtures(project(":gradlemodel")))
     intellijPlatform {
         bundledPlugins(
             "com.intellij.gradle",
@@ -14,6 +15,10 @@ dependencies {
             "org.intellij.groovy",
         )
     }
+}
+
+tasks.named<WriteTestPluginXml>("writeTestPluginXml") {
+    includes.add("gradlemodel")
 }
 
 kotlin {

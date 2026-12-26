@@ -29,8 +29,8 @@ internal data class GradleFile(
     val differsAtEnd: Boolean get() = kind == Kind.MODULE || kind == Kind.PLUGIN
 }
 
-/** A Gradle build with its files, in the order they are shown. */
-internal data class GradleBuild(
+/** The files of a Gradle build, in the order they are shown. */
+internal data class BuildFiles(
     val root: VirtualFile,
     val name: String,
     /** Where it is, if the name doesn't say. */

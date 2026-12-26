@@ -4,10 +4,12 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.codeInspection.InspectionManager
 import com.intellij.codeInspection.ProblemsHolder
 import com.intellij.lang.annotation.HighlightSeverity
+import com.intellij.openapi.externalSystem.model.internal.InternalExternalProjectInfo
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
 import com.intellij.openapi.externalSystem.service.internal.ExternalSystemProcessingManager
+import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataManagerImpl
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.psi.PsiDocumentManager
 import com.intellij.psi.util.PsiTreeUtil
@@ -106,6 +108,19 @@ class UnknownProjectPathInspectionTest : GradleProjectTestCase() {
         sync(succeeded = false)
         open("app/build.gradle.kts", """project(":nope")""")
 
+        assertEmpty(problems())
+    }
+
+    fun `test nothing is flagged when a sync fails after a good one`() {
+        sync()
+        open("app/build.gradle.kts", """project(":nope")""")
+        assertNotEmpty(problems())
+
+        // The IDE keeps the model of the good one, which the failed one says nothing about.
+        val failed = InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, rootPath, null)
+        failed.lastImportTimestamp = System.currentTimeMillis() + 1
+        ProjectDataManagerImpl.getInstance().updateExternalProjectData(project, failed)
+        open("app/build.gradle.kts", """project(":nope")""")
         assertEmpty(problems())
     }
 

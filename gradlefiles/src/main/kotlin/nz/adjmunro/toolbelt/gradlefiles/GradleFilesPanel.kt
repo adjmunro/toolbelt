@@ -10,6 +10,7 @@ import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.PlatformCoreDataKeys
 import com.intellij.openapi.actionSystem.PlatformDataKeys
 import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -18,6 +19,7 @@ import com.intellij.openapi.fileEditor.FileEditorManagerKeys
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.vcs.FileStatusListener
 import com.intellij.openapi.vcs.FileStatusManager
 import com.intellij.openapi.vfs.VirtualFile
@@ -37,16 +39,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.awt.BorderLayout
+import java.awt.Component
+import java.awt.KeyboardFocusManager
 import java.awt.Point
+import java.beans.PropertyChangeListener
 import javax.swing.JViewport
+import javax.swing.SwingUtilities
 import kotlin.time.Duration.Companion.milliseconds
 
 /** The tool window. It reads the files while it is on screen, and does nothing while it is hidden. */
-internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFilesPanel>(BorderLayout()), UiDataProvider, Disposable {
+internal class GradleFilesPanel(
+    private val project: Project,
+    makeList: (Project, GradleRows) -> GradleFilesList = ::GradleFilesList,
+) : JBPanel<GradleFilesPanel>(BorderLayout()), UiDataProvider, Disposable {
     private val rows = GradleRows()
-    val list = GradleFilesList(project, rows)
+    val list = makeList(project, rows)
     private val copyPaste = CopyPasteDelegator(project, list)
-    private var builds: List<GradleBuild>? = null
+    private var builds: List<BuildFiles>? = null
+
+    /** How long to wait for more changes. A branch switch or a sync comes as many of them. */
+    internal var updateDelay = 300.milliseconds
 
     /** Set while this moves the selection itself, which must not open a file. */
     private var isSelecting = false
@@ -58,6 +70,20 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
 
         // Only for a toggle of its own, which there isn't.
         override fun setAutoScrollMode(state: Boolean) = Unit
+    }
+
+    /** The list had the focus, and no editor has had it since. */
+    private var wasBrowsing = false
+
+    /** Back to the file in the editor once the user is. A menu or a dialog in between is still part of browsing. */
+    private val focusListener = PropertyChangeListener { event ->
+        val owner = event.newValue as? Component ?: return@PropertyChangeListener
+        if (owner == list) {
+            wasBrowsing = true
+        } else if (wasBrowsing && FileEditorManager.getInstance(project).selectedEditors.any { SwingUtilities.isDescendingFrom(owner, it.component) }) {
+            wasBrowsing = false
+            editedFile()?.let(::follow)
+        }
     }
 
     init {
@@ -77,6 +103,12 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
                 if (UIUtil.isShowing(list) && !list.hasFocus()) event.newFile?.let(::follow)
             }
         })
+        ApplicationManager.getApplication().messageBus.connect(this).subscribe(FollowEditorListener.TOPIC, FollowEditorListener { on ->
+            if (on) editedFile()?.let(::follow)
+        })
+        val focus = KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        focus.addPropertyChangeListener(FOCUS_OWNER, focusListener)
+        Disposer.register(this) { focus.removePropertyChangeListener(FOCUS_OWNER, focusListener) }
         FileStatusManager.getInstance(project).addFileStatusListener(object : FileStatusListener {
             override fun fileStatusesChanged() = list.repaint()
             override fun fileStatusChanged(virtualFile: VirtualFile) = list.repaint()
@@ -90,8 +122,8 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
             val files = GradleFiles.getInstance(project)
             var isFirst = true
             files.changes.collect {
-                // A branch switch or a sync comes as many changes. The first list can't wait for them.
-                if (!isFirst) delay(300.milliseconds)
+                // The first list can't wait.
+                if (!isFirst) delay(updateDelay)
                 isFirst = false
                 val read = withContext(Dispatchers.Default) { files.read() }
                 withContext(Dispatchers.EDT) { show(read) }
@@ -100,7 +132,7 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
     }
 
     /** Puts [newBuilds] in the list, with the same rows selected and in the same place as before. */
-    fun show(newBuilds: List<GradleBuild>) {
+    fun show(newBuilds: List<BuildFiles>) {
         if (newBuilds == builds) return
         val before = rows.rows
         val selected = list.selectedValuesList.map { it.file }
@@ -131,7 +163,7 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
         if (before.none { it.file.file == edited } && !(list.hasFocus() && before.isNotEmpty())) follow(edited)
     }
 
-    private fun rowOf(file: GradleFile, builds: List<GradleBuild>): Int {
+    private fun rowOf(file: GradleFile, builds: List<BuildFiles>): Int {
         val files = builds.flatMap { it.files }
         return files.indexOfFirst { it.file == file.file }.takeIf { it >= 0 } ?: files.indexOfFirst { it.path == file.path }
     }
@@ -173,6 +205,7 @@ internal class GradleFilesPanel(private val project: Project) : JBPanel<GradleFi
     override fun dispose() = Unit
 
     companion object {
+        private const val FOCUS_OWNER = "focusOwner"
         val SELECTED: DataKey<List<GradleFile>> = DataKey.create("nz.adjmunro.toolbelt.gradlefiles.selected")
     }
 }

@@ -5,7 +5,11 @@ import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.module.ModuleManager
 import com.intellij.openapi.roots.ModuleRootModificationUtil
 import com.intellij.openapi.roots.ProjectFileIndex
+import com.intellij.openapi.util.io.FileUtil
+import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.testFramework.DumbModeTestUtils
+import java.nio.file.Files
+import java.nio.file.Path
 
 /** What is in the list, for all the ways a project can be laid out. */
 class GradleFilesReaderTest : GradleFilesTestCase() {
@@ -129,14 +133,15 @@ class GradleFilesReaderTest : GradleFilesTestCase() {
         fixture.addFileToProject("elsewhere/shared/build.gradle.kts", "")
         write("settings.gradle.kts", "include(\":shared\")\nproject(\":shared\").projectDir = file(\"../elsewhere/shared\")")
         assertModules(":shared")
-        assertTrue(read().single().files.last().file.path.endsWith("/elsewhere/shared/build.gradle.kts"))
+        assertEquals("$rootPath/../elsewhere/shared/build.gradle.kts".let(FileUtil::toCanonicalPath), read().single().files.last().path)
     }
 
     fun `test custom build file names, written out or worked out`() {
         write(
             "settings.gradle.kts",
             """
-            include(":named", ":computed", ":odd")
+            include(":named", ":computed", ":odd", ":other")
+            project(":other").projectDir = file("elsewhere")
             project(":named").buildFileName = "special.kts"
             rootProject.children.forEach { it.buildFileName = scriptNameFor(it) }
             """,
@@ -145,6 +150,9 @@ class GradleFilesReaderTest : GradleFilesTestCase() {
         write("computed/computed.gradle.kts")
         write("computed/helpers.gradle.kts")
         write("odd/the-odd-one.gradle")
+        // One named after the project, and one after its folder.
+        write("elsewhere/other.gradle.kts")
+        write("elsewhere/elsewhere.gradle.kts")
         assertListed(
             """
             # sandbox
@@ -152,6 +160,7 @@ class GradleFilesReaderTest : GradleFilesTestCase() {
             :computed | computed.gradle.kts
             :named | special.kts
             :odd | the-odd-one.gradle
+            :other | other.gradle.kts
             """,
         )
     }
@@ -326,10 +335,39 @@ class GradleFilesReaderTest : GradleFilesTestCase() {
     }
 
     fun `test a file is only listed once`() {
-        write("settings.gradle.kts", "includeBuild(\"tools\")\ninclude(\":same\")\nproject(\":same\").projectDir = rootDir")
+        write("settings.gradle.kts", "includeBuild(\"tools\")\ninclude(\":tools\", \":same\")\nproject(\":same\").projectDir = rootDir")
         write("build.gradle.kts", "apply(from = \"tools/build.gradle.kts\")")
         write("tools/build.gradle.kts")
         assertListed("# sandbox\nsettings.gradle.kts\nsandbox | root  build.gradle.kts\n# tools\ntools | root  build.gradle.kts")
+    }
+
+    fun `test a project opened through a symlink lists every file once`() {
+        write("settings.gradle.kts", "rootProject.name = \"shop\"\nincludeBuild(\"logic\")\ninclude(\":app\")")
+        write("app/build.gradle.kts", "apply(from = \"$rootPath/gradle/lint.gradle.kts\")\napply(from = rootProject.file(\"gradle/lint.gradle.kts\"))")
+        write("gradle/lint.gradle.kts")
+        write("logic/build.gradle.kts")
+        val opened = symlink("opened")
+        link(opened)
+        val expected = """
+            # shop
+            settings.gradle.kts
+            :app | build.gradle.kts
+            lint.gradle.kts | gradle
+            # logic
+            logic | root  build.gradle.kts
+        """
+        assertListed(expected)
+        sync(SyncedModule(":", ""), SyncedModule(":app", "app"), SyncedModule(":", "logic", identity = ":logic"), linked = opened)
+        assertListed(expected)
+        assertEquals(emptyList<String>(), read().flatMap { it.files }.map { it.path }.filterNot { it.startsWith("$opened/") })
+    }
+
+    fun `test two modules that share a folder through a symlink are still two`() {
+        write("settings.gradle.kts", "include(\":real\", \":alias\")")
+        write("real/build.gradle.kts")
+        val link = Files.createSymbolicLink(Path.of(rootPath, "alias"), Path.of(rootPath, "real"))
+        LocalFileSystem.getInstance().refreshAndFindFileByNioFile(link)
+        assertModules(":alias", ":real")
     }
 
     fun `test a linked folder that has gone`() {

@@ -15,10 +15,10 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiElementVisitor
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.text.EditDistance
-import nz.adjmunro.toolbelt.gradlemodel.CallKind
-import nz.adjmunro.toolbelt.gradlemodel.PathLiteral
-import nz.adjmunro.toolbelt.gradlemodel.childPath
-import nz.adjmunro.toolbelt.gradlemodel.pathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.script.CallKind
+import nz.adjmunro.toolbelt.gradlemodel.script.PathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.script.childPath
+import nz.adjmunro.toolbelt.gradlemodel.script.pathLiteral
 
 /** Project paths that don't exist. Says nothing unless the synced model is there to say so. */
 class UnknownProjectPathInspection : LocalInspectionTool() {

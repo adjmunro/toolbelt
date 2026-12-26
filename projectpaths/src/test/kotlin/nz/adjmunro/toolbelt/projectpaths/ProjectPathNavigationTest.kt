@@ -64,6 +64,16 @@ class ProjectPathNavigationTest : GradleProjectTestCase() {
         )
     }
 
+    fun `test Gradle takes the Groovy script if there are both`() {
+        write("app/build.gradle")
+        assertEquals("app/build.gradle", target("core/build.gradle", """project(':a<caret>pp')"""))
+
+        write("groovy/build.gradle")
+        write("settings.gradle", "include ':groovy'")
+        assertEquals("groovy/build.gradle", target("core/build.gradle", """project(':gro<caret>ovy')"""))
+        assertNull(target("core/build.gradle", """project(':fea<caret>ture:login')"""))
+    }
+
     fun `test a synced directory wins over the path`() {
         write("libraries/util/build.gradle.kts")
         sync(*DEFAULT_MODULES, SyncedModule(":util", "libraries/util"))

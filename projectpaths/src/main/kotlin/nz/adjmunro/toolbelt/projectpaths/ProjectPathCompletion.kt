@@ -17,12 +17,11 @@ import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.ThreeState
-import nz.adjmunro.toolbelt.gradlemodel.BuildView
-import nz.adjmunro.toolbelt.gradlemodel.CallKind
-import nz.adjmunro.toolbelt.gradlemodel.PathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.script.CallKind
+import nz.adjmunro.toolbelt.gradlemodel.script.PathLiteral
 import nz.adjmunro.toolbelt.gradlemodel.moduleDirectories
-import nz.adjmunro.toolbelt.gradlemodel.pathLiteral
-import nz.adjmunro.toolbelt.gradlemodel.pathLiteralAround
+import nz.adjmunro.toolbelt.gradlemodel.script.pathLiteral
+import nz.adjmunro.toolbelt.gradlemodel.script.pathLiteralAround
 
 /** The path literal the caret is inside, and the text typed so far. */
 private fun literalAtCaret(position: PsiElement, offset: Int, file: PsiFile): Pair<PathLiteral, String>? {

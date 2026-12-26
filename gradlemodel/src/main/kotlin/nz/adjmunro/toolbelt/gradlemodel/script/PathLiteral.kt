@@ -1,4 +1,4 @@
-package nz.adjmunro.toolbelt.gradlemodel
+package nz.adjmunro.toolbelt.gradlemodel.script
 
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.ElementManipulators

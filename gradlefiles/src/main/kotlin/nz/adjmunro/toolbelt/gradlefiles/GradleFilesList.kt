@@ -26,7 +26,7 @@ import javax.swing.ToolTipManager
 
 internal class GradleRow(
     val file: GradleFile,
-    val build: GradleBuild,
+    val build: BuildFiles,
     /** Whether the name of the build goes above this row. */
     val heading: Boolean,
 )
@@ -35,7 +35,7 @@ internal class GradleRows : AbstractListModel<GradleRow>() {
     var rows: List<GradleRow> = emptyList()
         private set
 
-    fun set(builds: List<GradleBuild>) {
+    fun set(builds: List<BuildFiles>) {
         // With only one build there is nothing to tell apart.
         rows = builds.flatMap { build -> build.files.mapIndexed { index, file -> GradleRow(file, build, index == 0 && builds.size > 1) } }
         fireContentsChanged(this, 0, maxOf(rows.size - 1, 0))
@@ -46,7 +46,7 @@ internal class GradleRows : AbstractListModel<GradleRow>() {
 }
 
 /** The rows of every build, with the name of the build above its first one. */
-internal class GradleFilesList(private val project: Project, private val rows: GradleRows) : JBList<GradleRow>(rows) {
+internal open class GradleFilesList(private val project: Project, private val rows: GradleRows) : JBList<GradleRow>(rows) {
     private val renderer = Renderer(project)
 
     init {
@@ -67,7 +67,8 @@ internal class GradleFilesList(private val project: Project, private val rows: G
 
     override fun processMouseEvent(e: MouseEvent) {
         val isPress = e.id == MouseEvent.MOUSE_PRESSED
-        if (isPress || e.id == MouseEvent.MOUSE_RELEASED || e.id == MouseEvent.MOUSE_CLICKED) {
+        // Not a release, as that can be the end of a press on a row.
+        if (isPress || e.id == MouseEvent.MOUSE_CLICKED) {
             val row = rowAt(e.point)
             // Swing would take these for a click on the nearest row.
             if (row < 0) {

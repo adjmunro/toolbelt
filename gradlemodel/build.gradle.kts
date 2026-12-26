@@ -1,11 +1,16 @@
-// Not a feature: which Gradle builds and modules a project has, for the features that need to know. It has no XML of
-// its own, so a feature that uses it declares the plugins below in its own.
+import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+
+// Not a feature: which Gradle builds and modules a project has, for the features that need to know.
 
 plugins {
-    id("toolbelt.base")
+    id("toolbelt.module")
+    `java-test-fixtures`
 }
 
 dependencies {
+    // The plugin that its tests run in has core's XML too.
+    testImplementation(project(":core"))
+    testFixturesCompileOnly(libs.junit)
     intellijPlatform {
         bundledPlugins(
             "com.intellij.gradle",
@@ -13,5 +18,6 @@ dependencies {
             "org.jetbrains.kotlin",
             "org.intellij.groovy",
         )
+        testFramework(TestFrameworkType.Bundled, configurationName = "testFixturesCompileOnly")
     }
 }

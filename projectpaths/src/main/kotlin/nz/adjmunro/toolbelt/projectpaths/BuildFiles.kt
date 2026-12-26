@@ -3,9 +3,7 @@ package nz.adjmunro.toolbelt.projectpaths
 import com.intellij.openapi.project.Project
 import com.intellij.psi.PsiFileSystemItem
 import com.intellij.psi.PsiManager
-import nz.adjmunro.toolbelt.gradlemodel.BuildView
-import nz.adjmunro.toolbelt.gradlemodel.PathLiteral
-import nz.adjmunro.toolbelt.gradlemodel.ProjectEntry
+import nz.adjmunro.toolbelt.gradlemodel.script.PathLiteral
 
 /** The build file of a project, its directory if it has none, or null if that doesn't exist either. */
 internal fun navigationTarget(project: Project, view: BuildView, entry: ProjectEntry): PsiFileSystemItem? {

@@ -16,15 +16,25 @@ import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.actionSystem.impl.Utils
 import com.intellij.openapi.application.readAction
 import com.intellij.openapi.application.runWriteAction
+import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vcs.FileStatus
+import com.intellij.openapi.vcs.FileStatusManager
+import com.intellij.openapi.vfs.VfsUtil
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.replaceService
 import com.intellij.ui.ComponentUtil
+import com.intellij.ui.SimpleColoredComponent
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
+import java.awt.Color
 import java.awt.Component
 import java.awt.Container
 import java.awt.DefaultKeyboardFocusManager
@@ -36,17 +46,26 @@ import java.awt.event.HierarchyEvent
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import javax.swing.JPanel
 import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
+import kotlin.time.Duration.Companion.seconds
 
 /** The list as someone uses it, kept up to date by the real events. */
 class GradleFilesPanelTest : GradleFilesTestCase() {
     private lateinit var panel: GradleFilesPanel
     private val list get() = panel.list
     private var updates = 0
+    private var isOnScreen = false
+
+    private val focusManager = object : DefaultKeyboardFocusManager() {
+        public override fun setGlobalFocusOwner(component: Component?) = super.setGlobalFocusOwner(component)
+    }
 
     override fun setUp() {
         super.setUp()
@@ -55,7 +74,14 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         for (n in 1..40) write("m$n/build.gradle.kts")
         write("logic/build.gradle.kts")
 
-        panel = GradleFilesPanel(project).also { Disposer.register(testRootDisposable, it) }
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager)
+        val makeList = { project: Project, rows: GradleRows ->
+            object : GradleFilesList(project, rows) {
+                // Nothing has a window in a test.
+                override fun isShowing() = isOnScreen
+            }
+        }
+        panel = GradleFilesPanel(project, makeList).also { Disposer.register(testRootDisposable, it) }
         layOut()
         HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
         forceRespectIsShowingClientProperty = true
@@ -127,16 +153,28 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         assertEquals(emptyList<String>(), selected())
 
         perform(action)
+        assertEquals("at once", listOf(":m20"), selected())
         edit("m3/build.gradle.kts")
         assertEquals(listOf(":m3"), selected())
     }
 
+    fun `test the file is selected again once the user is back in its editor`() {
+        focus(list)
+        edit("m25/build.gradle.kts")
+        select(":m2")
+        // A popup in between is no reason to move the selection it is about.
+        focus(JPanel())
+        assertEquals(listOf(":m2"), selected())
+        focus(FileEditorManager.getInstance(project).selectedEditors.single().component)
+        assertEquals(listOf(":m25"), selected())
+    }
+
     fun `test the file in the editor is selected once it turns up in the list`() {
         edit("m35/build.gradle.kts")
-        assertEquals(emptyList<String>(), selected())
+        assertEquals("before it is listed", emptyList<String>(), selected())
         save("settings.gradle.kts", modules(1..35))
         waitFor(":m35 to be listed") { ":m35" in labels() }
-        assertEquals(listOf(":m35"), selected())
+        assertEquals("once it is listed", listOf(":m35"), selected())
     }
 
     fun `test an update keeps the selection and what is in sight`() {
@@ -151,7 +189,7 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         waitFor("the new list") { ":m32" in labels() && ":m1:a" in labels() && "gradle.properties" in labels() }
 
         assertEquals(listOf(":m15", ":m18"), selected())
-        assertEquals(offset, rowOf(first).y - top())
+        assertEquals("$first moved", offset, rowOf(first).y - top())
     }
 
     fun `test a file that Git replaced keeps its row selected`() {
@@ -177,15 +215,51 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         waitFor("the moved one") { ":m7:build-files" in labels() }
     }
 
-    fun `test a branch switch is one update`() {
-        runWriteAction {
-            for (n in 31..40) file("m$n/build.gradle.kts").setBinaryContent("// $n".toByteArray())
-            for (n in 1..20) file("m$n").delete(this)
+    fun `test changes that come close together are one update`() {
+        panel.updateDelay = 1.seconds
+        for (n in 1..5) {
+            // Each one would change the list by itself.
+            delete("m$n")
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+            Thread.sleep(20)
         }
-        save("settings.gradle.kts", modules(21..40))
-        waitFor("the new list") { ":m40" in labels() && ":m1" !in labels() }
+        waitFor("the new list") { ":m5" !in labels() }
         settle()
-        assertTrue("$updates updates", updates <= 2)
+        assertFalse(":m1 is gone from disk", ":m1" in labels())
+        assertEquals("updates", 1, updates)
+    }
+
+    fun `test an edit to the settings script counts before it is saved`() {
+        val document = FileDocumentManager.getInstance().getDocument(file("settings.gradle.kts"))!!
+        WriteCommandAction.runWriteCommandAction(project) { document.setText(modules(1..31)) }
+        waitFor(":m31") { ":m31" in labels() }
+        assertTrue(FileDocumentManager.getInstance().isFileModified(file("settings.gradle.kts")))
+    }
+
+    fun `test a script changed outside the IDE`() {
+        Files.writeString(Path.of(rootPath, "settings.gradle.kts"), modules(1..31))
+        VfsUtil.markDirtyAndRefresh(false, false, false, file("settings.gradle.kts"))
+        waitFor(":m31") { ":m31" in labels() }
+    }
+
+    fun `test a new build script alone, and a new folder alone`() {
+        save("settings.gradle.kts", modules(1..42))
+        waitFor(":m40") { ":m40" in labels() }
+        write("m41/build.gradle.kts")
+        waitFor(":m41") { ":m41" in labels() }
+
+        fixture.addFileToProject("elsewhere/m42/build.gradle.kts", "")
+        settle()
+        runWriteAction { file("../elsewhere/m42").move(this, file("../sandbox")) }
+        waitFor(":m42") { ":m42" in labels() }
+    }
+
+    fun `test an update of a project that is in a folder called build`() {
+        write("build/shop/settings.gradle.kts", "include(\":app\")")
+        link("$rootPath/build/shop")
+        waitFor("the other project") { labels() == listOf("settings.gradle.kts") }
+        write("build/shop/app/build.gradle.kts")
+        waitFor(":app") { ":app" in labels() }
     }
 
     fun `test nothing is redrawn when nothing in the list changed`() {
@@ -238,6 +312,42 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         waitFor("the editor") { edited() == "m4/build.gradle.kts" }
     }
 
+    fun `test an update doesn't open the selected file`() {
+        project.service<ProjectViewState>().autoscrollToSource = true
+        isOnScreen = true
+        focus(list)
+        select(":m5")
+        waitFor("the editor, as moving the selection opens a file") { edited() == "m5/build.gradle.kts" }
+
+        FileEditorManager.getInstance(project).run { openFiles.forEach(::closeFile) }
+        write("gradle.properties")
+        waitFor("the update") { "gradle.properties" in labels() }
+        settle()
+        assertEquals(listOf(":m5"), selected())
+        assertNull(edited())
+    }
+
+    fun `test names have their version control colours`() {
+        val changed = file("m2/build.gradle.kts")
+        project.replaceService(FileStatusManager::class.java, object : FileStatusManager() {
+            override fun getStatus(file: VirtualFile) = if (file == changed) FileStatus.MODIFIED else FileStatus.NOT_CHANGED
+            override fun getRecursiveStatus(file: VirtualFile) = getStatus(file)
+            override fun fileStatusesChanged() = Unit
+            override fun fileStatusChanged(file: VirtualFile?) = Unit
+        }, testRootDisposable)
+        assertEquals(FileStatus.MODIFIED.color, colourOf(":m2"))
+        assertFalse(FileStatus.MODIFIED.color == colourOf(":m3"))
+    }
+
+    fun `test a drag from a row onto the name of a build ends when the button is let go`() {
+        focus(list)
+        val point = middleOf(":m30")
+        val heading = list.getCellBounds(32, 32).location.apply { translate(20, 5) }
+        list.dispatchEvent(MouseEvent(list, MouseEvent.MOUSE_PRESSED, 0, InputEvent.BUTTON1_DOWN_MASK, point.x, point.y, 1, false, MouseEvent.BUTTON1))
+        list.dispatchEvent(MouseEvent(list, MouseEvent.MOUSE_RELEASED, 0, 0, heading.x, heading.y, 1, false, MouseEvent.BUTTON1))
+        assertFalse(list.valueIsAdjusting)
+    }
+
     fun `test the name of a build can't be clicked, and right-click selects the row under it`() {
         select(":m2")
         val heading = list.getCellBounds(32, 32).location.apply { translate(20, 5) }
@@ -284,12 +394,12 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         }
         perform(ActionManager.getInstance().getAction("CopyAbsolutePath"))
         assertEquals(file.path, clipboard())
-    }
 
-    fun `test a row that doesn't fit keeps the part that differs`() {
-        assertEquals("\u2026:login", shorten(":feature:login", keepEnd = true) { it.length <= 7 })
-        assertEquals("gradle\u2026", shorten("gradle-wrapper.properties", keepEnd = false) { it.length <= 7 })
-        assertEquals("\u2026", shorten(":app", keepEnd = true) { false })
+        select(":m9", ":m12")
+        val several = DataManager.getInstance().getDataContext(list)
+        assertEquals(listOf(file, file("m12/build.gradle.kts")), CommonDataKeys.VIRTUAL_FILE_ARRAY.getData(several)?.toList())
+        assertEquals(2, CommonDataKeys.NAVIGATABLE_ARRAY.getData(several)?.size)
+        assertTrue(update(ActionManager.getInstance().getAction("CompareTwoFiles")).presentation.isEnabled)
     }
 
     private fun showOnScreen(shown: Boolean) {
@@ -337,9 +447,17 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
         (list.parent as JViewport).viewPosition = Point(0, y)
     }
 
-    private fun focus(component: Component) = KeyboardFocusManager.setCurrentKeyboardFocusManager(object : DefaultKeyboardFocusManager() {
-        override fun getFocusOwner(): Component = component
-    })
+    private fun focus(component: Component) {
+        component.isFocusable = true
+        focusManager.setGlobalFocusOwner(component)
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun colourOf(label: String): Color? {
+        val index = labels().indexOf(label)
+        val row = list.cellRenderer.getListCellRendererComponent(list, list.model.getElementAt(index), index, false, false) as Container
+        return row.components.filterIsInstance<SimpleColoredComponent>().single().iterator().run { next(); textAttributes.fgColor }
+    }
 
     private fun click(label: String, clicks: Int) = mouse(middleOf(label), MouseEvent.BUTTON1, clicks)
 
@@ -365,7 +483,7 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
 
     private fun clipboard(): String? = CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor)
 
-    private fun waitFor(what: String, condition: () -> Boolean) = 
+    private fun waitFor(what: String, condition: () -> Boolean) =
         PlatformTestUtil.waitWithEventsDispatching({ "Waited for $what, had ${labels()}" }, condition, 10)
 
     /** Long enough for an update that shouldn't come. */

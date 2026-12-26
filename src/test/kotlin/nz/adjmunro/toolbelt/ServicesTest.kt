@@ -17,7 +17,7 @@ class ServicesTest : TestCase() {
     }
 
     /** All of ours, from the folders or jars that hold each module's XML. */
-    private fun classNames(): List<String> = System.getProperty("toolbelt.features").split(",").flatMap { module ->
+    private fun classNames(): List<String> = (System.getProperty("toolbelt.features").split(",") + "gradlemodel").flatMap { module ->
         val feature = "nz/adjmunro/toolbelt/$module"
         val root = checkNotNull(javaClass.classLoader.getResource(feature)) { "No classes for $module" }
         val files = if (root.protocol == "jar") {

@@ -1,7 +1,9 @@
-package nz.adjmunro.toolbelt.gradlemodel
+package nz.adjmunro.toolbelt.gradlemodel.script
 
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
 import com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -17,6 +19,11 @@ import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrMethod
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrNewExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.GrReferenceExpression
 import org.jetbrains.plugins.groovy.lang.psi.api.statements.expressions.literals.GrLiteral
+
+/** What [file] says, read again only when it changes. */
+fun settingsScript(file: PsiFile): SettingsScript = CachedValuesManager.getCachedValue(file) {
+    CachedValueProvider.Result.create(SettingsScript.parse(file), file)
+}
 
 /** What a settings script says by itself, without running it. */
 data class SettingsScript(

@@ -21,7 +21,7 @@ class GradleFilesToolWindowFactory : ToolWindowFactory, DumbAware {
 
     override suspend fun manage(toolWindow: ToolWindow, toolWindowManager: ToolWindowManager) {
         val files = GradleFiles.getInstance(toolWindow.project)
-        files.changes.collectLatest {
+        files.links.collectLatest {
             val available = files.isAvailable()
             withContext(Dispatchers.EDT) { if (toolWindow.isAvailable != available) toolWindow.isAvailable = available }
         }
