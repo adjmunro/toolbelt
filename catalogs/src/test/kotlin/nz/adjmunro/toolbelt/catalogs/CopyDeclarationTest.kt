@@ -58,32 +58,33 @@ class CopyDeclarationTest : CatalogTestCase() {
     fun `test uses the name that the synced project gives the catalogue`() {
         openCatalog(catalog)
         val file = myFixture.file.virtualFile
-        val root = file.parent.parent.path
+        val root = file.parent.parent
         fun copied(): String? {
             myFixture.performEditorAction("nz.adjmunro.toolbelt.catalogs.copyDeclaration")
             return clipboard()
         }
         caretAt("my-lib_one =")
-        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("other" to "$root/gradle/other.versions.toml"))
+        FakeSync.catalogs(project, mapOf(root to mapOf("other" to myFixture.addFileToProject("gradle/other.versions.toml", "").virtualFile)))
         assertEquals("the sync doesn't know the file", "implementation(libs.my.lib.one)", copied())
-        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("deps" to file.path))
+        FakeSync.catalogs(project, mapOf(root to mapOf("deps" to file)))
         assertEquals("implementation(deps.my.lib.one)", copied())
         assertNotNull(myFixture.findSingleIntention("Copy implementation(deps.my.lib.one)"))
         caretAt("the-plugin")
         assertEquals("alias(deps.plugins.the.plugin)", copied())
-        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("deps" to file.path, "libs" to file.path))
+        FakeSync.catalogs(project, mapOf(root to mapOf("deps" to file, "libs" to file)))
         assertEquals("both names work, so the usual one", "alias(libs.plugins.the.plugin)", copied())
     }
 
     fun `test the build that a catalogue belongs to names it, not another one that uses it too`() {
+        myFixture.addFileToProject("settings.gradle.kts", "")
         openCatalog(catalog)
         val file = myFixture.file.virtualFile
-        val root = file.parent.parent.path
-        FakeSync.run(project, "/another/build", emptyMap(), catalogs = mapOf("shared" to file.path))
-        FakeSync.run(project, root, emptyMap(), catalogs = mapOf("deps" to file.path))
+        val root = file.parent.parent
+        val other = myFixture.addFileToProject("build-logic/settings.gradle.kts", "").virtualFile.parent
         caretAt("two =")
+        FakeSync.catalogs(project, mapOf(other to mapOf("shared" to file), root to mapOf("deps" to file)))
         assertNotNull(myFixture.findSingleIntention("Copy implementation(deps.two)"))
-        FakeSync.run(project, root, emptyMap())
+        FakeSync.catalogs(project, mapOf(other to mapOf("shared" to file), root to emptyMap()))
         assertNotNull(myFixture.findSingleIntention("Copy implementation(shared.two)"))
     }
 
