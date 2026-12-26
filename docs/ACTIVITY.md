@@ -57,7 +57,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | main | Final run under the new name: 1,084 tests pass, verifier Compatible, zip built | done |
 | 2026-12-26 | main | Adam picked the Gradle files view next. Design written. Finding the modules moves out of `projectpaths` into a shared `gradlemodel` | done |
 | 2026-12-26 | agent: gradlefiles | Branch `worktree-agent-a34610c5b406df1bf` at `65bf068`. `gradlemodel` moved out of `projectpaths`, whose 77 tests still pass untouched. `gradlefiles` has 45. Seen working off screen, pictures checked by main | in review |
-| 2026-12-26 | agent: review 7 | `gradlefiles` and `gradlemodel`, with test-quality | running |
+| 2026-12-26 | agent: review 7 | `gradlefiles` and `gradlemodel`, with test-quality. 4 must-fix, 4 should-fix, mostly wrong or doubled entries: after a failed sync, through a symlink, with both a Groovy and a Kotlin script, and for renamed modules. Fast and clean with 500 modules. Probes on `worktree-agent-a1fb1d79d2a0c9217` | done, fixes running |
 | 2026-12-26 | agent: readmes | A README with pictures for each module, linked from the main one. Taking the pictures found that "Why This Version?" never worked in a real IDE | merged |
 | 2026-12-26 | main | Fixed "Why This Version?": the IDE refuses a light service whose class is open. `ServicesTest` now checks every module for that. Also the mismatch tooltip's frame and place, the width of the Module column, and the wrong text under "Allow network access" | done |
 
