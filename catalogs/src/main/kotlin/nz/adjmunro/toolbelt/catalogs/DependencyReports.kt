@@ -6,8 +6,6 @@ import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
-import com.intellij.openapi.externalSystem.service.project.ProjectDataManager
-import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.module.ModuleUtilCore
@@ -20,7 +18,7 @@ import nz.adjmunro.toolbelt.gradlemodel.gradleBuilds
 import org.jetbrains.plugins.gradle.model.ExternalProject
 import org.jetbrains.plugins.gradle.service.project.data.ExternalProjectDataCache
 import org.jetbrains.plugins.gradle.settings.GradleExtensionsSettings
-import org.jetbrains.plugins.gradle.util.GradleConstants
+import org.jetbrains.plugins.gradle.settings.GradleSettings
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -168,8 +166,8 @@ internal class DependencyReports(private val project: Project) {
 
     /** Where Gradle puts what it makes for the module in [folder], if the last sync knows. A script can choose another place. */
     private fun buildFolder(folder: String): Path? {
-        val roots = ProjectDataManager.getInstance().getExternalProjectsData(project, GradleConstants.SYSTEM_ID)
-            .mapNotNull { info -> info.externalProjectStructure?.let { ExternalSystemApiUtil.find(it, ExternalProjectDataCache.KEY) }?.data }
+        val roots = GradleSettings.getInstance(project).linkedProjectsSettings
+            .mapNotNull { ExternalProjectDataCache.getInstance(project).getRootExternalProject(it.externalProjectPath) }
         fun find(module: ExternalProject): ExternalProject? =
             if (FileUtil.pathsEqual(module.projectDir.path, folder)) module else module.childProjects.values.firstNotNullOfOrNull(::find)
         return roots.firstNotNullOfOrNull(::find)?.buildDir?.toPath()

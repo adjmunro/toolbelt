@@ -7,11 +7,15 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
+import com.intellij.openapi.externalSystem.model.DataNode
+import com.intellij.openapi.externalSystem.model.ProjectKeys
+import com.intellij.openapi.externalSystem.model.internal.InternalExternalProjectInfo
 import com.intellij.openapi.externalSystem.model.project.ModuleData
 import com.intellij.openapi.externalSystem.model.project.ProjectData
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataManagerImpl
 import com.intellij.openapi.externalSystem.ExternalSystemModulePropertyManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.ui.TestDialog
@@ -21,12 +25,15 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.gradlemodel.testing.LinkedGradleTestCase
+import org.jetbrains.plugins.gradle.model.DefaultExternalProject
 import org.jetbrains.plugins.gradle.model.DefaultGradleExtension
 import org.jetbrains.plugins.gradle.model.DefaultGradleExtensions
 import org.jetbrains.plugins.gradle.model.GradleExtensions
+import org.jetbrains.plugins.gradle.service.project.data.ExternalProjectDataCache
 import org.jetbrains.plugins.gradle.settings.GradleExtensionsSettings
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.gradlePath
+import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
@@ -406,6 +413,33 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         ExternalSystemModulePropertyManager.getInstance(fixture.module).setExternalOptions(GradleConstants.SYSTEM_ID, data, project)
         val synced = DefaultGradleExtensions().also { all -> extensions.forEach { all.extensions += DefaultGradleExtension(it, "some.Type") } }
         GradleExtensionsSettings.getInstance(this.project).add(rootPath, mapOf<String, GradleExtensions>(":app" to synced))
+    }
+
+    fun `test finds the report of a build that puts its files somewhere else`() {
+        script("dependencies {\n    implementation(\"a:b:1\")\n}")
+        Files.delete(reportPath("app"))
+        assertEmpty(findings())
+        val app = DefaultExternalProject().apply {
+            path = ":app"
+            projectDir = File(rootPath, "app")
+            buildDir = File(rootPath, "out/app")
+        }
+        val all = DefaultExternalProject().apply {
+            path = ":"
+            projectDir = File(rootPath)
+            buildDir = File(rootPath, "out")
+            childProjects = mapOf("app" to app)
+        }
+        val structure = DataNode(ProjectKeys.PROJECT, ProjectData(GradleConstants.SYSTEM_ID, "marina", rootPath, rootPath), null)
+        structure.createChild(ExternalProjectDataCache.KEY, all)
+        ProjectDataManagerImpl.getInstance().updateExternalProjectData(project, InternalExternalProjectInfo(GradleConstants.SYSTEM_ID, rootPath, structure))
+
+        val report = Path.of(rootPath, "out/app/reports/dependency-analysis/final-advice.json")
+        Files.createDirectories(report.parent)
+        Files.writeString(report, json(":app", "a:b:1 implementation -"))
+        Files.setLastModifiedTime(report, FileTime.fromMillis(file("app/build.gradle.kts").timeStamp + 1000))
+        gradleHasRun()
+        assertSize(1, findings())
     }
 
     fun `test an old report says nothing once the plugin is gone`() {
