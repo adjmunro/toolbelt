@@ -18,7 +18,8 @@ class CatalogsConfigurableTest : CatalogTestCase() {
             assertFalse(page.isModified)
             val expected = mapOf<String, (CatalogsSettings.Data) -> Boolean>(
                 "Show what each" to { it.scriptHints }, "Complete" to { it.completion }, "Show resolved" to { it.resolvedVersions },
-                "Offer to copy" to { it.copyDeclaration }, "Open libraries" to { it.webLinks }, "Mark versions" to { it.updates },
+                "Offer to copy" to { it.copyDeclaration }, "Offer to sort" to { it.sorting },
+                 "Open libraries" to { it.webLinks }, "Mark versions" to { it.updates },
                 "Offer pre-releases" to { it.preReleases }, "Allow network" to { it.network },
             )
             val boxes = UIUtil.findComponentsOfType(component, JBCheckBox::class.java)
@@ -47,7 +48,7 @@ class CatalogsConfigurableTest : CatalogTestCase() {
         val defaults = CatalogsSettings.Data()
         val changed = CatalogsSettings.Data(
             scriptHints = false, completion = false, updates = false, webLinks = false, resolvedVersions = false,
-            copyDeclaration = false, network = false, preReleases = true, browserTarget = BrowserTarget.MVN_REPOSITORY,
+            copyDeclaration = false, sorting = false, network = false, preReleases = true, browserTarget = BrowserTarget.MVN_REPOSITORY,
         )
         // So that a new option can't be forgotten here.
         for (field in CatalogsSettings.Data::class.java.declaredFields.filter { !Modifier.isStatic(it.modifiers) }) {

@@ -68,6 +68,8 @@
           text="Copy Dependency Coordinates"/>
       <action id="nz.adjmunro.toolbelt.catalogs.why" class="nz.adjmunro.toolbelt.catalogs.WhyThisVersionAction"
           text="Why This Version?" description="Runs Gradle's dependencyInsight for this library"/>
+      <action id="nz.adjmunro.toolbelt.catalogs.sort" class="nz.adjmunro.toolbelt.catalogs.SortEntriesAction"
+          text="Sort Catalogue Entries" description="Sorts by name between blank lines, in every table or in the selected ones"/>
       <add-to-group group-id="EditorPopupMenu" anchor="after" relative-to-action="CutCopyPasteGroup"/>
     </group>
   </actions>

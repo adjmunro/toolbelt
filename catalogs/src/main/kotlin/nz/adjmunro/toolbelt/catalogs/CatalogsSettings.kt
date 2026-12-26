@@ -25,6 +25,7 @@ class CatalogsSettings : SerializablePersistentStateComponent<CatalogsSettings.D
         @JvmField @field:OptionTag val webLinks: Boolean = true,
         @JvmField @field:OptionTag val resolvedVersions: Boolean = true,
         @JvmField @field:OptionTag val copyDeclaration: Boolean = true,
+        @JvmField @field:OptionTag val sorting: Boolean = true,
         @JvmField @field:OptionTag val network: Boolean = true,
         @JvmField @field:OptionTag val preReleases: Boolean = false,
         @JvmField @field:OptionTag val browserTarget: BrowserTarget = BrowserTarget.MAVEN_CENTRAL,

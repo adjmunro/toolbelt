@@ -4,6 +4,9 @@ import com.intellij.codeInsight.hints.declarative.InlayActionData
 import com.intellij.codeInsight.hints.declarative.impl.inlayRenderer.DeclarativeInlayRendererBase
 import com.intellij.codeInsight.hints.declarative.impl.views.TextInlayPresentationEntry
 import com.intellij.codeInsight.daemon.ProblemHighlightFilter
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.ExtensionTestUtil
@@ -46,6 +49,16 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
 
     protected fun openScript(text: String, name: String = "app/build.gradle.kts") {
         myFixture.configureFromExistingVirtualFile(myFixture.addFileToProject(name, text.trimIndent()).virtualFile)
+    }
+
+    /** Asks an action whether it applies here without running it. */
+    protected fun isOffered(id: String): Boolean =
+        myFixture.testAction(Probe(ActionManager.getInstance().getAction(id))).isEnabledAndVisible
+
+    private class Probe(private val action: AnAction) : AnAction() {
+        override fun getActionUpdateThread() = action.actionUpdateThread
+        override fun update(e: AnActionEvent) = action.update(e)
+        override fun actionPerformed(e: AnActionEvent) = Unit
     }
 
     protected data class Hint(val offset: Int, val text: String, val tooltip: String?, val action: InlayActionData?)

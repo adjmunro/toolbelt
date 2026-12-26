@@ -38,6 +38,10 @@ class CatalogsConfigurable :
                         .bindSelected({ draft.copyDeclaration }, { draft = draft.copy(copyDeclaration = it) })
                 }
                 row {
+                    checkBox("Offer to sort the entries")
+                        .bindSelected({ draft.sorting }, { draft = draft.copy(sorting = it) })
+                }
+                row {
                     val links = checkBox("Open libraries with Cmd-click in")
                         .bindSelected({ draft.webLinks }, { draft = draft.copy(webLinks = it) })
                     comboBox(BrowserTarget.entries, textListCellRenderer { it?.label.orEmpty() })
