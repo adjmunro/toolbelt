@@ -5,6 +5,10 @@
   <depends>org.jetbrains.kotlin</depends>
   <depends>org.intellij.groovy</depends>
 
+  <extensions defaultExtensionNs="com.intellij">
+    <externalSystemSettingsListener implementation="nz.adjmunro.toolbelt.gradlemodel.GradleChangesLinkListener"/>
+  </extensions>
+
   <projectListeners>
     <listener
         class="nz.adjmunro.toolbelt.gradlemodel.GradleModelSyncListener"

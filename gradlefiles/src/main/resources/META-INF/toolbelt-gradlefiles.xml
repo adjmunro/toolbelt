@@ -17,7 +17,6 @@
         anchor="left"
         icon="/icons/gradlefiles/toolWindow.svg"
         factoryClass="nz.adjmunro.toolbelt.gradlefiles.GradleFilesToolWindowFactory"/>
-    <externalSystemSettingsListener implementation="nz.adjmunro.toolbelt.gradlefiles.GradleFilesLinkListener"/>
   </extensions>
 
   <applicationListeners>
@@ -25,12 +24,6 @@
         class="nz.adjmunro.toolbelt.gradlefiles.GradleFilesToggleListener"
         topic="nz.adjmunro.toolbelt.core.FeatureToggleListener"/>
   </applicationListeners>
-
-  <projectListeners>
-    <listener
-        class="nz.adjmunro.toolbelt.gradlefiles.GradleFilesSyncListener"
-        topic="com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener"/>
-  </projectListeners>
 
   <actions>
     <action id="nz.adjmunro.toolbelt.gradlefiles.FollowEditor" class="nz.adjmunro.toolbelt.gradlefiles.FollowEditorAction"

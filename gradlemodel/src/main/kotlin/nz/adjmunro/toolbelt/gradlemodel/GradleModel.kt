@@ -1,9 +1,7 @@
 package nz.adjmunro.toolbelt.gradlemodel
 
-import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
-import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.impl.LoadTextUtil
 import com.intellij.openapi.fileTypes.FileTypeManager
@@ -47,6 +45,11 @@ internal class GradleModel(private val project: Project) {
         return sources.values.map { build(it, prefixOf(it, sources.values), known) }
     }
 
+    /** From its own linked project if it can be, as another one may include the same build. */
+    fun syncedBuildOf(root: VirtualFile, main: VirtualFile): SyncedBuild? =
+        syncedBuilds(project).filter { directory(it.root)?.realPath == root.realPath }
+            .let { all -> all.firstOrNull { directory(it.mainRoot)?.realPath == main.realPath } ?: all.firstOrNull() }
+
     /** To be told apart later from what has been taken out of the scripts. Only keeps the text, as it may be on the EDT. */
     fun synced() {
         for (build in syncedBuilds(project)) {
@@ -60,9 +63,7 @@ internal class GradleModel(private val project: Project) {
 
     /** A build, and what is known about it. */
     private inner class Source(val root: VirtualFile, val main: VirtualFile) {
-        /** From its own linked project if it can be, as another one may include the same build. */
-        val synced: SyncedBuild? = syncedBuilds(project).filter { directory(it.root)?.realPath == root.realPath }
-            .let { all -> all.firstOrNull { directory(it.mainRoot)?.realPath == main.realPath } ?: all.firstOrNull() }
+        val synced: SyncedBuild? = syncedBuildOf(root, main)
         val settingsFile: VirtualFile? = settingsFileIn(root)
         val settings: SettingsScript? = settingsFile?.let(PsiManager.getInstance(project)::findFile)?.let(::settingsScript)
 
@@ -205,10 +206,10 @@ internal class GradleModel(private val project: Project) {
             ?: scripts.singleOrNull()?.takeIf { settings.computesBuildFileNames }
     }
 
-    private fun directory(path: String): VirtualFile? =
+    fun directory(path: String): VirtualFile? =
         LocalFileSystem.getInstance().findFileByPath(FileUtil.toSystemIndependentName(path))?.takeIf { it.isDirectory }
 
-    private fun textOf(file: VirtualFile): String =
+    fun textOf(file: VirtualFile): String =
         (FileDocumentManager.getInstance().getCachedDocument(file)?.immutableCharSequence ?: LoadTextUtil.loadText(file)).toString()
 
     companion object {
@@ -226,14 +227,10 @@ private class ScriptAtSync(private val name: String, private val text: String) {
     }
 }
 
-internal class GradleModelSyncListener(private val project: Project) : ProjectDataImportListener {
-    override fun onImportFinished(projectPath: String?) = runReadActionBlocking { GradleModel.getInstance(project).synced() }
-}
-
 /** With both in a folder, Gradle takes the Groovy one and ignores the other. */
 private fun defaultScriptIn(dir: VirtualFile): VirtualFile? =
     listOf("build.gradle", "build.gradle.kts").firstNotNullOfOrNull { name -> dir.findChild(name)?.takeUnless { it.isDirectory } }
 
-private val VirtualFile.realPath: String get() = canonicalPath ?: path
+internal val VirtualFile.realPath: String get() = canonicalPath ?: path
 
 private fun isGradleScript(name: String): Boolean = name.endsWith(".gradle") || name.endsWith(".gradle.kts")
