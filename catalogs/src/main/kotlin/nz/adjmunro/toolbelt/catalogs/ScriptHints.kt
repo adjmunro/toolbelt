@@ -35,7 +35,7 @@ internal class Chain(val names: List<String>, val hintOffset: Int)
 internal class KotlinScriptHints : ScriptHints(".gradle.kts") {
     override fun chainAt(element: PsiElement): Chain? {
         if (element !is KtDotQualifiedExpression) return null
-        val names = names(element) ?: return null
+        val names = plainNames(element) ?: return null
         val parent = element.parent as? KtDotQualifiedExpression
         if (parent == null || parent.receiverExpression != element) return Chain(names, element.textRange.endOffset)
         return when (val next = parent.selectorExpression) {
@@ -48,17 +48,18 @@ internal class KotlinScriptHints : ScriptHints(".gradle.kts") {
             else -> Chain(names, element.textRange.endOffset)
         }
     }
+}
 
-    private fun names(expression: KtDotQualifiedExpression): List<String>? {
-        val names = ArrayDeque<String>()
-        var current: KtExpression = expression
-        while (current is KtDotQualifiedExpression) {
-            names.addFirst((current.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null)
-            current = current.receiverExpression
-        }
-        names.addFirst((current as? KtNameReferenceExpression)?.getReferencedName() ?: return null)
-        return names
+/** `libs`, `foo` and `bar` for `libs.foo.bar`. Null if there is anything but names in it. */
+internal fun plainNames(expression: KtDotQualifiedExpression): List<String>? {
+    val names = ArrayDeque<String>()
+    var current: KtExpression = expression
+    while (current is KtDotQualifiedExpression) {
+        names.addFirst((current.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null)
+        current = current.receiverExpression
     }
+    names.addFirst((current as? KtNameReferenceExpression)?.getReferencedName() ?: return null)
+    return names
 }
 
 /** `libs.foo.bar` in Groovy scripts. */
@@ -102,17 +103,11 @@ internal abstract class ScriptHints(private val scriptSuffix: String) : InlayHin
                 // Most names are no catalogue, and that is worth remembering too.
                 val catalog = catalogs.getOrPut(name) { Optional.ofNullable(CatalogFiles.find(file, name)?.let(Catalog::of)) }
                     .orElse(null) ?: return
-                val entry = find(catalog, chain.names.drop(1)) ?: return
+                val entry = catalog.find(chain.names.drop(1)) ?: return
                 show(catalog, entry, chain.hintOffset, sink)
             }
         }
     }
-
-    private fun find(catalog: Catalog, names: List<String>): Entry? =
-        catalog.find(names.joinToString("."))
-            // libs.foo.orNull, where foo is the entry.
-            ?: names.takeIf { it.size > 1 && it.last() in PROVIDER_PROPERTIES }
-                ?.let { catalog.find(it.dropLast(1).joinToString(".")) }
 
     private fun show(catalog: Catalog, entry: Entry, offset: Int, sink: InlayTreeSink) {
         val open = InlayActionData(
@@ -147,6 +142,5 @@ internal abstract class ScriptHints(private val scriptSuffix: String) : InlayHin
     protected companion object {
         /** Calls that give the entry itself, so the hint reads better after them. */
         val UNWRAP_CALLS = setOf("get", "asProvider")
-        private val PROVIDER_PROPERTIES = setOf("orNull", "isPresent", "present")
     }
 }

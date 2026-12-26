@@ -35,6 +35,7 @@
     <codeInsight.lineMarkerProvider language="TOML" implementationClass="nz.adjmunro.toolbelt.catalogs.UpdateGutter"/>
     <completion.contributor language="TOML" order="first" implementationClass="nz.adjmunro.toolbelt.catalogs.CatalogCompletion"/>
     <psi.referenceContributor language="TOML" implementation="nz.adjmunro.toolbelt.catalogs.LibraryLinks"/>
+    <referencesSearch implementation="nz.adjmunro.toolbelt.catalogs.ScriptUsages"/>
 
     <intentionAction>
       <language>TOML</language>

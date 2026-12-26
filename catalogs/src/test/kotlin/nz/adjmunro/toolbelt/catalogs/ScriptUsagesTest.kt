@@ -1,0 +1,91 @@
+package nz.adjmunro.toolbelt.catalogs
+
+import com.intellij.psi.PsiFile
+import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.searches.ReferencesSearch
+import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import org.toml.lang.psi.TomlFile
+import org.toml.lang.psi.TomlKeySegment
+
+/** Only for what the IDE itself misses, so the ones it finds must not turn up twice. */
+class ScriptUsagesTest : CatalogTestCase() {
+    private lateinit var catalog: PsiFile
+
+    private fun script(text: String, name: String = "app/build.gradle.kts") = myFixture.addFileToProject(name, text.trimIndent())
+
+    override fun setUp() {
+        super.setUp()
+        catalog = catalog(
+            """
+            [versions]
+            min-sdk_level = "26"
+            okio = "3.9.0"
+            [libraries]
+            okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
+            okio-fake = "com.squareup.okio:okio-fakefilesystem:3.9.0"
+            [plugins]
+            okio = "a.plugin:1"
+            """,
+        )
+    }
+
+    private fun key(accessor: String): TomlKeySegment = Catalog.of(catalog as TomlFile).find(accessor)!!.key
+
+    /** The lines that Find Usages has in Kotlin scripts, with what it points at in square brackets. */
+    private fun usages(accessor: String): List<String> =
+        ReferencesSearch.search(key(accessor), GlobalSearchScope.projectScope(project)).findAll()
+            .filter { it.element.containingFile.name.endsWith(".kts") }
+            .map { reference ->
+                val text = reference.element.containingFile.text
+                val range = reference.absoluteRange
+                text.substring(0, range.startOffset).substringAfterLast('\n') + "[" + range.substring(text) + "]" +
+                    text.substring(range.endOffset).substringBefore('\n')
+            }
+            .sorted()
+
+    fun `test finds versions, and accessors with something after them`() {
+        script("val sdk = libs.versions.min.sdk.level.get().toInt()\nval other = min.sdk.level", "a/build.gradle.kts")
+        script("val sdk = provider { libs.versions.min.sdk.level }", "b/build.gradle.kts")
+        script("val found = libs.versions.min.sdk.level.orNull", "c/build.gradle.kts")
+        assertEquals(
+            listOf(
+                "val found = libs.versions.min.sdk.[level].orNull",
+                "val sdk = libs.versions.min.sdk.[level].get().toInt()",
+                "val sdk = provider { libs.versions.min.sdk.[level] }",
+            ),
+            usages("versions.min.sdk.level"),
+        )
+        script("val module = libs.okio.get().module\nval fake = libs.okio.fake.get()", "d/build.gradle.kts")
+        assertEquals(listOf("val module = libs.[okio].get().module"), usages("okio"))
+        assertEquals(listOf("val fake = libs.okio.[fake].get()"), usages("okio.fake"))
+    }
+
+    fun `test tells entries with the same name apart, and catalogues`() {
+        myFixture.addFileToProject("gradle/other.versions.toml", "[versions]\nokio = \"1\"")
+        script("val a = other.versions.okio.get()\nval b = libs.plugins.okio.get()\nval c = okio.versions.okio")
+        assertEquals(emptyList<String>(), usages("versions.okio"))
+        assertEquals(emptyList<String>(), usages("okio"))
+        assertEquals(1, usages("plugins.okio").size)
+    }
+
+    fun `test only in build scripts, and not when off`() {
+        script("val a = libs.versions.okio.get()", "app/Other.kt")
+        assertEquals(emptyList<String>(), usages("versions.okio"))
+        script("val a = libs.versions.okio.get()")
+        assertEquals(1, usages("versions.okio").size)
+        ToolbeltSettings.getInstance().setEnabled("catalogs", false)
+        assertEquals(emptyList<String>(), usages("versions.okio"))
+        ToolbeltSettings.getInstance().setEnabled("catalogs", true)
+        assertEquals(1, usages("versions.okio").size)
+    }
+
+    fun `test a new name for a version reaches the scripts`() {
+        val script = script("val sdk = libs.versions.min.sdk.level.get().toInt()\nval okio = libs.versions.okio")
+        myFixture.renameElement(key("versions.min.sdk.level"), "lowest-sdk")
+        assertEquals("val sdk = libs.versions.lowest.sdk.get().toInt()\nval okio = libs.versions.okio", script.text)
+        assertTrue(catalog.text.contains("lowest-sdk = \"26\""))
+        myFixture.renameElement(key("versions.okio"), "okio-all")
+        assertTrue(script.text.endsWith("val okio = libs.versions.okio.all"))
+        assertTrue(catalog.text, catalog.text.contains("version.ref = \"okio-all\""))
+    }
+}
