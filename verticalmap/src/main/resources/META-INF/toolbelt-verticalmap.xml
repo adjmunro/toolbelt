@@ -1,0 +1,13 @@
+<idea-plugin>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>com.intellij.gradle</depends>
+  <depends>org.jetbrains.plugins.gradle</depends>
+  <depends>org.intellij.groovy</depends>
+
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
+    <feature
+        id="verticalmap"
+        displayName="Vertical map"
+        description="What a class or function connects to, from network and storage up to the UI, as text."/>
+  </extensions>
+</idea-plugin>

@@ -23,6 +23,7 @@ dependencies {
         pluginComposedModule(implementation(project(":palette")))
         pluginComposedModule(implementation(project(":gradlefiles")))
         pluginComposedModule(implementation(project(":modulemap")))
+        pluginComposedModule(implementation(project(":verticalmap")))
     }
 }
 
