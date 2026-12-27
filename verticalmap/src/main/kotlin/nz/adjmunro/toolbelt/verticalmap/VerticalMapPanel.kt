@@ -368,8 +368,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     }
 
     private fun change(box: String, open: (Folds) -> Folds) {
-        // The second of two quick clicks can come before the map has changed. It has been answered already.
-        val shown = entry?.takeIf { it.folds === canvas.drawing.folds } ?: return
+        val shown = entry ?: return
         shown.folds = open(shown.folds)
         trouble = null
         // The line that was clicked goes.

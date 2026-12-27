@@ -642,7 +642,6 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         waitFor("a new map") { "10 screens" in lines() }
         SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("list7")
         waitFor("the one that was typed") { canvas.selected == "function app.Other7Fragment.list7" }
-        assertTrue("it can still be read, at ${canvas.view.scale}", canvas.view.scale >= 0.55)
     }
 
     fun `test a long list opens on a click, and closes again from the menu`() {
@@ -674,6 +673,13 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertEquals("Close 20 Screens", closeAgain())
         waitFor("them to fold") { "20 screens" in lines() }
         assertEquals("20 screens", canvas.selectedItem()?.text)
+
+        // All twenty would fit in, but nobody could read them.
+        canvas.fit()
+        SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("list7")
+        waitFor("the one that was typed") { canvas.selected == "function app.Other7Fragment.list7" }
+        assertTrue("it can still be read, at ${canvas.view.scale}", canvas.view.scale >= 0.55)
+        assertTrue(canvas.view.toScreen(canvas.selectedItem()!!.box).let { it.y >= 0 && it.bottom <= canvas.height })
     }
 
     // The switch

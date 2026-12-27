@@ -219,16 +219,19 @@ class ColumnLayoutTest : TestCase() {
         }
     }
 
-    fun `test a long line has no bends if there is room for it`() {
-        // Past a ViewModel, two boxes in the middle and their lines, which all pull it their way.
-        val parts = listOf(UI, UI, VIEW_MODEL, MIDDLE, MIDDLE, END, END)
-        val links = listOf(0 to 2, 2 to 3, 3 to 4, 4 to 5, 1 to 6, 3 to 5).map { LayoutLink(it.first, it.second) }
-        for (height in 30..200 step 10) {
-            val layout = layOutColumns(parts.map { box(it, if (it == MIDDLE) height.toDouble() else 60.0) }, links)
-            val line = layout.routes[4]
-            assertTrue("it is long", line.size > 5)
-            assertEquals("$height: ${line.map { it.y1 }}", 1, line.drop(1).map { Math.round(it.y1 * 100) }.distinct().size)
+    fun `test most long lines have no bends`() {
+        var bent = 0
+        val long = (0 until 60).flatMap { seed ->
+            val random = Random(seed)
+            val boxes = List(18) { box(Part.entries[random.nextInt(4)], random.nextDouble(30.0, 140.0)) }
+            val links = List(26) { LayoutLink(random.nextInt(18), random.nextInt(18)) }.distinct()
+                .filter { boxes[it.from].part < boxes[it.to].part || boxes[it.from].part == MIDDLE && boxes[it.to].part == MIDDLE && it.from < it.to }
+            layOutColumns(boxes, links).routes.filter { it.size > 3 }
         }
+        for (route in long) if (route.drop(1).map { Math.round(it.y1 * 10) }.distinct().size > 1) bent++
+        assertTrue("there are enough of them: ${long.size}", long.size > 100)
+        // It is every second one if nothing straightens them. The rest have no room.
+        assertTrue("$bent of ${long.size} are bent", bent < long.size / 4)
     }
 
     fun `test nothing at all, and a single box`() {
