@@ -1,0 +1,394 @@
+package nz.adjmunro.toolbelt.verticalmap
+
+import com.intellij.ide.ui.LafManagerListener
+import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataKey
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.UiDataProvider
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.EDT
+import com.intellij.openapi.components.Service
+import com.intellij.openapi.components.service
+import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.Disposer
+import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.PopupHandler
+import com.intellij.ui.SimpleListCellRenderer
+import com.intellij.ui.SimpleTextAttributes
+import com.intellij.ui.awt.RelativePoint
+import com.intellij.ui.components.ActionLink
+import com.intellij.ui.components.JBLabel
+import com.intellij.ui.components.JBPanel
+import com.intellij.util.ui.JBFont
+import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
+import nz.adjmunro.toolbelt.canvas.MapView
+import nz.adjmunro.toolbelt.verticalmap.picture.Aim
+import nz.adjmunro.toolbelt.verticalmap.picture.Folds
+import nz.adjmunro.toolbelt.verticalmap.picture.ItemKind
+import nz.adjmunro.toolbelt.verticalmap.picture.MapPicture
+import nz.adjmunro.toolbelt.verticalmap.picture.PictureItem
+import nz.adjmunro.toolbelt.verticalmap.picture.VerticalCanvas
+import nz.adjmunro.toolbelt.verticalmap.picture.keyOf
+import nz.adjmunro.toolbelt.verticalmap.picture.picture
+import java.awt.BorderLayout
+import java.awt.FlowLayout
+import java.awt.Point
+import java.util.concurrent.CancellationException
+import kotlin.time.Duration
+
+/** The coroutines of the tool window end with the project, or with the plugin. */
+@Service(Service.Level.PROJECT)
+internal class VerticalMapScope(val scope: CoroutineScope)
+
+/** The tool window: the map, what there is to say about it, and the maps before and after it. Belongs to the EDT. */
+internal class VerticalMapPanel(private val project: Project, val canvas: VerticalCanvas = VerticalCanvas()) :
+    JBPanel<VerticalMapPanel>(BorderLayout()), UiDataProvider, Disposable {
+    private val scope = project.service<VerticalMapScope>().scope.let { CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext.job)) }
+
+    /** A map with everything needed to show it again. */
+    private class Entry(val start: Start, val map: VerticalMap, val functions: Set<MapSpot>, val drawnAt: Long, var folds: Folds) {
+        /** Null if it wasn't on screen yet, or if all of it is fitted in. */
+        var view: MapView? = null
+        var isFitted = false
+        var selected: String? = null
+    }
+
+    private val history = ArrayList<Entry>()
+    private var place = -1
+    private val entry: Entry? get() = history.getOrNull(place)
+
+    /** The map in sight, as the search gave it. An action asks for it on any thread. */
+    @Volatile
+    var map: VerticalMap? = null
+        private set
+
+    private var search: Job? = null
+    private var searchingFor: String? = null
+    private var painting: Job? = null
+    private var opening: Job? = null
+
+    /** What went wrong last, until something else happens. */
+    private var trouble: String? = null
+    private var count = 0L
+    private var listening: Job? = null
+
+    // What there is to say, below the map
+    internal val outOfDate = ActionLink("May be out of date. Draw it again") { drawAgain() }
+    internal val message = JBLabel()
+    internal val cancel = ActionLink("Cancel") { cancelSearch() }
+    private val bar = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0))
+
+    /** Asks which of several places to open. A test answers by itself. */
+    internal var choose: (String, List<CodePlace>, Point, (CodePlace) -> Unit) -> Unit = ::showChoice
+
+    init {
+        canvas.onOpen = ::open
+        canvas.onReveal = ::reveal
+        CanvasSpeedSearch.install(canvas)
+        PopupHandler.installPopupMenu(canvas, "nz.adjmunro.toolbelt.verticalmap.Popup", "ToolbeltVerticalMapPopup")
+        add(canvas, BorderLayout.CENTER)
+        for (part in listOf(message, outOfDate, cancel)) {
+            part.font = JBFont.small()
+            bar.add(part)
+        }
+        bar.border = JBUI.Borders.empty(4, 4, 6, 4)
+        add(bar, BorderLayout.SOUTH)
+
+        val bus = ApplicationManager.getApplication().messageBus.connect(this)
+        // The size of the letters decides that of the boxes.
+        bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { entry?.let { paint(it, isNew = false) } })
+        project.messageBus.connect(this).subscribe(DumbService.DUMB_MODE, object : DumbService.DumbModeListener {
+            override fun enteredDumbMode() = tell()
+            override fun exitDumbMode() = tell()
+        })
+        // Switched off, it knows nothing and listens to nothing.
+        VerticalMapFeature.onToggle(this) { enabled -> if (!enabled) ApplicationManager.getApplication().invokeLater({ forget() }, { project.isDisposed }) }
+        tell()
+    }
+
+    // Drawing
+
+    /** Draws the map that starts at the caret. If there is nothing to start from, [onNothing] says so where the caret is. */
+    fun draw(file: com.intellij.openapi.vfs.VirtualFile, offset: Int, onNothing: () -> Unit) = search(null) {
+        val start = Start.at(project, file, offset)
+        withContext(Dispatchers.EDT) { searchingFor = start?.name; tell() }
+        if (start == null || !drawFrom(start)) withContext(Dispatchers.EDT) { onNothing() }
+    }
+
+    /** Draws a new map from a function or class of this one. */
+    fun startFrom(name: String, code: CodePointer) = search(name) { drawFrom(Start(project, name, code)) }
+
+    /** The same map again, in the place of the old one. */
+    fun drawAgain(limit: Duration? = SEARCH_LIMIT) {
+        val old = entry ?: return
+        search(old.start.name) { drawFrom(old.start, limit, old) }
+    }
+
+    private fun search(name: String?, action: suspend () -> Unit) {
+        search?.cancel()
+        listen()
+        trouble = null
+        searchingFor = name
+        search = scope.launch {
+            val job = coroutineContext.job
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logger<VerticalMapPanel>().error("Can't draw the vertical map", e)
+                withContext(Dispatchers.EDT) { trouble = "The search failed. The IDE's log says why" }
+            } finally {
+                ApplicationManager.getApplication().invokeLater({ if (search === job) searchEnded() }, { project.isDisposed })
+            }
+        }
+        tell()
+    }
+
+    private fun searchEnded() {
+        search = null
+        tell()
+    }
+
+    fun cancelSearch() {
+        search?.cancel()
+        searchEnded()
+    }
+
+    /** Whether there was anything to start from. */
+    private suspend fun drawFrom(start: Start, limit: Duration? = SEARCH_LIMIT, old: Entry? = null): Boolean {
+        val before = KotlinChanges.getInstance(project).count.value
+        val found = start.find()
+        val map = found?.let { (file, offset) -> verticalMap(project, file, offset, limit) }
+        if (map == null) {
+            if (old != null) withContext(Dispatchers.EDT) { trouble = "The code that this map starts from is gone" }
+            return false
+        }
+        val functions = functionsOn(project, map)
+        val new = Entry(start, map, functions, before, Folds.of(map).let { if (old == null) it else it.openedLike(old.folds) })
+        withContext(Dispatchers.EDT) {
+            if (old != null && old === entry) {
+                history[place] = new
+                paint(new, isNew = false)
+            } else {
+                remember()
+                while (history.size > place + 1) history.removeLast()
+                history += new
+                if (history.size > MOST_MAPS) history.removeFirst()
+                place = history.lastIndex
+                paint(new, isNew = true)
+            }
+        }
+        return true
+    }
+
+    /** Lays out [shown] and puts it on screen. One that [isNew] on screen brings its own zoom and selection. */
+    private fun paint(shown: Entry, isNew: Boolean) {
+        painting?.cancel()
+        val font = UIUtil.getLabelFont()
+        painting = scope.launch {
+            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.functions, font) { ensureActive() } }
+            withContext(Dispatchers.EDT) { if (shown === entry) show(shown, picture, isNew) }
+        }
+        tell()
+    }
+
+    private fun show(shown: Entry, picture: MapPicture, isNew: Boolean) {
+        if (isNew) canvas.select(null)
+        canvas.show(picture)
+        if (!isNew) return
+        shown.view?.let { canvas.moveTo(it) } ?: if (shown.isFitted) canvas.fit() else canvas.showFirst()
+        shown.selected?.let(picture::indexOf)?.let { canvas.select(it) }
+    }
+
+    // Back and forward
+
+    val canGoBack: Boolean get() = place > 0
+    val canGoForward: Boolean get() = place < history.lastIndex
+
+    fun go(steps: Int) {
+        if (place + steps !in history.indices) return
+        cancelSearch()
+        trouble = null
+        remember()
+        place += steps
+        paint(entry!!, isNew = true)
+    }
+
+    private fun remember() {
+        val leaving = entry ?: return
+        leaving.view = canvas.view.takeUnless { canvas.isFitted }
+        leaving.isFitted = canvas.isFitted
+        leaving.selected = canvas.selected
+    }
+
+    private fun forget() {
+        search?.cancel()
+        painting?.cancel()
+        opening?.cancel()
+        listening?.cancel()
+        listening = null
+        history.clear()
+        place = -1
+        trouble = null
+        canvas.select(null)
+        canvas.show(MapPicture.empty())
+        searchEnded()
+    }
+
+    // What the map says about itself
+
+    private fun listen() {
+        if (listening != null) return
+        listening = scope.launch {
+            KotlinChanges.getInstance(project).count.collect { now -> withContext(Dispatchers.EDT) { count = now; tell() } }
+        }
+    }
+
+    private fun tell() {
+        val shown = entry
+        map = shown?.map
+        val isSearching = search != null
+        val waiting = if (DumbService.isDumb(project)) "Waiting for indexing to finish" else "Drawing the map${searchingFor?.let { " of $it" }.orEmpty()}"
+        val status = canvas.emptyText
+        status.clear()
+        if (isSearching) {
+            status.appendText(waiting)
+            status.appendLine("Cancel", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { cancelSearch() }
+        } else {
+            trouble?.let { status.appendLine(it) }
+            status.appendLine("Right-click a function or a class in a Kotlin file")
+            status.appendLine("and choose \"Show Vertical Map\"")
+        }
+        message.icon = if (isSearching) AnimatedIcon.Default.INSTANCE else null
+        message.text = when {
+            isSearching -> waiting
+            trouble != null -> trouble
+            shown?.map?.leadsNowhere == true -> "Nothing here leads to network, storage or a screen. This is only what is next to it"
+            else -> ""
+        }
+        message.isVisible = !message.text.isNullOrEmpty()
+        cancel.isVisible = isSearching
+        outOfDate.isVisible = !isSearching && shown != null && shown.drawnAt != count
+        bar.isVisible = shown != null && (message.isVisible || outOfDate.isVisible)
+        revalidate()
+        canvas.repaint()
+    }
+
+    // What a click does
+
+    private fun open(item: PictureItem, goThere: Boolean) {
+        when (val aim = item.aim) {
+            is Aim.Open -> change(aim.box) { it.open(aim.box) }
+            is Aim.ListAll -> change(aim.box) { it.listAll(aim.box) }
+            is Aim.Code -> openCode(item, goThere) { placesOf(project, aim.places) }
+            Aim.KeepLooking -> drawAgain(limit = null)
+            Aim.Nothing -> Unit
+        }
+    }
+
+    private fun openCode(item: PictureItem, goThere: Boolean, find: suspend () -> List<CodePlace>) {
+        opening?.cancel()
+        opening = scope.launch {
+            val places = find()
+            withContext(Dispatchers.EDT) {
+                when (places.size) {
+                    0 -> {
+                        trouble = "${item.text} is gone"
+                        tell()
+                    }
+                    1 -> places.single().open(project, goThere)
+                    else -> choose(item.text, places, below(item)) { it.open(project, goThere) }
+                }
+            }
+        }
+    }
+
+    private fun change(box: String, open: (Folds) -> Folds) {
+        val shown = entry ?: return
+        shown.folds = open(shown.folds)
+        // The line that was clicked goes, and its box stays where it is.
+        canvas.drawing.indexOf(keyOf(box))?.let { canvas.select(it) }
+        paint(shown, isNew = false)
+    }
+
+    private fun reveal(spot: MapSpot) {
+        val shown = entry ?: return
+        shown.folds = shown.folds.openTo(spot)
+        painting?.cancel()
+        val font = UIUtil.getLabelFont()
+        painting = scope.launch {
+            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.functions, font) { ensureActive() } }
+            withContext(Dispatchers.EDT) {
+                if (shown !== entry) return@withContext
+                show(shown, picture, isNew = false)
+                picture.itemOf(spot)?.let { canvas.select(it, isScrolling = true) }
+            }
+        }
+    }
+
+    // What the menu does
+
+    /** The function or class that is selected, if a map can start from it. */
+    val startOfSelected: Pair<String, CodePointer>? get() = canvas.selectedItem()?.let { item ->
+        if (item.kind != ItemKind.BOX && item.kind != ItemKind.FUNCTION) return@let null
+        (item.aim as? Aim.Code)?.places?.firstOrNull()?.let { item.text.removeSuffix("()") to it.code }
+    }
+
+    val hasInterface: Boolean get() = selectedBox()?.interfaces?.isNotEmpty() == true
+
+    fun openSelected() {
+        canvas.selectedItem()?.let { open(it, goThere = true) }
+    }
+
+    fun openInterface() {
+        val item = canvas.selectedItem() ?: return
+        val box = selectedBox() ?: return
+        openCode(item, goThere = true) { interfacesOf(project, box, if (item.kind == ItemKind.FUNCTION) item.spots.single().function else null) }
+    }
+
+    private fun selectedBox(): MapBox? = canvas.selectedItem()?.takeIf { it.kind == ItemKind.BOX || it.kind == ItemKind.INTERFACE || it.kind == ItemKind.FUNCTION }
+        ?.let { canvas.drawing.boxes[it.owner].boxes.singleOrNull() }
+
+    private fun below(item: PictureItem): Point = canvas.view.toScreen(item.box).let { Point(it.x.toInt(), it.bottom.toInt()) }
+
+    private fun showChoice(title: String, places: List<CodePlace>, at: Point, onChosen: (CodePlace) -> Unit) {
+        JBPopupFactory.getInstance().createPopupChooserBuilder(places).setTitle(title)
+            .setRenderer(SimpleListCellRenderer.create { label, place, _ -> label.text = "${place.text}   ${place.location}" })
+            .setNamerForFiltering { it.text }
+            .setItemChosenCallback { onChosen(it) }
+            .createPopup().show(RelativePoint(canvas, at))
+    }
+
+    override fun uiDataSnapshot(sink: DataSink) {
+        sink[CommonDataKeys.PROJECT] = project
+        sink[PANEL] = this
+        val code = (canvas.selectedItem()?.aim as? Aim.Code)?.places?.firstOrNull()?.code ?: return
+        sink.lazy(CommonDataKeys.VIRTUAL_FILE) { code.virtualFile?.takeIf { it.isValid } }
+        sink.lazy(CommonDataKeys.PSI_ELEMENT) { code.element }
+    }
+
+    override fun dispose() = scope.cancel()
+
+    companion object {
+        val PANEL: DataKey<VerticalMapPanel> = DataKey.create("nz.adjmunro.toolbelt.verticalmap.panel")
+
+        /** How many maps Back can return to. */
+        private const val MOST_MAPS = 30
+    }
+}
