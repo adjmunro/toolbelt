@@ -13,6 +13,21 @@ import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 
+/** The developer's own Gradle cache, init scripts and local repository, which no test may look at. */
+internal object OwnCaches {
+    fun hide() {
+        LocalArtifacts.getInstance().forget()
+        GradleHome.folder = FileUtil.createTempDirectory("gradle-home", null).toPath()
+        LocalMaven.home = FileUtil.createTempDirectory("m2", null).toPath()
+    }
+
+    fun showAgain() {
+        LocalArtifacts.getInstance().forget()
+        GradleHome.folder = null
+        LocalMaven.home = null
+    }
+}
+
 /** A light project with a `gradle/libs.versions.toml`. */
 abstract class CatalogTestCase : BasePlatformTestCase() {
     protected val settings: CatalogsSettings get() = CatalogsSettings.getInstance()
@@ -21,18 +36,14 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
         super.setUp()
         // Kotlin refuses to highlight a build script outside a real Gradle project.
         ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
-        // Never the developer's own cache, init scripts or local repository.
-        GradleHome.folder = FileUtil.createTempDirectory("gradle-home", null).toPath()
-        LocalMaven.home = FileUtil.createTempDirectory("m2", null).toPath()
+        OwnCaches.hide()
     }
 
     override fun tearDown() {
         try {
             settings.loadState(CatalogsSettings.Data())
             ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
-            LocalArtifacts.getInstance().forget()
-            GradleHome.folder = null
-            LocalMaven.home = null
+            OwnCaches.showAgain()
             FakeSync.clear(project)
         } catch (e: Throwable) {
             addSuppressedException(e)

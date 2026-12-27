@@ -53,6 +53,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
 
     override fun setUp() {
         super.setUp()
+        OwnCaches.hide()
         // Kotlin refuses to highlight a build script outside a real Gradle project.
         ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
         fixture.enableInspections(DependencyFindingsInspection())
@@ -74,6 +75,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
 
     override fun tearDown() {
         try {
+            OwnCaches.showAgain()
             settings.loadState(CatalogsSettings.Data())
             ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
         } catch (e: Throwable) {
