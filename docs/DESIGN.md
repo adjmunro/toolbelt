@@ -47,7 +47,7 @@ Rules that keep modules independent:
 - No network calls except the ones listed under a feature here. No telemetry.
 - Public platform API where it exists. If only an internal API works, say so in a comment that names the reason.
 - Respect dumb mode. Mark extensions `DumbAware` only if they really are.
-- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is the reveal key in zen mode, double Esc, and it only works while zen mode is on.
+- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is double Esc, which turns zen mode on and off. **decided 2026-12-28**
 - Dispose listeners, highlighters and inlays with the editor or project. The plugin must load and unload without a restart where the platform allows it.
 
 ## Licences
@@ -180,16 +180,21 @@ Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reac
 - Editor tabs stay, because they say which file you are in. A setting hides them too. Gutter and line numbers don't change.
 - Tool windows that float, have their own window or sit in a palette stay where they are. That is the point of using the two together.
 
-**Double Esc**
-- Twice shows the hidden tool windows and their button strips, exactly as they were. Twice again hides them.
-- Each Esc still does its normal job. One that closed a popup, a completion list, a search bar or a selection doesn't count towards the pair.
-- A setting turns it off. "Show or Hide Tool Windows in Zen Mode" is also an action, so Keymap can give it any shortcut.
-- A second setting brings back the toolbar and status bar as well. Off by default.
+**Double Esc** **decided 2026-12-28**
+- Twice turns zen mode on, and twice again turns it off, the same as "Toolbelt Zen Mode" in the menu. Adam pressed it to turn zen mode on, nothing happened, and he asked for a full switch.
+- Each Esc still does its normal job, and both presses must have nothing at all to do. One that closed a popup, a completion list, a search bar or a selection doesn't count, nor does one that takes the focus from a tool window to the editor.
+- It counts only in a project's main window, outside tool windows and terminals. Turning on also needs an open file. Leaving doesn't, or you could be stuck.
+- A second pair while zen mode is still being turned on calls it off.
+- A setting turns it off.
+
+**Showing the tool windows without leaving**
+- "Show or Hide Tool Windows in Zen Mode" shows the hidden tool windows and their button strips, exactly as they were, and hides them again. It has no shortcut until Keymap gives it one.
+- A setting brings back the toolbar and status bar as well. Off by default.
 - Hiding moves the focus back to the editor if it was in a tool window. Showing leaves it alone.
 
 **Tool windows that open while hidden**
 - One that takes the focus shows, because you asked for it, as with ⌘1 or Find Usages.
-- One that opens without the focus, such as Run when you start the app, waits for double Esc. If that can't be done without a visible flicker, let it show and say so in the README.
+- One that opens without the focus, such as Run when you start the app, waits until zen mode ends or the tool windows are shown. If that can't be done without a visible flicker, let it show and say so in the README.
 
 **Getting in and out**
 - "Toolbelt Zen Mode" in View, Appearance and in Find Action. The IDE's own "Zen Mode" is a different thing, so the names must differ.

@@ -1,6 +1,6 @@
 # Zen mode
 
-Hides everything but your open files. Double Esc brings the tool windows back.
+Hides everything but your open files. Double Esc turns it on and off.
 
 ![The window in zen mode, with only the editor tabs, the code and the title bar](images/zen-mode.png)
 
@@ -10,26 +10,27 @@ Zen mode hides the docked tool windows, their buttons, the toolbar, the navigati
 
 ![The same window with the Project and Git tool windows, the toolbar and the status bar](images/before.png)
 
-- **Esc twice** shows the hidden tool windows and their buttons as they were. Twice again hides them.
-- Each Esc still does its normal job. One that closes something, such as a popup or the search bar, doesn't count.
-- A tool window that takes the focus shows, because you asked for it. One that opens in the background, such as Run, stays hidden until double Esc.
+- **Esc twice** turns zen mode on. Twice again turns it off, and everything comes back.
+- Each Esc still does its normal job, and both must have nothing to do. One that closes something, such as a popup or the search bar, doesn't count. Nor does one that takes the focus from a tool window back to your code.
+- It counts in a project's main window, outside tool windows and terminals. Turning it on also needs an open file.
+- A tool window that takes the focus shows, because you asked for it. One that opens in the background, such as Run, stays hidden until you leave.
 - Palettes and floating tool windows stay where they are.
 
-Leaving zen mode puts everything back, also after a restart or a crash.
+Leaving zen mode puts everything back, also after a restart or a crash. What opened in the meantime is there too. If it shares a place with one you had open, the newer one shows, as it would without zen mode.
 
 ## Using it
 
-Choose View, Appearance, "Toolbelt Zen Mode". Choose it again to leave.
+Press Esc twice, or choose View, Appearance, "Toolbelt Zen Mode". To leave, do either again.
 
 It is not the IDE's own "Zen Mode", which is next to it in the menu. That one hides line numbers and more, and has nothing like double Esc.
 
-The other action is "Show or Hide Tool Windows in Zen Mode", which does the same as double Esc. Neither has a shortcut in Keymap, but you can add one.
+The other action is "Show or Hide Tool Windows in Zen Mode", which brings them back without leaving, with their buttons, as they were. Neither action has a shortcut, but you can add one in Keymap.
 
 The options are in Settings, Tools, Toolbelt, Zen Mode.
 
 | Setting | Default |
 |---|---|
-| Double Esc shows the hidden tool windows, and hides them again | On |
+| Double Esc turns zen mode on and off | On |
 | Show the toolbar, navigation bar and status bar with the tool windows | Off |
 | Hide editor tabs in zen mode | Off |
 
@@ -37,13 +38,13 @@ The options are in Settings, Tools, Toolbelt, Zen Mode.
 
 [`ZenMode`](src/main/kotlin/nz/adjmunro/toolbelt/zen/ZenMode.kt) flips the IDE's own settings for the toolbar, the status bar and the buttons. Before it does, [`ZenFile`](src/main/kotlin/nz/adjmunro/toolbelt/zen/ZenFile.kt) writes down how things were, in a small file that exists only while zen mode is on. If the file is there when the IDE starts, zen mode was on when it stopped. [`ZenToolWindows`](src/main/kotlin/nz/adjmunro/toolbelt/zen/ZenToolWindows.kt) keeps the list of hidden tool windows for each project.
 
-[`ZenKeys`](src/main/kotlin/nz/adjmunro/toolbelt/zen/ZenKeys.kt) watches for double Esc and never consumes a key. It has no list of what Esc can close. Instead it asks the IDE's chain of Esc handlers, just before they run, whether any of them has something to do.
+[`ZenKeys`](src/main/kotlin/nz/adjmunro/toolbelt/zen/ZenKeys.kt) watches for double Esc whenever the feature is on, and never consumes a key. It has no list of what Esc can close. Instead it asks the IDE's chain of Esc handlers, just before they run, whether any of them has something to do.
 
 Files are read and written off the EDT, except when the plugin is being removed. The changes to the window happen in one event, so you don't see it half done.
 
 ## Limits
 
-- In the terminal, Esc belongs to the program running there. Click into the editor first, or give the action a shortcut.
+- In the terminal, Esc belongs to the program running there. Click into the editor first, or use the menu.
 - Updating or removing Toolbelt ends zen mode. A project that was closed in zen mode may then open with its tool windows hidden. Their buttons bring them back.
 
 [Back to Toolbelt](../README.md)

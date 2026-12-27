@@ -66,7 +66,7 @@ Each feature is a module with a page of its own, which has pictures, settings, l
 | [Type mismatch hints](mismatch/README.md) | Shows only the part of a Kotlin type that differs, at the end of the line | Hover for the full types |
 | [Checked exceptions](exceptions/README.md) | Warns about checked exceptions that Kotlin code neither catches nor declares, with fixes | ⌥⏎ on the warning |
 | [Bongo cat](bongocat/README.md) | Taps along as you type | |
-| [Zen mode](zen/README.md) | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
+| [Zen mode](zen/README.md) | Only your open files. Double Esc turns it on and off | View, Appearance, "Toolbelt Zen Mode" |
 | [Gradle files](gradlefiles/README.md) | Every build script in one list, labelled with its module | View, Tool Windows, Gradle Files |
 | [Module map](modulemap/README.md) | The Gradle modules and how they depend on each other. Click one to open its build file | View, Tool Windows, Module Map |
 | [Vertical map](verticalmap/README.md) | What a function or class connects to, from network and storage up to the UI. Click anything on it to open its line | Right-click in a Kotlin file, "Show Vertical Map" |

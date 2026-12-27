@@ -11,13 +11,14 @@ internal class ZenConfigurable : BoundSearchableConfigurable("Zen Mode", "", "nz
 
     override fun createPanel(): DialogPanel = panel {
         row {
-            checkBox("Double Esc shows the hidden tool windows, and hides them again")
+            checkBox("Double Esc turns zen mode on and off")
                 .bindSelected({ settings.state.doubleEscape }, { on -> settings.change { it.copy(doubleEscape = on) } })
-                .comment("For another shortcut, look for \"Show or Hide Tool Windows in Zen Mode\" in Keymap.")
+                .comment("Each Esc still does its normal job, and one that has something to do doesn't count.")
         }
         row {
             checkBox("Show the toolbar, navigation bar and status bar with the tool windows")
                 .bindSelected({ settings.state.revealBars }, { on -> settings.change { it.copy(revealBars = on) } })
+                .comment("For \"Show or Hide Tool Windows in Zen Mode\", which you can give a shortcut in Keymap.")
         }
         row {
             checkBox("Hide editor tabs in zen mode")

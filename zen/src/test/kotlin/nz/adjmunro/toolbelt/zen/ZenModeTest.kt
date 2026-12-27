@@ -71,9 +71,9 @@ class ZenModeTest : ZenTestCase() {
         enter()
         assertEquals(setOf("In the panel", "Own window"), visible())
 
-        doubleEscape()
+        showOrHide()
         settle()
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("In the panel", "Own window"), visible())
     }
@@ -557,9 +557,9 @@ class ZenModeTest : ZenTestCase() {
         UISettings.getInstance().showStatusBar = true
         UISettings.getInstance().fireUISettingsChanged()
 
-        doubleEscape()
+        showOrHide()
         settle()
-        doubleEscape()
+        showOrHide()
         settle()
         assertTrue(bars.statusBar)
 
@@ -572,7 +572,7 @@ class ZenModeTest : ZenTestCase() {
         enter()
         UISettings.getInstance().editorTabPlacement = SwingConstants.LEFT
 
-        doubleEscape()
+        showOrHide()
         settle()
         leave()
 
@@ -583,13 +583,13 @@ class ZenModeTest : ZenTestCase() {
         enter()
         settings.change { it.copy(hideTabs = true) }
         assertEquals(UISettings.TABS_NONE, bars.tabs)
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals("only the button strips so far", everythingHidden.copy(buttonStrips = true, tabs = UISettings.TABS_NONE), bars)
 
         settings.change { it.copy(revealBars = true) }
         assertEquals(Bars(toolbar = true, navigationBar = true, statusBar = true, buttonStrips = true, tabs = UISettings.TABS_NONE), bars)
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(everythingHidden.copy(tabs = UISettings.TABS_NONE), bars)
 
