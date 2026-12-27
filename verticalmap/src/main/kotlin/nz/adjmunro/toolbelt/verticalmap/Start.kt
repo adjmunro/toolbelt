@@ -14,7 +14,7 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 
 /** Where a map starts. It still finds the place after the file was edited. */
-internal class Start private constructor(private val project: Project, val name: String?, private val caret: SmartPsiFileRange?, private val code: CodePointer?) {
+internal class Start private constructor(private val project: Project, val name: String?, private val caret: SmartPsiFileRange?, val code: CodePointer?) {
     constructor(project: Project, name: String, code: CodePointer) : this(project, name, null, code)
 
     /** Null if somebody has deleted the code. */

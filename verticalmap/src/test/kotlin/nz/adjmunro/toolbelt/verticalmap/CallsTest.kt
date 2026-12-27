@@ -154,4 +154,46 @@ class CallsTest : VerticalMapTestCase() {
         BookViewModel.refresh > BookSync.sync
         """,
     )
+
+    fun `test it knows which data class is made from which`() {
+        val map = draw(
+            """
+            // file: app/Orders.kt
+            data class OrderDto(val title: String)
+            @Entity data class OrderRow(val title: String) { fun toOrder(): Order = Order(title) }
+            data class Order(val title: String)
+            data class Pickup(val order: Order)
+            fun OrderDto.toRow() = OrderRow(title)
+            fun Order.pickups(): List<Pickup> = listOf(Pickup(this))
+            interface OrderApi { @GET("orders") suspend fun fetch(): List<OrderDto> }
+            @Dao interface OrderDao { @Query("SELECT * FROM OrderRow") fun getAll(): Flow<List<OrderRow>> }
+            class OrderRepository(private val dao: OrderDao, private val api: OrderApi) {
+                fun getOrders(): Flow<List<Order>> = dao.getAll().map { rows -> api.fetch(); rows.map { it.toOrder() } }
+            }
+            class PickupRepository(private val orders: OrderRepository) {
+                fun <caret>getPickups(): Flow<List<Pickup>> = orders.getOrders().map { all -> all.map { Pickup(it) } }
+            }
+            """,
+        )
+        assertEquals(setOf("app.Order", "app.OrderDto", "app.OrderRow", "app.Pickup"), map.data.map { it.name }.toSet())
+        assertEquals(
+            setOf(Conversion("app.OrderDto", "app.OrderRow"), Conversion("app.OrderRow", "app.Order")),
+            runBlockingMaybeCancellable { conversionsOn(project, map) },
+        )
+    }
+
+    fun `test with a great many boxes it finds out which repositories ViewModels ask for`() {
+        val steps = (1..30).joinToString("\n") { "class Step$it(private val next: ${if (it == 30) "UserRepository" else "Step${it + 1}"}) { fun run$it() = next.${if (it == 30) "getUser" else "run${it + 1}"}() }" }
+        fun asked(steps: String, folder: String) = draw(
+            """
+            // file: $folder/Users.kt
+            @Dao interface UserDao { @Query("SELECT 1") fun getUser(): Flow<Int> }
+            interface UserRepository { fun getUser(): Flow<Int> }
+            class OfflineUserRepository(private val dao: UserDao) : UserRepository { override fun getUser() = dao.getUser() }
+            class ProfileViewModel(private val users: UserRepository) : ViewModel() { fun rename() { println(users) } }
+            """ + "\n" + steps.prependIndent("            "),
+        ).boxes.filter { it.isAskedByViewModels }.map { it.name.substringAfterLast('.') }
+        assertEquals(listOf("OfflineUserRepository"), asked(steps.replace("fun run1()", "fun <caret>run1()"), "app"))
+        assertEquals("nobody needs to know on a small map", emptyList<String>(), asked("class Step(private val users: UserRepository) { fun <caret>run() = users.getUser() }", "other"))
+    }
 }

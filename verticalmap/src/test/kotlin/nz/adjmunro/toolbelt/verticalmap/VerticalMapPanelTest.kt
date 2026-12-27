@@ -179,6 +179,20 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertFalse("a new map ends what was ahead", update(action("Forward")).presentation.isEnabled)
     }
 
+    fun `test from a data class it asks which of the functions that use it is meant`() {
+        var offered = emptyList<String>()
+        panel.choose = { _, places, _, onChosen -> offered = places.map { it.text }; onChosen(places.first { it.text.startsWith("BookDao") }) }
+        start("BookEntity(val title")
+        waitFor("the map") { panel.map != null && canvas.drawing.map === panel.map }
+        assertEquals(listOf("BookDao.getAll()", "BookDao.insert(BookEntity)"), offered)
+        assertEquals("app.BookDao.getAll", panel.map!!.start)
+
+        select("data app.Book")
+        panel.choose = { _, places, _, onChosen -> onChosen(places.first { it.text.startsWith("OfflineBookRepository") }) }
+        perform(action("StartHere"))
+        waitFor("the other map") { panel.map!!.start == "app.OfflineBookRepository.getBooks" }
+    }
+
     // Opening
 
     fun `test a click opens the exact line and leaves the focus, and a double click goes there`() {
@@ -256,7 +270,7 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         select("box app.BookViewModel")
         assertEquals(listOf("Open Code", "Start Here"), shown())
         select("data app.Book")
-        assertEquals(listOf("Open Code"), shown())
+        assertEquals("from a class like this it asks further", listOf("Open Code", "Start Here"), shown())
     }
 
     // Keeping up

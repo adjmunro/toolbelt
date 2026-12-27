@@ -5,6 +5,7 @@ import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.text.StringUtil
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.psi.SmartPointerManager
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
@@ -21,21 +22,21 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 
 /** A place in a file to go to, with what there is to say about it if there are several to choose from. */
-internal class CodePlace(val file: VirtualFile, val offset: Int, val text: String, val location: String)
+internal class CodePlace(val link: CodeLink, val file: VirtualFile, val offset: Int, val text: String, val location: String)
 
 /** Where the code of [links] is now, after whatever edits. Leaves out what somebody has deleted. */
 internal suspend fun placesOf(project: Project, links: List<CodeLink>): List<CodePlace> = committedReadAction(project) {
-    links.mapNotNull { link -> link.code.element?.let { it.place(link.name) } }.distinctBy { it.file to it.offset }
+    links.mapNotNull { link -> link.code.element?.place(link) }.distinctBy { it.file to it.offset }
 }
 
-private fun KtDeclaration.place(name: String): CodePlace? {
+private fun KtDeclaration.place(link: CodeLink): CodePlace? {
     val file = containingFile.virtualFile ?: return null
     val line = containingFile.viewProvider.document?.getLineNumber(textOffset)?.plus(1)
     // Overloads have the same name, and only what they take tells them apart.
     val taken = (this as? KtNamedFunction)?.valueParameters?.joinToString(prefix = "(", postfix = ")") { it.typeReference?.text ?: it.name.orEmpty() }.orEmpty()
     val owner = containingClassOrObject?.name
-    val text = if (this is KtCallableDeclaration && owner != null) "$owner.${this.name}$taken" else (this as? KtNamedDeclaration)?.name?.plus(taken) ?: name
-    return CodePlace(file, textOffset, StringUtil.shortenTextWithEllipsis(text, 100, 20), if (line == null) file.name else "${file.name}:$line")
+    val text = if (this is KtCallableDeclaration && owner != null) "$owner.${this.name}$taken" else (this as? KtNamedDeclaration)?.name?.plus(taken) ?: link.name
+    return CodePlace(link, file, textOffset, StringUtil.shortenTextWithEllipsis(text, 100, 20), if (line == null) file.name else "${file.name}:$line")
 }
 
 /** Gives it an editor, as a single click in the Project view does for those who use preview tabs. */
@@ -60,7 +61,7 @@ internal suspend fun interfacesOf(project: Project, box: MapBox, function: Strin
             }
         }
     }
-    found.distinct().mapNotNull { it.place(box.name) }
+    found.distinct().mapNotNull { it.place(CodeLink(box.name, SmartPointerManager.createPointer(it))) }
 }
 
 /** The spots that are functions and not properties. A composable is called without thinking of it as one. */

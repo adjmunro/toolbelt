@@ -41,7 +41,7 @@ internal suspend fun conversionsOn(project: Project, map: VerticalMap): Set<Conv
 
 private const val MOST_FILES = 60
 
-private fun filesWithWord(project: Project, word: String): List<VirtualFile> = buildList {
+internal fun filesWithWord(project: Project, word: String): List<VirtualFile> = buildList {
     PsiSearchHelper.getInstance(project).processCandidateFilesForText(GlobalSearchScope.projectScope(project), UsageSearchContext.IN_CODE, true, word) { file ->
         if (file.extension == "kt") add(file)
         size < 10 * MOST_FILES

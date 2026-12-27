@@ -131,11 +131,26 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     fun draw(file: VirtualFile, offset: Int, onNothing: () -> Unit) = search(null) {
         val start = Start.at(project, file, offset)
         withContext(Dispatchers.EDT) { searchingFor = start?.name; tell() }
+        if (start?.name != null && start.code != null && askForUser(start.name, start.code)) return@search
         if (start == null || !drawFrom(start)) withContext(Dispatchers.EDT) { onNothing() }
     }
 
     /** Draws a new map from a function or class of this one. */
-    fun startFrom(name: String, code: CodePointer) = search(name) { drawFrom(Start(project, name, code)) }
+    fun startFrom(name: String, code: CodePointer) = search(name) { if (!askForUser(name, code)) drawFrom(Start(project, name, code)) }
+
+    /** A data class is on many paths, so this asks which of the functions that use it is meant. False if it is none. */
+    private suspend fun askForUser(name: String, code: CodePointer): Boolean {
+        val users = usersOf(project, code).orEmpty()
+        val places = placesOf(project, users).ifEmpty { return false }
+        withContext(Dispatchers.EDT) {
+            val start = { place: CodePlace -> startFrom(place.link.name.substringAfterLast('.'), place.link.code) }
+            // Once this search has ended, or it would end the one that comes next.
+            ApplicationManager.getApplication().invokeLater({
+                if (places.size == 1) start(places.single()) else choose("Start from what uses $name", places, Point(JBUI.scale(16), JBUI.scale(16)), start)
+            }, { project.isDisposed })
+        }
+        return true
+    }
 
     /** The same map again, in the place of the old one. */
     fun drawAgain(limit: Duration? = this.limit) {
@@ -349,9 +364,9 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
 
     // What the menu does
 
-    /** The function or class that is selected, if a map can start from it. */
+    /** The function or class that is selected, if a map can start from it, or from what uses it. */
     val startOfSelected: Pair<String, CodePointer>? get() = canvas.selectedItem()?.let { item ->
-        if (item.kind != ItemKind.BOX && item.kind != ItemKind.FUNCTION) return@let null
+        if (item.kind != ItemKind.BOX && item.kind != ItemKind.FUNCTION && item.kind != ItemKind.DATA) return@let null
         (item.aim as? Aim.Code)?.places?.firstOrNull()?.let { item.text.removeSuffix("()") to it.code }
     }
 
