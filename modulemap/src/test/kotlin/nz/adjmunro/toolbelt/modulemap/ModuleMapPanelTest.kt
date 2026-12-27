@@ -26,9 +26,12 @@ import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.ComponentUtil
+import com.intellij.ui.PopupHandler
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
+import nz.adjmunro.toolbelt.canvas.Bounds
+import nz.adjmunro.toolbelt.canvas.MapView
 import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
@@ -144,6 +147,43 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         mouse(middleOf(":feature:login"), MouseEvent.BUTTON3)
         assertEquals(":feature:login", selected())
         assertEquals(emptyList<Pair<String, Boolean>>(), asked)
+    }
+
+    fun `test a menu from the keyboard is about the selected module, wherever that is`() {
+        select(":core:model")
+        zoomIn(times = 12, at = middleOf(":app"))
+        assertFalse(isInSight(":core:model"))
+        // The IDE's own action asks for the place, and then presses there.
+        val point = canvas.bestPopupPosition!!
+        mouse(point, MouseEvent.BUTTON3)
+        assertEquals(":core:model", selected())
+        assertTrue(canvas.contains(point))
+    }
+
+    fun `test a menu from the keyboard is about the selected module when only its edge is in sight`() {
+        select(":core:model")
+        val box = canvas.selectedItem()!!.box
+        canvas.moveTo(MapView(1.0, canvas.width - 5 - box.x, 100 - box.y))
+        assertTrue(onScreen(":core:model").let { it.x < canvas.width && it.right > canvas.width })
+        val point = checkNotNull(canvas.bestPopupPosition) { "nowhere, so the IDE would take the middle" }
+        mouse(point, MouseEvent.BUTTON3)
+        assertEquals(":core:model", selected())
+        assertTrue(canvas.contains(point))
+    }
+
+    fun `test a menu from the keyboard leaves a module selected that is too small to press on`() {
+        select(":core:model")
+        val box = canvas.selectedItem()!!.box
+        // Less than a pixel high, and off to one side of where the IDE goes if it gets no place.
+        canvas.moveTo(MapView(0.03, 100.9 - box.centerX * 0.03, 100.9 - box.centerY * 0.03))
+        val point = checkNotNull(canvas.bestPopupPosition) { "nowhere, so the IDE would take the middle" }
+        // A popup needs a real screen. The press is as the IDE's own action makes it: for a menu, and with no button held down.
+        canvas.mouseListeners.filterIsInstance<PopupHandler>().forEach(canvas::removeMouseListener)
+        canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0, 0, point.x, point.y, 1, true, MouseEvent.BUTTON3))
+        assertEquals(":core:model", selected())
+        // With the mouse it is still about what is there.
+        mouse(Point(2, 2), MouseEvent.BUTTON3)
+        assertNull(selected())
     }
 
     // Keys

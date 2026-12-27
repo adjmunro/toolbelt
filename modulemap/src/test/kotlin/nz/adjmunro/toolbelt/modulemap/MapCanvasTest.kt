@@ -4,6 +4,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ref.GCWatcher
 import com.intellij.util.ui.UIUtil
+import nz.adjmunro.toolbelt.canvas.MapColors
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle

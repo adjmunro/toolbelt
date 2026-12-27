@@ -1,4 +1,4 @@
-package nz.adjmunro.toolbelt.modulemap
+package nz.adjmunro.toolbelt.canvas
 
 import java.awt.Color
 import java.awt.Cursor
@@ -18,16 +18,19 @@ import javax.accessibility.AccessibleState
 import javax.accessibility.AccessibleStateSet
 import kotlin.math.roundToInt
 
-/** A box as a screen reader sees it. There is no component for it, so everything has to be said here. */
-internal class AccessibleModule(private val canvas: MapCanvas, drawing: MapDrawing, private val index: Int) :
-    AccessibleContext(), Accessible, AccessibleComponent, AccessibleAction {
-    private val drawn = drawing.modules[index]
-
+/** An item as a screen reader sees it. There is no component for it, so everything has to be said here. */
+internal class AccessibleItem(
+    private val canvas: ItemCanvas<*, *>,
+    private val item: MapItem,
+    private val index: Int,
+    description: String?,
+    private val action: String?,
+    private val fill: () -> Color,
+    private val open: () -> Unit,
+) : AccessibleContext(), Accessible, AccessibleComponent, AccessibleAction {
     init {
-        val arrows = drawing.arrowsOf[index]
-        val needs = arrows.count { it.from == index }
-        accessibleName = drawn.module.label
-        accessibleDescription = "depends on $needs, used by ${arrows.size - needs}"
+        accessibleName = item.text
+        accessibleDescription = description
         accessibleParent = canvas
     }
 
@@ -43,21 +46,22 @@ internal class AccessibleModule(private val canvas: MapCanvas, drawing: MapDrawi
     override fun getAccessibleStateSet() = AccessibleStateSet().apply {
         for (state in listOf(AccessibleState.ENABLED, AccessibleState.VISIBLE, AccessibleState.FOCUSABLE, AccessibleState.SELECTABLE)) add(state)
         if (isShowing) add(AccessibleState.SHOWING)
-        if (canvas.selected == drawn.module.key) {
+        if (canvas.selected == item.key) {
             add(AccessibleState.SELECTED)
             if (canvas.hasFocus()) add(AccessibleState.FOCUSED)
         }
     }
 
-    override fun getAccessibleActionCount(): Int = 1
-    override fun getAccessibleActionDescription(i: Int): String = "Open build file"
+    override fun getAccessibleActionCount(): Int = if (action == null) 0 else 1
+    override fun getAccessibleActionDescription(i: Int): String? = action
     override fun doAccessibleAction(i: Int): Boolean {
+        if (action == null) return false
         canvas.select(index, isScrolling = true)
-        canvas.onOpen(drawn.module, true)
+        open()
         return true
     }
 
-    override fun getBounds(): Rectangle = canvas.view.toScreen(drawn.box).let { Rectangle(it.x.roundToInt(), it.y.roundToInt(), it.width.roundToInt(), it.height.roundToInt()) }
+    override fun getBounds(): Rectangle = canvas.view.toScreen(item.box).let { Rectangle(it.x.roundToInt(), it.y.roundToInt(), it.width.roundToInt(), it.height.roundToInt()) }
     override fun getLocation(): Point = bounds.location
     override fun getSize(): Dimension = bounds.size
     override fun getLocationOnScreen(): Point? = if (canvas.isShowing) canvas.locationOnScreen.also { it.translate(location.x, location.y) } else null
@@ -71,9 +75,9 @@ internal class AccessibleModule(private val canvas: MapCanvas, drawing: MapDrawi
         canvas.select(index, isScrolling = true)
     }
     override fun getAccessibleAt(p: Point): Accessible? = null
-    override fun getBackground(): Color = MapColors.tint(drawn.tint).fill
+    override fun getBackground(): Color = fill()
     override fun getForeground(): Color = MapColors.text
-    override fun getFont(): Font = canvas.drawing.options.font
+    override fun getFont(): Font = canvas.drawing.font
     override fun getFontMetrics(f: Font): FontMetrics = canvas.getFontMetrics(f)
     override fun getCursor(): Cursor = canvas.cursor
 

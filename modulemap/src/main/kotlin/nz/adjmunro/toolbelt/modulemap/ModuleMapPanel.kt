@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
+import nz.adjmunro.toolbelt.canvas.MapView
 import nz.adjmunro.toolbelt.gradlemodel.GradleChanges
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import java.awt.BorderLayout
@@ -60,7 +62,7 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
     init {
         canvas.emptyText.text = "Reading the modules"
         canvas.onOpen = ::open
-        MapSpeedSearch.install(canvas)
+        CanvasSpeedSearch.install(canvas)
         PopupHandler.installPopupMenu(canvas, "nz.adjmunro.toolbelt.modulemap.Popup", "ToolbeltModuleMapPopup")
         add(canvas, BorderLayout.CENTER)
         notice.isVisible = false

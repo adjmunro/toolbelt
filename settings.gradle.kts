@@ -6,6 +6,7 @@ rootProject.name = "toolbelt"
 
 include(":core")
 include(":gradlemodel")
+include(":canvas")
 
 include(":brackets")
 include(":blame")
@@ -20,3 +21,4 @@ include(":zen")
 include(":palette")
 include(":gradlefiles")
 include(":modulemap")
+include(":verticalmap")

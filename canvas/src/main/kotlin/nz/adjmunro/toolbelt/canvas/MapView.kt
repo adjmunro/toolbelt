@@ -1,4 +1,4 @@
-package nz.adjmunro.toolbelt.modulemap
+package nz.adjmunro.toolbelt.canvas
 
 import java.awt.Point
 import java.awt.geom.AffineTransform
@@ -6,7 +6,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** Which part of the map is on screen: a point of the map is at `x + scale * its own x`. */
-internal data class MapView(val scale: Double = 1.0, val x: Double = 0.0, val y: Double = 0.0) {
+data class MapView(val scale: Double = 1.0, val x: Double = 0.0, val y: Double = 0.0) {
     fun toMapX(screenX: Double) = (screenX - x) / scale
     fun toMapY(screenY: Double) = (screenY - y) / scale
 

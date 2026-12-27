@@ -39,8 +39,8 @@ intellijPlatform {
 }
 
 tasks.test {
-    // PluginXmlTest checks that plugin.xml includes every feature in settings.gradle.kts. The other two are shared code.
-    systemProperty("toolbelt.features", (subprojects.map { it.name } - setOf("core", "gradlemodel")).sorted().joinToString(","))
+    // PluginXmlTest checks that plugin.xml includes every feature in settings.gradle.kts. The others are shared code.
+    systemProperty("toolbelt.features", (subprojects.map { it.name } - setOf("core", "gradlemodel", "canvas")).sorted().joinToString(","))
 }
 
 tasks.runIde {

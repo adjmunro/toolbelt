@@ -2,6 +2,13 @@ package nz.adjmunro.toolbelt.modulemap
 
 import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
+import nz.adjmunro.toolbelt.canvas.Bounds
+import nz.adjmunro.toolbelt.canvas.Drawing
+import nz.adjmunro.toolbelt.canvas.LineStyle
+import nz.adjmunro.toolbelt.canvas.MapColors
+import nz.adjmunro.toolbelt.canvas.MapItem
+import nz.adjmunro.toolbelt.canvas.MapLines
+import nz.adjmunro.toolbelt.canvas.Route
 import java.awt.Font
 import java.awt.font.FontRenderContext
 import kotlin.math.ceil
@@ -14,21 +21,16 @@ internal data class MapOptions(
     val font: Font,
 )
 
-internal class DrawnModule(val module: MapModule, val box: Bounds, /** Of its group, or null if there are no more. */ val tint: Int?)
+internal class DrawnModule(val module: MapModule, override val box: Bounds, /** Of its group, or null if there are no more. */ val tint: Int?) : MapItem {
+    override val key: String get() = module.key
+    override val text: String get() = module.label
+}
 
 internal class DrawnArrow(val from: Int, val to: Int, val arrow: MapArrow, val route: Route)
 
-internal enum class LineKind { DECLARED, ONLY_SYNCED, FOR_TESTS }
+internal fun linesOf(arrows: List<DrawnArrow>) = MapLines(arrows.map { styleOf(it.arrow) to it.route })
 
-/** The lines of some arrows. Many share the last part of the way. Painted once for each arrow, it would be bolder, and slow. */
-internal class MapLines(arrows: List<DrawnArrow>) {
-    val curves: Map<LineKind, Collection<Curve>> = arrows.groupBy { kindOf(it.arrow) }.mapValues { (_, same) -> same.flatMapTo(LinkedHashSet()) { it.route } }
-
-    /** Those that end in an arrow head. */
-    val tips: Collection<Curve> = arrows.mapNotNullTo(LinkedHashSet()) { it.route.lastOrNull() }
-
-    private fun kindOf(arrow: MapArrow) = if (arrow.isForTests) LineKind.FOR_TESTS else if (arrow.isDeclared) LineKind.DECLARED else LineKind.ONLY_SYNCED
-}
+private fun styleOf(arrow: MapArrow) = if (arrow.isForTests) LineStyle.DOTTED else if (arrow.isDeclared) LineStyle.PLAIN else LineStyle.DASHED
 
 /** A map with a place for everything, ready to paint. It never changes. */
 internal class MapDrawing(
@@ -36,9 +38,9 @@ internal class MapDrawing(
     /** By their place in [modules]. */
     val arrows: List<DrawnArrow>,
     val options: MapOptions,
-    val bounds: Bounds?,
-) {
-    private val numbers = modules.withIndex().associate { it.value.module.key to it.index }
+    bounds: Bounds?,
+) : Drawing<DrawnModule>(modules, bounds) {
+    override val font: Font get() = options.font
 
     val arrowsOf: List<List<DrawnArrow>> = List(modules.size) { ArrayList<DrawnArrow>() }.also { lists ->
         for (arrow in arrows) {
@@ -47,9 +49,7 @@ internal class MapDrawing(
         }
     }
 
-    val lines = MapLines(arrows)
-
-    fun indexOf(key: String?): Int? = numbers[key]
+    val lines = linesOf(arrows)
 
     companion object {
         val EMPTY = MapDrawing(emptyList(), emptyList(), MapOptions(false, null, Font(Font.DIALOG, Font.PLAIN, 12)), null)

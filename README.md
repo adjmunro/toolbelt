@@ -69,6 +69,7 @@ Each feature is a module with a page of its own, which has pictures, settings, l
 | [Zen mode](zen/README.md) | Only your open files. Double Esc brings the tool windows back, and hides them again | View, Appearance, "Toolbelt Zen Mode" |
 | [Gradle files](gradlefiles/README.md) | Every build script in one list, labelled with its module | View, Tool Windows, Gradle Files |
 | [Module map](modulemap/README.md) | The Gradle modules and how they depend on each other. Click one to open its build file | View, Tool Windows, Module Map |
+| [Vertical map](verticalmap/README.md) | What a function or class connects to, from network and storage up to the UI. Click anything on it to open its line | Right-click in a Kotlin file, "Show Vertical Map" |
 | [Palettes](palette/README.md) | Separate windows that hold several tool windows, with tabs | Window, Palettes, or right-click a tool window's header |
 
 ## What goes over the network
@@ -88,7 +89,7 @@ Three things only happen when you click:
 
 ## Work on it
 
-Each feature is a module that depends only on [`core`](core/README.md), and on [`gradlemodel`](gradlemodel/README.md) if it needs to know the Gradle modules. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
+Each feature is a module that depends only on [`core`](core/README.md), on [`gradlemodel`](gradlemodel/README.md) if it needs to know the Gradle modules, and on [`canvas`](canvas/README.md) if it draws a map. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
 
 - [docs/FEATURES.md](docs/FEATURES.md) lists every feature that was asked for, and what is left for later.
 - [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.

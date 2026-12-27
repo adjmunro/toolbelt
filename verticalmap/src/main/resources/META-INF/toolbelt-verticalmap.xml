@@ -1,0 +1,56 @@
+<idea-plugin>
+  <depends>org.jetbrains.kotlin</depends>
+  <depends>com.intellij.gradle</depends>
+  <depends>org.jetbrains.plugins.gradle</depends>
+  <depends>org.intellij.groovy</depends>
+
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
+    <feature
+        id="verticalmap"
+        displayName="Vertical map"
+        description="What a class or function connects to, from network and storage up to the UI, on a canvas or as text."/>
+  </extensions>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <toolWindow
+        id="Vertical Map"
+        anchor="bottom"
+        icon="/icons/verticalmap/toolWindow.svg"
+        factoryClass="nz.adjmunro.toolbelt.verticalmap.VerticalMapToolWindowFactory"/>
+  </extensions>
+
+  <actions>
+    <action id="nz.adjmunro.toolbelt.verticalmap.Show" class="nz.adjmunro.toolbelt.verticalmap.ShowVerticalMapAction"
+        text="Show Vertical Map" description="Show what the function or class at the caret connects to, from network and storage up to the UI"
+        icon="/icons/verticalmap/toolWindow.svg">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+    </action>
+    <action id="nz.adjmunro.toolbelt.verticalmap.CopyAsText" class="nz.adjmunro.toolbelt.verticalmap.CopyVerticalMapAction"
+        text="Copy Vertical Map as Text" description="Copy what the function or class at the caret connects to, from network and storage up to the UI">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+    </action>
+    <action id="nz.adjmunro.toolbelt.verticalmap.Back" class="nz.adjmunro.toolbelt.verticalmap.BackAction"
+        text="Back to Previous Vertical Map" description="Show the Vertical Map that was there before this one" icon="AllIcons.Actions.Back"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.Forward" class="nz.adjmunro.toolbelt.verticalmap.ForwardAction"
+        text="Forward to Next Vertical Map" description="Show the Vertical Map that Back left" icon="AllIcons.Actions.Forward"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.Fit" class="nz.adjmunro.toolbelt.verticalmap.FitVerticalMapAction"
+        text="Fit Vertical Map" description="Fit the whole Vertical Map into its window" icon="AllIcons.General.FitContent"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.OpenCode" class="nz.adjmunro.toolbelt.verticalmap.OpenCodeAction"
+        text="Open Code" description="Go to the code of what is selected in the Vertical Map"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.OpenInterface" class="nz.adjmunro.toolbelt.verticalmap.OpenInterfaceAction"
+        text="Open Interface" description="Go to the interface behind what is selected in the Vertical Map"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.StartHere" class="nz.adjmunro.toolbelt.verticalmap.StartHereAction"
+        text="Start Here" description="Draw the Vertical Map of what is selected in this one"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.CloseAgain" class="nz.adjmunro.toolbelt.verticalmap.CloseAgainAction"
+        text="Close What Was Opened" description="Close what a click has opened at the selected box in the Vertical Map"/>
+    <group id="nz.adjmunro.toolbelt.verticalmap.Popup">
+      <reference ref="nz.adjmunro.toolbelt.verticalmap.OpenCode"/>
+      <reference ref="nz.adjmunro.toolbelt.verticalmap.OpenInterface"/>
+      <group id="nz.adjmunro.toolbelt.verticalmap.OpenDefinition" class="nz.adjmunro.toolbelt.verticalmap.OpenDefinitionGroup"
+          text="Open DI Definition" popup="true"/>
+      <separator/>
+      <reference ref="nz.adjmunro.toolbelt.verticalmap.StartHere"/>
+      <reference ref="nz.adjmunro.toolbelt.verticalmap.CloseAgain"/>
+    </group>
+  </actions>
+</idea-plugin>

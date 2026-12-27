@@ -30,11 +30,13 @@ One Gradle repo, one module per feature, built into one plugin.
 | `palette` | | 12.1 to 12.4 |
 | `gradlefiles` | | 13.1, 13.2 |
 | `modulemap` | | 14.1 to 14.4 |
+| `verticalmap` | | 15.1 to 15.5 |
 | `gradlemodel` | | shared, not a feature: which Gradle builds and modules there are, and how they depend on each other |
+| `canvas` | | shared, not a feature: moving, zooming, selecting and painting for whatever draws a map |
 
 Rules that keep modules independent:
 
-- A feature module depends on `core` and nothing else in the repo. The one exception is `gradlemodel`, for those that need the Gradle modules. **decided 2026-12-26**
+- A feature module depends on `core` and nothing else in the repo. There are two exceptions: `gradlemodel`, for those that need the Gradle modules, and `canvas`, for those that draw a map. **decided 2026-12-26 and 2026-12-27**
 - Each module registers its extensions in its own `META-INF/toolbelt-<module>.xml`. The root `plugin.xml` includes them.
 - Each feature has an on/off toggle in Settings, Tools, Toolbelt. Its own options sit on a child page the module registers itself. Toggles apply without a restart.
 - Deleting a module means deleting its folder, one line in `settings.gradle.kts`, one dependency and one include.
@@ -277,7 +279,7 @@ Adam asked for this on 2026-12-25: the Gradle modules and how they depend on eac
 
 ## Vertical map
 
-Adam asked for this on 2026-12-25: pick a class or function and see everything it connects to, from network and storage up to the UI, with unrelated code left out. You can move from one to the next, and open the exact line. **Draft of 2026-12-26 for Adam to read. Nothing is built yet.** Most rules come from 19 starting points traced through three real apps. Those for shared ViewModels, decorators and base classes have only been tried on paper. The [study](vertical-map-study.md) has the numbers, and what the IDE can and can't answer.
+Adam asked for this on 2026-12-25: pick a class or function and see everything it connects to, from network and storage up to the UI, with unrelated code left out. You can move from one to the next, and open the exact line. Drafted on 2026-12-26, built on 2026-12-27. Most rules come from 19 starting points traced through three real apps. Compared with 14 maps listed by hand, 144 boxes in all, 2 are missing and 3 are wrong. The [study](vertical-map-study.md) has the numbers, and what the IDE can and can't answer.
 
 A sketch of what `TopicsRepository` in Google's Now in Android would give, shortened, for its prod variant:
 
@@ -314,7 +316,7 @@ Data: NetworkTopic > TopicEntity > Topic
   3. **Network and storage**: whatever calls such a library itself or is annotated for it, such as a DAO or an interface with `@GET` functions.
   4. **Domain and data**: the rest. It is as many columns wide as the path is long, so use cases, repositories and sources follow each other in the order they are called.
 - The DI module is a label on what it provides, such as `[DataModule]`. A click opens the exact function. If one definition builds several of the boxes, each has its label. If it only passes on what another one makes, the label is the other's, and right-click has both.
-- DTOs, entities and models are in a strip along the bottom. A click opens one.
+- DTOs, entities and models are in a strip along the bottom. A click opens one. Those that belong together are next to each other, with a `>` where one is made from the other, or is named like it and used nearer to the UI. **decided 2026-12-27**
 - A solid arrow is in the code: a call, or an interface and its implementation. A dashed one is there because a rule joined two things that never call each other, such as a worker and what enqueues it.
 
 **What it follows**
@@ -331,9 +333,12 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - Left out are tests, previews, generated code, modules that only tests use, and the Kotlin, Android and Compose libraries.
 
 **When there is too much**
-- Over 25 boxes, a repository that is only there because another repository asks it closes, if other ViewModels use it directly. It has a map of its own. Its box says "+12", and a click opens it.
+- Over 25 boxes, a repository that is only there because another repository asks it closes, if other ViewModels use it directly. It has a map of its own. Its box says "+12 boxes", and a click opens it.
 - More than 8 screens or ViewModels fold into one box, such as "25 screens".
 - If it still has more than 25 boxes, those furthest from the start close too.
+- A box with more than 12 functions lists the first 10, and "14 more functions". A click shows them all. **decided 2026-12-27**
+- Whatever was opened can close again from the right-click menu, the last of it first. **decided 2026-12-27**
+- A map that would be too small to read if all of it was fitted in comes up at its start instead. **decided 2026-12-27**
 
 **Getting around**
 - Click a function to open its file at that line, and the map keeps the focus. Double click or Enter goes to the editor. It still finds the line after you edit the file.
@@ -356,7 +361,7 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 **What it needs**
 - A module `verticalmap` with its own layout, and a shared `canvas` for what it has in common with the Module Map. That is a second exception to the rule on what a feature may depend on, after `gradlemodel`.
 
-**Order of work**
+**Order of work** (1 to 3 are done)
 1. The search alone, without a picture, but with every rule, and the libraries that its maps need. **This decides whether the rest is worth building.** First, list by hand what belongs on six maps: `getTopics` and `TopicScreen` in Now in Android, `login`, `refreshInterface` and `deckDueTree` in AnkiDroid, and a screen in a small multiplatform sample of our own with Koin, Hilt, a shared ViewModel and a decorator. Then run it on all three, off screen. Stop and rethink if two of the six take over 10 seconds after indexing, with no time limit set, or if the wrong and missing boxes together are more than a fifth of those listed.
 2. The map: columns, opening the exact line, DI labels, data classes, "Start Here", Back and Forward. From here on it is usable.
 3. The rest of the libraries, and closing boxes when there are too many.
@@ -366,7 +371,6 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - Hilt and Koin, also together. Retrofit, and other interfaces annotated the same way. Ktor, Room, DataStore, SharedPreferences and WorkManager. Compose Navigation, also when its code is generated from annotations. **decided 2026-12-27**
 
 **For Adam to decide**
-- May Claude download Now in Android, about 200 Kotlin files of Google's? Step 1 needs it, because AnkiDroid has no DI library.
 - Is a snapshot all right, or should the map redraw itself when you come back to it?
 
 ## Definition of done

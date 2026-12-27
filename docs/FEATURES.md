@@ -154,12 +154,12 @@ Asked for on 2026-12-25.
 
 ## 15. Vertical map
 
-Asked for on 2026-12-25. There is a [design](DESIGN.md#vertical-map) to read, and nothing is built.
+Asked for on 2026-12-25.
 
 | | Feature | |
 |---|---|---|
-| 15.1 | A map of everything a class or function connects to, from network and storage up to the UI | Later |
-| 15.2 | Leave out what is unrelated | Later |
-| 15.3 | Move from node to node, and open the exact line | Later |
-| 15.4 | The DI module, one click away | Later |
-| 15.5 | DTOs, entities and models | Later |
+| 15.1 | A map of everything a class or function connects to, from network and storage up to the UI | Done |
+| 15.2 | Leave out what is unrelated | Done |
+| 15.3 | Move from node to node, and open the exact line | Done |
+| 15.4 | The DI module, one click away | Done |
+| 15.5 | DTOs, entities and models | Done |
