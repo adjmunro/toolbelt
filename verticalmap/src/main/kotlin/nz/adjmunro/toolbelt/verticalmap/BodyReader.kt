@@ -7,6 +7,7 @@ import kotlin.time.TimeSource
 import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import nz.adjmunro.toolbelt.verticalmap.library.askedQualifiers
 import nz.adjmunro.toolbelt.verticalmap.library.classes
+import nz.adjmunro.toolbelt.verticalmap.library.isInjected
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.resolveToCall
 import org.jetbrains.kotlin.analysis.api.components.resolveToSymbol
@@ -43,14 +44,14 @@ import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
-import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody
 import org.jetbrains.kotlin.psi.KtConstructor
+import org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEnumEntry
@@ -359,6 +360,7 @@ internal class BodyReader(
         }
         val name = (if (expression is KtQualifiedExpression) expression.selectorExpression else expression) as? KtNameReferenceExpression ?: return of(type, expression)
         val source = name.mainReference.resolve()
+        if (expression == name) alias(source)?.let { return it }
         val index = parameters.indexOf(source as? PsiElement)
         if (index >= 0 && expression == name) {
             val place = type?.sourceClass()?.toPlace() ?: return null
@@ -372,17 +374,27 @@ internal class BodyReader(
         return ReadReceiver(Receiver.Of(exact, found.receiver.asked), found.typeParameter, type?.openArguments().orEmpty())
     }
 
+    /** What another name for the object itself stands for: `self` in `val self = this`, and `it` in `also { it.close() }`. */
+    context(_: KaSession)
+    private fun alias(source: PsiElement?): ReadReceiver? = when (source) {
+        is KtProperty -> (source.initializer as? KtThisExpression)?.takeIf { source.isLocal && !source.isVar }?.let { expression(it, it.expressionType) }
+        is KtFunctionLiteral -> blockReceiver(source, parameter = 0)
+        is KtParameter -> (source.parent?.parent as? KtFunctionLiteral)?.let { block -> blockReceiver(block, block.valueParameters.indexOf(source)) }
+        else -> null
+    }
+
     /**
-     * What `this` is in a block, if the function that runs the block says so. One that takes a `T` and a block for a `T`, as
+     * What `this` is in a block, or one of its parameters, if the function that runs the block says so. One that takes a `T` and a block for a `T`, as
      * `apply` and `with` do, has no other `T` to run it on. One for a certain class has to show that it uses its own `this`.
      * Without this, code in a base class would lead to every other class below it.
      */
     context(_: KaSession)
-    private fun blockReceiver(block: PsiElement?): ReadReceiver? {
+    private fun blockReceiver(block: PsiElement?, parameter: Int? = null): ReadReceiver? {
         val lambda = block?.parent as? KtLambdaExpression ?: return null
         val call = lambda.callItIsFor()?.functionCall() ?: return null
-        val parameter = call.valueArgumentMapping.entries.firstOrNull { it.key.isAncestor(lambda) }?.value?.symbol ?: return null
-        val wanted = (parameter.returnType as? KaFunctionType)?.receiverType ?: return null
+        val taken = call.valueArgumentMapping.entries.firstOrNull { it.key.isAncestor(lambda) }?.value?.symbol ?: return null
+        val blockType = taken.returnType as? KaFunctionType ?: return null
+        val wanted = (if (parameter == null) blockType.receiverType else blockType.parameterTypes.getOrNull(parameter)) ?: return null
         val on = call.extensionReceiver ?: call.dispatchReceiver
         if (wanted is KaTypeParameterType) {
             fun isWanted(type: KaType?) = (type as? KaTypeParameterType)?.symbol == wanted.symbol
@@ -390,9 +402,9 @@ internal class BodyReader(
             val argument = call.valueArgumentMapping.entries.firstOrNull { isWanted(it.value.symbol.returnType) }?.key ?: return null
             return expression(argument, argument.expressionType)
         }
-        val function = call.symbol.source as? KtNamedFunction ?: return null
+        val function = call.symbol.source.takeIf { parameter == null } as? KtNamedFunction ?: return null
         val isSameClass = wanted.sourceClass().let { it != null && it == on?.type?.sourceClass() || it == function.ownerClass() }
-        return if (isSameClass && function.runsOnThis((parameter.psi as? KtParameter)?.name)) on?.let { receiver(it) } else null
+        return if (isSameClass && function.runsOnThis((taken.psi as? KtParameter)?.name)) on?.let { receiver(it) } else null
     }
 
     /** Whether it only calls [block], one of its parameters, as `block()`, `this.block()` or `block(this)`. */
@@ -429,12 +441,20 @@ internal class BodyReader(
     /** Which one of a type [expression] gives, as far as the code here shows. There is only a choice for an interface and the like. */
     context(_: KaSession)
     fun asked(type: KaType, expression: KtExpression?): Asked {
-        val source = type.sourceClass()?.takeIf { it.isOpenType() } ?: return Asked()
+        val source = type.sourceClass()?.takeIf { it.isOpenType() || it.hasModifier(KtTokens.OPEN_KEYWORD) } ?: return Asked()
         val kept = expression?.let { keptIn(it) }
         // What it is kept in can be a `Lazy` or a set of them, but hardly something else.
         val keptType = (kept?.symbol as? KaCallableSymbol)?.returnType?.takeIf { source in it.classes() }
         if (kept == null || keptType == null) return Asked(arguments = type.argumentNames())
-        return Asked(kept.askedQualifiers(), type.argumentNames(), keptType.isCollection(), kept.name.takeIf { kept.ownerClass() == owner })
+        return Asked(kept.askedQualifiers(), type.argumentNames(), keptType.isCollection(), kept.ownerClass()?.toPlace(), kept.name, kept.isInjected())
+    }
+
+    /** What a class passes to [keeper], the one above it, for its constructor parameter [name]. */
+    context(_: KaSession)
+    fun passedUp(keeper: KtClassOrObject, name: String): Asked? {
+        val entry = owner?.superTypeListEntries.orEmpty().firstOrNull { it is KtSuperTypeCallEntry && it.typeReference?.type?.sourceClass() == keeper } ?: return null
+        val argument = (entry as KtElement).functionCall()?.valueArgumentMapping?.entries?.firstOrNull { it.value.name.asString() == name }?.key ?: return null
+        return argument.expressionType?.let { asked(it, argument) }
     }
 
     /** The property or parameter with the object in it: `books` in `books.get()`, and `all` in `all.forEach { it.close() }`. */

@@ -103,8 +103,11 @@ internal data class Asked(
     val arguments: List<String?> = emptyList(),
     /** Whether it comes out of a set or a map, which DI puts together from several definitions. Null if that isn't clear. */
     val isOneOfMany: Boolean? = null,
-    /** What its class calls the constructor parameter or property that it is in. */
+    /** The class with the constructor parameter or property that it is in, and what that is called. */
+    val keptBy: Place? = null,
     val name: String? = null,
+    /** Whether the code there says that DI puts it in. If it was passed on by hand, the lack of a qualifier says nothing. */
+    val isInjected: Boolean = false,
 )
 
 /** What a function is called on, or what is passed to one. */

@@ -28,7 +28,9 @@ import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 
@@ -68,7 +70,7 @@ internal object Koin : LibraryRule {
             makes = made.makes.map { it.toPlace() },
             wraps = made.wraps.map { it.toPlace() },
             label = CodeLink(name, around.pointer()),
-            qualifiers = setOfNotNull(call.koinQualifier()),
+            qualifiers = setOfNotNull(call.koinQualifier() ?: binding.optionsQualifier()),
             arguments = provides.associate { it.toPlace() to if (it == explicit) explicitType.argumentNames() else emptyList() },
             isOneOfMany = false,
             asks = made.asks(),
@@ -85,7 +87,7 @@ internal object Koin : LibraryRule {
         while (true) {
             val parent = whole.parent
             whole = when {
-                parent is KtBinaryExpression && parent.left == whole && parent.operationReference.text in BINDS -> parent
+                parent is KtBinaryExpression && parent.left == whole && (parent.operationReference.text in BINDS || parent.operationReference.text == OPTIONS) -> parent
                 parent is KtQualifiedExpression && parent.receiverExpression == whole && (parent.selectorExpression as? KtCallExpression)?.name() in BINDS -> parent
                 else -> return whole
             }
@@ -103,12 +105,21 @@ internal object Koin : LibraryRule {
     context(_: KaSession)
     private fun KtExpression.boundTypes(): List<KtClassOrObject> = when (this) {
         // `singleOf(::Books) { bind<Library>() }`
-        is KtCallExpression -> if (name() !in REFERENCES) emptyList() else lambdaArguments.flatMap { argument ->
-            argument.collectDescendantsOfType<KtCallExpression> { it.name() in BINDS }.flatMap { it.namedClasses() }
-        }
-        is KtBinaryExpression -> right?.namedClasses().orEmpty() + left?.boundTypes().orEmpty()
+        is KtCallExpression -> if (name() !in REFERENCES) emptyList() else lambdaArguments.flatMap { it.boundInOptions() }
+        is KtBinaryExpression -> right?.let { if (operationReference.text == OPTIONS) it.boundInOptions() else it.namedClasses() }.orEmpty() + left?.boundTypes().orEmpty()
         is KtQualifiedExpression -> selectorExpression?.namedClasses().orEmpty() + receiverExpression.boundTypes()
         else -> emptyList()
+    }
+
+    context(_: KaSession)
+    private fun KtElement.boundInOptions(): List<KtClassOrObject> = collectDescendantsOfType<KtCallExpression> { it.name() in BINDS }.flatMap { it.namedClasses() }
+
+    /** `named("local")` in `single { … } withOptions { named("local") }`. */
+    context(_: KaSession)
+    private fun KtExpression.optionsQualifier(): String? = when (this) {
+        is KtBinaryExpression -> (right as? KtLambdaExpression)?.takeIf { operationReference.text == OPTIONS }?.statements()?.firstNotNullOfOrNull { it.asKoinQualifier() } ?: left?.optionsQualifier()
+        is KtQualifiedExpression -> receiverExpression.optionsQualifier()
+        else -> null
     }
 
     /** `A` in `A::class`, `arrayOf(A::class)` and `bind<A>()`. */
@@ -125,20 +136,28 @@ internal object Koin : LibraryRule {
     }
 
     private val BINDS = setOf("bind", "binds")
+    private const val OPTIONS = "withOptions"
 }
 
 /** `named("local")` in the brackets of `single` or `get`, or in the block of `singleOf`. */
 context(_: KaSession)
 internal fun KtCallExpression.koinQualifier(): String? {
     val inBrackets = valueArguments.mapNotNull { it.getArgumentExpression() }.filter { it !is KtLambdaExpression }
-    val inBlock = if (calleeExpression?.text?.endsWith("Of") == true) lambdaArguments.flatMap { it.getLambdaExpression()?.bodyExpression?.statements.orEmpty() } else emptyList()
+    val inBlock = if (calleeExpression?.text?.endsWith("Of") == true) lambdaArguments.flatMap { it.getLambdaExpression()?.statements().orEmpty() } else emptyList()
     return (inBrackets + inBlock).firstNotNullOfOrNull { it.asKoinQualifier() }
 }
+
+private fun KtLambdaExpression.statements(): List<KtExpression> = bodyExpression?.statements.orEmpty()
 
 context(_: KaSession)
 private fun KtExpression.asKoinQualifier(): String? {
     val call = this as? KtCallExpression
-    if (call == null) return constant().takeIf { expressionType?.className()?.startsWith("org.koin.core.qualifier.") == true }
+    if (call == null) {
+        if (expressionType?.className()?.startsWith("org.koin.core.qualifier.") != true) return null
+        // `val local = named("local")`
+        val source = (this as? KtNameReferenceExpression)?.mainReference?.resolve() as? KtProperty
+        return (source?.initializer as? KtCallExpression)?.asKoinQualifier() ?: constant()
+    }
     val function = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol?.callableId ?: return null
     if (function.callableName.asString() !in setOf("named", "qualifier", "_q") || !function.packageName.asString().startsWith("org.koin.core.")) return null
     val types = call.typeArguments.map { it.typeReference?.type?.fullName().orEmpty() }

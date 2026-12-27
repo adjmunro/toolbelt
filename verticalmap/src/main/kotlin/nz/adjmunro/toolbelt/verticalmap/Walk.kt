@@ -685,7 +685,7 @@ internal class Walk(
             }
             // Without a definition, nobody knows whether the wrapper is in use.
             provided.isEmpty() -> all
-            else -> all.filter { it !in inner }.let { outer -> outer.filter { code.wraps(it, type) }.ifEmpty { outer } }
+            else -> all.filter { it !in inner }
         }
         return classes.takeIf { it.size <= FOLLOWED }
     }
@@ -695,10 +695,20 @@ internal class Walk(
         val fitting = definitions.thatFit(type, asked) { it.arguments[type].orEmpty() }
         val asMany = fitting.filter { it.isOneOfMany == asked.isOneOfMany }.ifEmpty { fitting }
         if (asMany.all { it.qualifiers.isEmpty() }) return asMany
+        val qualifiers = qualifiers(from, asked) ?: return asMany
+        // An ordinary class can be what it says, if DI only has others under a qualifier.
+        return asMany.filter { it.qualifiers in qualifiers }.ifEmpty { if (type.isAbstract) asMany else emptyList() }
+    }
+
+    /** The qualifiers that DI goes by for whoever has [asked] like that. Null if somebody passes the object on by hand. */
+    private suspend fun qualifiers(from: Place, asked: Asked): Set<Set<String>>? {
+        if (asked.qualifiers.isNotEmpty() || asked.isInjected) return setOf(asked.qualifiers)
+        val keeper = asked.keptBy ?: return null
+        val name = asked.name ?: return null
+        if (keeper != from && keeper in code.parents(from)) return code.passedUp(from, keeper, name)?.let { qualifiers(from, it) }
         // With Koin, the class itself has nothing to say about that, but only the definition that makes it.
-        val byDi = if (asked.name == null) emptyList() else code.definitions(from).mapNotNull { it.asks[from to asked.name] }
-        val qualifiers = if (asked.qualifiers.isNotEmpty() || byDi.isEmpty()) setOf(asked.qualifiers) else byDi.toSet()
-        return asMany.filter { it.qualifiers in qualifiers }.ifEmpty { asMany }
+        val byDi = code.definitions(keeper).filter { it.isMaker && keeper in it.makes }
+        return byDi.mapTo(HashSet()) { it.asks[keeper to name].orEmpty() }.takeIf { it.isNotEmpty() }
     }
 
     /** The implementations of [type]. For a `Repository<Book>`, not that of a `Repository<Author>`. */

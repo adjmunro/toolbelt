@@ -509,6 +509,14 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    private fun byAnotherName(body: String) = check(siblings("").replace("launchSafely { println(current.await()) }", body), sibling)
+
+    fun `test rule 9 - by the parameter of a block, whether it has a name or not`() =
+        byAnotherName("this.also { viewer -> viewer.let { viewModelScope.launch { println(it.current.await()) } } }")
+
+    fun `test rule 9 - by a variable that is only another name for the object`() =
+        byAnotherName("val self = this; viewModelScope.launch { println(self.current.await()) }")
+
     fun `test rule 9 - in a block that gets the object from with`() =
         check(siblings("").replace("launchSafely { println(current.await()) }", "viewModelScope.launch { with(this@Viewer) { println(current.await()) } }"), sibling)
 

@@ -261,6 +261,15 @@ internal class Code(
         }
     }[type].orEmpty()
 
+    /** What [place] passes to [keeper], a class above it, for its constructor parameter [name]. Null if that isn't plain to see. */
+    suspend fun passedUp(place: Place, keeper: Place, name: String): Asked? = remember("passedUp", Triple(place, keeper, name)) {
+        val parents = parents(place)
+        // `parents` has the nearest first, and each of those may only pass on what it gets itself.
+        val direct = parents.firstOrNull { it == keeper || keeper in parents(it) } ?: return@remember null
+        val wanted = if (direct == keeper) name else passedUp(direct, keeper, name)?.takeIf { it.keptBy == direct && it.qualifiers.isEmpty() }?.name ?: return@remember null
+        ask(place.code, null) { declaration -> (direct.code.element as? KtClassOrObject)?.let { BodyReader(declaration, libraries, ::isOurs).passedUp(it, wanted) } }
+    }
+
     /** Whether it has an `out` or an `in`, so that a `Source<Book>` can be a `Source<Any>` as well. */
     suspend fun isVariant(place: Place): Boolean = remember("isVariant", place) {
         read { (place.code.element as? KtClass)?.typeParameters.orEmpty().any { it.variance != Variance.INVARIANT } }

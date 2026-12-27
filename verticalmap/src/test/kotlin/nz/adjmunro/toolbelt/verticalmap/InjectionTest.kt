@@ -98,6 +98,97 @@ class InjectionTest : VerticalMapTestCase() {
             .replace("labels\n", "labels\n        app.BooksCounter : app.CounterModule.counter\n"),
     )
 
+    /** The other one has no qualifier, so it is what anyone would get who doesn't look where the object is from. */
+    private val nearAndFar = """
+        $books
+        @dagger.Module interface BooksModule {
+            @dagger.Binds fun remote(books: RemoteBooks): Books
+            @dagger.Binds @Named("local") fun local(books: LocalBooks): Books
+        }
+    """
+
+    private val throughBaseClasses = """
+        $nearAndFar
+        abstract class ListViewModel(protected val books: Books) : ViewModel() { suspend fun load() = books.getAll() }
+        abstract class SortedViewModel(source: Books, val order: Int) : ListViewModel(source)
+        class LocalViewModel @Inject constructor(@Named("local") mine: Books) : SortedViewModel(order = 1, source = mine)
+        class FarViewModel @Inject constructor(far: Books) : ListViewModel(far)
+        class LocalFragment(private val viewModel: LocalViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
+        class FarFragment(private val viewModel: FarViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
+    """
+
+    fun `test a qualifier of what a class passes on to the ones above it, down`() = check(
+        throughBaseClasses.replace("LocalViewModel) : Fragment() { suspend fun show()", "LocalViewModel) : Fragment() { suspend fun <caret>show()"),
+        """
+        start: app.LocalFragment.show
+
+        boxes
+        ui      app.LocalFragment : show
+        vm      app.LocalViewModel : load
+        middle  app.LocalBooks (app.Books) : getAll
+        end     app.BookDao : getAll
+
+        arrows
+        app.LocalBooks -> app.BookDao
+        app.LocalFragment -> app.LocalViewModel
+        app.LocalViewModel -> app.LocalBooks
+
+        labels
+        app.LocalBooks : app.BooksModule.local
+        """,
+    )
+
+    fun `test a qualifier of what a class passes on to the ones above it, up`() = check(
+        throughBaseClasses.replace("suspend fun getAll() = api", "suspend fun <caret>getAll() = api"),
+        """
+        start: app.RemoteBooks.getAll
+
+        boxes
+        ui      app.FarFragment : show
+        vm      app.FarViewModel : load
+        middle  app.RemoteBooks (app.Books) : getAll
+        end     app.BookApi : getAll
+
+        arrows
+        app.FarFragment -> app.FarViewModel
+        app.FarViewModel -> app.RemoteBooks
+        app.RemoteBooks -> app.BookApi
+
+        labels
+        app.RemoteBooks : app.BooksModule.remote
+        """,
+    )
+
+    fun `test an object that is passed on by hand can be any of them`() = check(
+        """
+        $nearAndFar
+        class Loader(private val books: Books) { suspend fun load() = books.getAll() }
+        class LocalViewModel @Inject constructor(@Named("local") books: Books) : ViewModel() { private val loader = Loader(books); suspend fun <caret>load() = loader.load() }
+        """,
+        """
+        start: app.LocalViewModel.load
+
+        boxes
+        vm      app.LocalViewModel : load
+        middle  app.Loader : load
+        middle  app.LocalBooks (app.Books) : getAll
+        middle  app.RemoteBooks (app.Books) : getAll
+        end     app.BookApi : getAll
+        end     app.BookDao : getAll
+
+        arrows
+        app.Loader -> app.LocalBooks
+        app.Loader -> app.RemoteBooks
+        app.LocalBooks -> app.BookDao
+        app.LocalViewModel -> app.Loader
+        app.RemoteBooks -> app.BookApi
+
+        labels
+        app.LocalBooks : app.BooksModule.local
+        app.RemoteBooks : app.BooksModule.remote
+        """,
+    )
+
     private val search = """
         $books
         class EveryBooks @Inject constructor(private val all: Set<@JvmSuppressWildcards Books>) : Books { override suspend fun getAll() = all.sumOf { it.getAll() } }
@@ -194,6 +285,34 @@ class InjectionTest : VerticalMapTestCase() {
             .replace("labels\n", "labels\n        app.BooksCounter : app.booksModule\n"),
     )
 
+    fun `test Koin - through a class above, and with the qualifier among the options`() = check(
+        """
+        ${koin.replace("class BooksCounter(private val books: Books) { suspend fun <caret>load() = books.getAll() }", "abstract class Counter(private val source: Books) { suspend fun load() = source.getAll() }\n        class BooksCounter(books: Books) : Counter(books)")
+            .replace("import org.koin.dsl.*", "import org.koin.dsl.*\n        import org.koin.core.module.dsl.*")
+            .replace("single<Books>(named(\"remote\")) { RemoteBooks(get()) }", "single { RemoteBooks(get()) } withOptions { named(\"remote\"); bind<Books>() }")
+            .replace("single<Books>(local) { LocalBooks(get()) }", "single { LocalBooks(get()) } withOptions { named(\"local\"); bind<Books>() }")}
+        class CountFragment(private val counter: BooksCounter) : Fragment() { suspend fun <caret>show() { counter.load() } }
+        """,
+        """
+        start: app.CountFragment.show
+
+        boxes
+        ui      app.CountFragment : show
+        middle  app.BooksCounter : load
+        middle  app.LocalBooks (app.Books) : getAll
+        end     app.BookDao : getAll
+
+        arrows
+        app.BooksCounter -> app.LocalBooks
+        app.CountFragment -> app.BooksCounter
+        app.LocalBooks -> app.BookDao
+
+        labels
+        app.BooksCounter : app.booksModule
+        app.LocalBooks : app.booksModule
+        """,
+    )
+
     fun `test Koin - up from one implementation leads only to who gets that`() = check(
         """
         ${koin.replace("<caret>", "").replace("suspend fun getAll() = api", "suspend fun <caret>getAll() = api")}
@@ -273,6 +392,33 @@ class InjectionTest : VerticalMapTestCase() {
 
         labels
         app.RemoteShelf : app.ShelfModule.shelf
+        """,
+    )
+
+    fun `test an ordinary class is itself if DI only replaces it under a qualifier`() = check(
+        """
+        $books
+        open class Shelf @Inject constructor(private val books: LocalBooks) { open suspend fun count() = books.getAll() }
+        class RemoteShelf @Inject constructor(private val far: RemoteBooks, books: LocalBooks) : Shelf(books) { override suspend fun count() = far.getAll() }
+        @dagger.Module interface ShelfModule { @dagger.Binds @Named("far") fun shelf(shelf: RemoteShelf): Shelf }
+        class ShelfViewModel @Inject constructor(private val shelf: Shelf) : ViewModel() { suspend fun <caret>load() = shelf.count() }
+        """,
+        """
+        start: app.ShelfViewModel.load
+
+        boxes
+        vm      app.ShelfViewModel : load
+        middle  app.LocalBooks : getAll
+        middle  app.Shelf : count
+        end     app.BookDao : getAll
+
+        arrows
+        app.LocalBooks -> app.BookDao
+        app.Shelf -> app.LocalBooks
+        app.ShelfViewModel -> app.Shelf
+
+        labels
+        app.Shelf : app.ShelfModule.shelf
         """,
     )
 

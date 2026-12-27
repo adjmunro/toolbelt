@@ -1,6 +1,7 @@
 package nz.adjmunro.toolbelt.verticalmap.library
 
 import nz.adjmunro.toolbelt.verticalmap.Place
+import nz.adjmunro.toolbelt.verticalmap.hasAnnotation
 import nz.adjmunro.toolbelt.verticalmap.sourceClass
 import nz.adjmunro.toolbelt.verticalmap.toPlace
 import org.jetbrains.kotlin.analysis.api.KaSession
@@ -18,11 +19,13 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -91,6 +94,17 @@ context(_: KaSession)
 private fun KtExpression.askedQualifiers(): Set<String> {
     call()?.let { return setOfNotNull(it.koinQualifier()) }
     return ((this as? KtNameReferenceExpression)?.mainReference?.resolve() as? KtCallableDeclaration)?.askedQualifiers().orEmpty()
+}
+
+/** Whether DI puts something in here by itself. */
+context(_: KaSession)
+internal fun KtCallableDeclaration.isInjected(): Boolean {
+    if (hasAnnotation("Inject")) return true
+    if (this is KtProperty) return (delegateExpression ?: initializer)?.call()?.resolveToCall()?.successfulFunctionCallOrNull()?.symbol.let { it?.callableId?.packageName?.asString()?.startsWith("org.koin.") == true }
+    return when (val function = (this as? KtParameter)?.ownerDeclaration) {
+        is KtConstructor<*> -> function.hasAnnotation("Inject", "AssistedInject") || function.getContainingClassOrObject().hasAnnotation("Inject", "AssistedInject", "HiltViewModel")
+        else -> function?.hasAnnotation("Binds", "Provides") == true
+    }
 }
 
 /** Its annotations, or for `by inject(named("local"))` what that says. */
