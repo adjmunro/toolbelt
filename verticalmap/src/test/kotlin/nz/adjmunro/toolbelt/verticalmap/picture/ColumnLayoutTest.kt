@@ -89,8 +89,13 @@ class ColumnLayoutTest : TestCase() {
                 if (isDown) {
                     assertTrue("$link", start.y1 == from.bottom && end.y2 == to.y || start.y1 == from.y && end.y2 == to.bottom)
                 } else {
-                    assertTrue("$link starts at its box", abs(start.y1 - from.y - 12) < 0.001 && (start.x1 == from.right || start.x1 == from.x))
-                    assertTrue("$link ends at the other", abs(end.y2 - to.y - 12) < 0.001 && (end.x2 == to.x || end.x2 == to.right))
+                    // Where all other arrows begin at the right of a box, those that end there keep away from them.
+                    val isBack = start.x1 == from.x && end.x2 == to.right
+                    val isAround = start.x1 == from.right && end.x2 == to.right
+                    fun isBelow(y: Double, box: Bounds) = y > box.y + 12 + 3 && y < box.bottom
+                    fun isLevel(y: Double, box: Bounds) = abs(y - box.y - 12) < 0.001
+                    assertTrue("$link starts at its box", (start.x1 == from.right || start.x1 == from.x) && if (isBack) isBelow(start.y1, from) else isLevel(start.y1, from))
+                    assertTrue("$link ends at the other", (end.x2 == to.x || end.x2 == to.right) && if (isBack || isAround) isBelow(end.y2, to) else isLevel(end.y2, to))
                 }
                 route.zipWithNext { a, b -> assertTrue("$link has a gap", a.x2 == b.x1 && abs(a.y2 - b.y1) < 0.001) }
             }
@@ -135,6 +140,32 @@ class ColumnLayoutTest : TestCase() {
         assertEquals(layout.boxes[2].x, back.first().x1)
         assertEquals(layout.boxes[3].right, back.last().x2)
         assertTrue("the head points left", back.last().cx2 > back.last().x2)
+    }
+
+    fun `test there and back are two arrows that don't meet`() {
+        val layout = layOut(listOf(MIDDLE, MIDDLE), 0 to 1, 1 to 0)
+        val (there, back) = layout.routes.map { it.single() }
+        assertEquals("one begins where the other ends, but not at the same height", there.x1, back.x2)
+        assertTrue(abs(there.y1 - back.y2) >= 5 && abs(there.y2 - back.y1) >= 5)
+        assertTrue("both are level", there.y1 == there.y2 && back.y1 == back.y2)
+    }
+
+    fun `test it can be stopped`() {
+        class Stopped : RuntimeException()
+        val (sizes, links) = big(Random(5))
+        var asked = 0
+        try {
+            layOutColumns(sizes, links) { if (++asked == 3) throw Stopped() }
+            fail("it went on")
+        } catch (_: Stopped) {
+            assertEquals(3, asked)
+        }
+        try {
+            val map = bigMap(20, 40)
+            picture(map, Folds.of(map), AboutCode(), java.awt.Font(java.awt.Font.DIALOG, java.awt.Font.PLAIN, 12)) { throw Stopped() }
+            fail("the picture went on")
+        } catch (_: Stopped) {
+        }
     }
 
     fun `test circles`() {
