@@ -4,8 +4,10 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParseException
 import com.google.gson.JsonParser
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.module.ModuleUtilCore
@@ -83,7 +85,7 @@ internal data class DependencyReport(val projectPath: String, val advice: List<A
 /** A report that describes a build script as it is now. */
 internal class CurrentReport(
     val report: DependencyReport,
-    /** When the plugin last looked. */
+    /** When the plugin last looked, as far as we know. */
     val time: Long,
     /** The build that the module belongs to. */
     val build: GradleBuild,
@@ -96,11 +98,18 @@ internal class DependencyReports(private val project: Project) {
 
     private val parsed = ConcurrentHashMap<Path, Parsed>()
 
-    /**
-     * When a check that found nothing new was started, by the folder of the module. Gradle doesn't write a report again
-     * if it would say the same, so its file can be older than a script that has only got another comment.
-     */
-    private val checkedAt = ConcurrentHashMap<String, Long>()
+    /** A run of Gradle in the IDE that hasn't ended. */
+    private class Run(val startedAt: Long) {
+        /** The modules whose report is ready, by what Gradle calls them in the whole build: `:pier:deck`. */
+        val modules: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    }
+
+    private val runs = ConcurrentHashMap<ExternalSystemTaskId, Run>()
+
+    private class Look(val startedAt: Long, val endedAt: Long)
+
+    /** The last run that looked at a module, by the module's folder. */
+    private val looks = ConcurrentHashMap<String, Look>()
 
     /** How old the report was when the script was last highlighted. */
     private val seen = ConcurrentHashMap<String, Long>()
@@ -130,8 +139,31 @@ internal class DependencyReports(private val project: Project) {
         return GradleExtensionsSettings.getInstance(project).getExtensionsFor(module)?.let { EXTENSION in it.extensions }
     }
 
-    /** A check of the modules in [folders] has succeeded. */
-    fun checked(folders: Collection<VirtualFile>, startedAt: Long) = folders.forEach { checkedAt[it.path] = startedAt }
+    fun runStarted(id: ExternalSystemTaskId) {
+        runs[id] = Run(System.currentTimeMillis())
+    }
+
+    /** [module] has a report about what it was like since the run started. */
+    fun reportReady(id: ExternalSystemTaskId, module: String) {
+        runs[id]?.modules?.add(module)
+    }
+
+    /** Not to be called on the EDT. */
+    fun runEnded(id: ExternalSystemTaskId, buildPath: String) {
+        val run = runs[id] ?: return
+        try {
+            if (run.modules.isNotEmpty()) {
+                val look = Look(run.startedAt, System.currentTimeMillis())
+                ReadAction.nonBlocking<List<String>> {
+                    gradleBuilds(project).filter { FileUtil.pathsEqual(it.main.path, buildPath) || it.main.canonicalPath == buildPath }
+                        .flatMap { it.modules }.filter { it.identityPath in run.modules }.map { it.directory.path }
+                }.executeSynchronously().forEach { looks[it] = look }
+            }
+        } finally {
+            runs.remove(id)
+        }
+        refresh()
+    }
 
     /** Highlights the open scripts again if any of them has another report than before. */
     fun refresh() {
@@ -139,7 +171,16 @@ internal class DependencyReports(private val project: Project) {
         if (scripts.any { script -> (script.parent?.let(::timeOf) ?: 0) != (seen[script.path] ?: 0) }) refreshOpenEditors(project)
     }
 
-    private fun timeOf(folder: VirtualFile): Long? = fileFor(folder)?.let(::writtenAt)?.let { maxOf(it, checkedAt[folder.path] ?: 0) }
+    /**
+     * What the module was like when is what its report is about. That is when Gradle started, as someone can change the
+     * script while it runs. It also doesn't write a report again that would say the same, so the file can be older.
+     */
+    private fun timeOf(folder: VirtualFile): Long? {
+        val writtenAt = fileFor(folder)?.let(::writtenAt) ?: return null
+        looks[folder.path]?.takeIf { writtenAt <= it.endedAt }?.let { return it.startedAt }
+        // A run that hasn't ended may have written it. One outside the IDE doesn't say when it started.
+        return runs.values.map { it.startedAt }.filter { it <= writtenAt }.minOrNull() ?: writtenAt
+    }
 
     private fun writtenAt(file: Path): Long? = try {
         Files.getLastModifiedTime(file).toMillis()

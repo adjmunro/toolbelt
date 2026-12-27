@@ -11,8 +11,6 @@ import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
-import com.intellij.openapi.externalSystem.service.execution.ProgressExecutionMode
-import com.intellij.openapi.externalSystem.task.TaskCallback
 import com.intellij.openapi.externalSystem.util.ExternalSystemUtil
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -85,7 +83,7 @@ internal class WhyThisVersion(private val project: Project, private val scope: C
                 "${module.path.trimEnd(':')}:dependencyInsight", "--dependency", coordinate.toString(), "--configuration", configuration,
             )
         }
-        project.service<GradleTaskRunner>().run(settings) {}
+        project.service<GradleTaskRunner>().run(settings)
     }
 
     private fun <T> choose(editor: Editor, title: String, items: List<T>, name: (T) -> String, chosen: (T) -> Unit) {
@@ -104,22 +102,14 @@ internal class WhyThisVersion(private val project: Project, private val scope: C
 }
 
 /** Hands a task to Gradle. An interface, so that a test can stand in for it. */
-internal interface GradleTaskRunner {
-    /** Calls [ended] on any thread, with whether it succeeded. */
-    fun run(settings: ExternalSystemTaskExecutionSettings, ended: (Boolean) -> Unit)
+internal fun interface GradleTaskRunner {
+    fun run(settings: ExternalSystemTaskExecutionSettings)
 }
 
 /** The IDE's own Gradle runner, which shows its output in the Run tool window. */
 internal class IdeGradleTaskRunner(private val project: Project) : GradleTaskRunner {
-    override fun run(settings: ExternalSystemTaskExecutionSettings, ended: (Boolean) -> Unit) {
-        val callback = object : TaskCallback {
-            override fun onSuccess() = ended(true)
-            override fun onFailure() = ended(false)
-        }
-        ExternalSystemUtil.runTask(
-            settings, DefaultRunExecutor.EXECUTOR_ID, project, GradleConstants.SYSTEM_ID, callback, ProgressExecutionMode.IN_BACKGROUND_ASYNC,
-        )
-    }
+    override fun run(settings: ExternalSystemTaskExecutionSettings) =
+        ExternalSystemUtil.runTask(settings, DefaultRunExecutor.EXECUTOR_ID, project, GradleConstants.SYSTEM_ID)
 }
 
 internal object Configurations {

@@ -1,11 +1,18 @@
 package nz.adjmunro.toolbelt.catalogs
 
+import com.intellij.build.events.impl.FailureResultImpl
+import com.intellij.build.events.impl.FinishEventImpl
+import com.intellij.build.events.impl.SuccessResultImpl
 import com.intellij.codeInsight.daemon.ProblemHighlightFilter
+import com.intellij.codeInsight.hint.HintManager
+import com.intellij.codeInsight.hint.HintManagerImpl
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
 import com.intellij.openapi.externalSystem.model.DataNode
 import com.intellij.openapi.externalSystem.model.ProjectKeys
@@ -15,6 +22,7 @@ import com.intellij.openapi.externalSystem.model.project.ProjectData
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.externalSystem.model.task.event.ExternalSystemBuildEvent
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataManagerImpl
 import com.intellij.openapi.externalSystem.ExternalSystemModulePropertyManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
@@ -85,10 +93,23 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         Files.setLastModifiedTime(file, FileTime.fromMillis(file("$module/$script").timeStamp + 1000))
     }
 
-    /** As after `./gradlew buildHealth` in the Gradle tool window. */
-    private fun gradleHasRun() {
+    private val listener get() = ExternalSystemTaskNotificationListener.EP_NAME.extensionList.filterIsInstance<DependencyReportListener>().single()
+
+    /**
+     * A run in the IDE, as it told us about real ones. [tasks] are those that end, and whether they succeed. [meanwhile] is
+     * what happens after its start.
+     */
+    private fun gradleRuns(vararg tasks: Pair<String, Boolean>, meanwhile: () -> Unit = {}) {
         val id = ExternalSystemTaskId.create(GradleConstants.SYSTEM_ID, ExternalSystemTaskType.EXECUTE_TASK, project)
-        ExternalSystemTaskNotificationListener.EP_NAME.extensionList.filterIsInstance<DependencyReportListener>().single().onEnd(rootPath, id)
+        listener.onStart(rootPath, id)
+        // The clock and the disk count in thousandths of a second.
+        Thread.sleep(5)
+        meanwhile()
+        for ((task, succeeds) in tasks) {
+            val result = if (succeeds) SuccessResultImpl(true) else FailureResultImpl()
+            listener.onStatusChange(ExternalSystemBuildEvent(id, FinishEventImpl(task, null, System.currentTimeMillis(), task, result)))
+        }
+        inBackground { listener.onEnd(rootPath, id) }
         settle()
     }
 
@@ -129,6 +150,11 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
     private fun fixed(name: String): String {
         fixture.launchAction(fixture.getAllQuickFixes().first { it.text == name })
         return fixture.editor.document.text
+    }
+
+    /** As Gradle leaves a report that would say the same: older than the script by now. */
+    private fun reportIsOld(module: String, script: String) {
+        Files.setLastModifiedTime(reportPath(module), FileTime.fromMillis(file("$module/$script").timeStamp - 5000))
     }
 
     private fun startAgain(script: String = "app/build.gradle.kts") {
@@ -374,7 +400,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         FileDocumentManager.getInstance().saveAllDocuments()
         for ((millis, count) in listOf(-1L to 0, 1L to 1)) {
             Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(file("app/build.gradle.kts").timeStamp + millis))
-            gradleHasRun()
+            gradleRuns()
             assertSize(count, findings())
         }
     }
@@ -394,15 +420,15 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
             report("app", "build.gradle.kts", other)
             // A file with the same time isn't read again.
             Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(System.currentTimeMillis() + 5000 + index))
-            gradleHasRun()
+            gradleRuns()
             assertEmpty(other, findings())
             // So that the next one has something to hide.
             report("app", "build.gradle.kts", known)
-            gradleHasRun()
+            gradleRuns()
             assertSize(1, findings())
         }
         Files.delete(reportPath("app"))
-        gradleHasRun()
+        gradleRuns()
         assertEmpty("no report", findings())
     }
 
@@ -438,7 +464,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         Files.createDirectories(report.parent)
         Files.writeString(report, json(":app", "a:b:1 implementation -"))
         Files.setLastModifiedTime(report, FileTime.fromMillis(file("app/build.gradle.kts").timeStamp + 1000))
-        gradleHasRun()
+        gradleRuns()
         assertSize(1, findings())
     }
 
@@ -486,50 +512,121 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
 
     private fun isCheckOffered() = fixture.testAction(Probe(ActionManager.getInstance().getAction(CHECK))).isEnabledAndVisible
 
-    private class Runner : GradleTaskRunner {
+    private fun recordRuns(): List<ExternalSystemTaskExecutionSettings> {
         val runs = mutableListOf<ExternalSystemTaskExecutionSettings>()
-        lateinit var end: (Boolean) -> Unit
-        override fun run(settings: ExternalSystemTaskExecutionSettings, ended: (Boolean) -> Unit) {
-            end = ended
-            runs += settings
-        }
+        project.replaceService(GradleTaskRunner::class.java, GradleTaskRunner { runs += it }, testRootDisposable)
+        return runs
     }
 
-    private fun recordRuns() = Runner().also { project.replaceService(GradleTaskRunner::class.java, it, testRootDisposable) }
-
-    private fun check(runner: Runner) {
-        val before = runner.runs.size
+    private fun check(runs: List<ExternalSystemTaskExecutionSettings>): ExternalSystemTaskExecutionSettings {
+        val before = runs.size
         fixture.testAction(ActionManager.getInstance().getAction(CHECK))
-        PlatformTestUtil.waitWithEventsDispatching("Gradle was never asked", { runner.runs.size > before }, 30)
+        PlatformTestUtil.waitWithEventsDispatching("Gradle was never asked", { runs.size > before }, 30)
+        return runs.last()
     }
 
-    fun `test a check runs the plugin's task, and counts even if the report stays the same`() {
-        val runner = recordRuns()
-        script("dependencies {\n    implementation(libs.gson)\n}", "com.google.code.gson:gson:2.11.0 implementation -")
-        assertEmpty("never without a click", runner.runs)
-        WriteCommandAction.runWriteCommandAction(project) { fixture.editor.document.insertString(0, "// Another comment\n") }
-        assertEmpty(findings())
+    private val unused = "dependencies {\n    implementation(libs.gson)\n}"
+    private val unusedAdvice = "com.google.code.gson:gson:2.11.0 implementation -"
 
-        check(runner)
-        assertEquals(listOf(":app:projectHealth"), runner.runs.single().taskNames)
-        assertEquals(rootPath, runner.runs.single().externalProjectPath)
+    private fun edit(text: String = "// Another comment\n") {
+        WriteCommandAction.runWriteCommandAction(project) { fixture.editor.document.insertString(0, text) }
+        FileDocumentManager.getInstance().saveAllDocuments()
+        Thread.sleep(5)
+    }
+
+    fun `test a check runs the plugin's task for the module`() {
+        val runs = recordRuns()
+        script(unused, unusedAdvice)
+        assertEmpty("never without a click", runs)
+        WriteCommandAction.runWriteCommandAction(project) { fixture.editor.document.insertString(0, "// Another comment\n") }
+        val run = check(runs)
+        assertEquals(listOf(":app:projectHealth"), run.taskNames)
+        assertEquals(rootPath, run.externalProjectPath)
         assertFalse("Gradle has to see the change", FileDocumentManager.getInstance().isFileModified(file("app/build.gradle.kts")))
-        Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(file("app/build.gradle.kts").timeStamp - 5000))
-        runner.end(false)
-        assertEmpty("the check failed", findings())
-        check(runner)
-        runner.end(true)
-        settle()
-        assertSize(1, findings())
     }
 
     fun `test a check from the top script is about every module`() {
-        val runner = recordRuns()
+        val runs = recordRuns()
         write("build.gradle.kts")
         report("", "build.gradle.kts", json(":"))
         open("build.gradle.kts")
-        check(runner)
-        assertEquals(listOf(":buildHealth"), runner.runs.single().taskNames)
+        assertEquals(listOf(":buildHealth"), check(runs).taskNames)
+    }
+
+    fun `test a check in an included build runs the task of that build`() {
+        val runs = recordRuns()
+        save("settings.gradle.kts", "include(\":app\")\nincludeBuild(\"pier\")")
+        write("pier/settings.gradle.kts", "include(\":deck\")")
+        write("pier/deck/build.gradle.kts", "dependencies {\n    implementation(\"a:b:1\")\n}")
+        report("pier/deck", "build.gradle.kts", json(":deck", "a:b:1 implementation -"))
+        open("pier/deck/build.gradle.kts")
+        assertSize(1, findings())
+        val run = check(runs)
+        assertEquals(listOf(":pier:deck:projectHealth"), run.taskNames)
+        assertEquals(rootPath, run.externalProjectPath)
+        edit()
+        reportIsOld("pier/deck", "build.gradle.kts")
+        gradleRuns(":deck:filterAdvice" to true)
+        assertEmpty("another module", findings())
+        gradleRuns(":pier:deck:filterAdvice" to true)
+        assertSize(1, findings())
+    }
+
+    fun `test a script of no module says so when checked`() {
+        val runs = recordRuns()
+        val hints = mutableListOf<String>()
+        val recorder = object : HintManagerImpl() {
+            override fun showErrorHint(editor: Editor, text: String) { hints += text }
+        }
+        ApplicationManager.getApplication().replaceService(HintManager::class.java, recorder, testRootDisposable)
+        write("notes/extra.gradle.kts")
+        report("notes", "extra.gradle.kts", json(":notes"))
+        open("notes/extra.gradle.kts")
+        fixture.testAction(ActionManager.getInstance().getAction(CHECK))
+        PlatformTestUtil.waitWithEventsDispatching("No answer", { hints.isNotEmpty() }, 30)
+        assertTrue(hints.single(), hints.single().startsWith("No Gradle module has this script"))
+        assertEmpty(runs)
+    }
+
+    fun `test a run counts for each module it looked at, even if the report stays the same`() {
+        write("tools/build.gradle", unused)
+        report("tools", "build.gradle", json(":tools", unusedAdvice))
+        delete("tools/build.gradle.kts")
+        script(unused, unusedAdvice)
+        edit()
+        open("tools/build.gradle")
+        edit()
+        reportIsOld("app", "build.gradle.kts")
+        reportIsOld("tools", "build.gradle")
+        gradleRuns(":app:compileJava" to true)
+        assertEmpty("it has done something else", findings())
+        gradleRuns(":app:filterAdvice" to true, ":tools:filterAdvice" to true, ":buildHealth" to true)
+        assertSize(1, findings())
+        open("app/build.gradle.kts")
+        assertSize(1, findings())
+    }
+
+    fun `test a run that fails because of its findings counts, but not one that found nothing out`() {
+        script(unused, unusedAdvice)
+        edit()
+        reportIsOld("app", "build.gradle.kts")
+        gradleRuns(":app:filterAdvice" to false)
+        assertEmpty(findings())
+        gradleRuns(":app:filterAdvice" to true, ":app:projectHealth" to false)
+        assertSize(1, findings())
+    }
+
+    fun `test a report is about the script as it was when Gradle started`() {
+        script(unused, unusedAdvice)
+        gradleRuns(":app:filterAdvice" to true) {
+            edit()
+            report("app", "build.gradle.kts", json(":app", unusedAdvice))
+            Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(System.currentTimeMillis()))
+            assertEmpty("while it runs", findings())
+        }
+        assertEmpty("after it", findings())
+        gradleRuns(":app:filterAdvice" to true)
+        assertSize(1, findings())
     }
 
     fun `test offered only where the plugin is`() {

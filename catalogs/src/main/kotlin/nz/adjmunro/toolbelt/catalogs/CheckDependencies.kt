@@ -1,5 +1,7 @@
 package nz.adjmunro.toolbelt.catalogs
 
+import com.intellij.build.events.FinishEvent
+import com.intellij.build.events.SuccessResult
 import com.intellij.codeInsight.hint.HintManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
 import com.intellij.openapi.actionSystem.AnActionEvent
@@ -11,8 +13,10 @@ import com.intellij.openapi.components.service
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskId
+import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationEvent
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskNotificationListener
 import com.intellij.openapi.externalSystem.model.task.ExternalSystemTaskType
+import com.intellij.openapi.externalSystem.model.task.event.ExternalSystemBuildEvent
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.Project
@@ -27,7 +31,7 @@ import org.jetbrains.plugins.gradle.util.GradleConstants
 /** Has the Dependency Analysis plugin look at a module again. Only ever starts from a click. */
 @Service(Service.Level.PROJECT)
 internal class DependencyCheck(private val project: Project, private val scope: CoroutineScope) {
-    private class Check(val buildPath: String, val task: String, val name: String, val folders: List<VirtualFile>)
+    private class Check(val buildPath: String, val task: String, val name: String)
 
     fun run(script: VirtualFile, editor: Editor?) {
         scope.launch {
@@ -45,9 +49,9 @@ internal class DependencyCheck(private val project: Project, private val scope: 
             val prefix = module.identityPath.trimEnd(':')
             // The script at the top is about all of them.
             return if (module.path == ":" && build.modules.size > 1) {
-                Check(build.main.path, "$prefix:buildHealth", "Check dependencies of ${build.name}", build.modules.map { it.directory })
+                Check(build.main.path, "$prefix:buildHealth", "Check dependencies of ${build.name}")
             } else {
-                Check(build.main.path, "$prefix:projectHealth", "Check dependencies of ${module.identityPath}", listOf(module.directory))
+                Check(build.main.path, "$prefix:projectHealth", "Check dependencies of ${module.identityPath}")
             }
         }
         return null
@@ -62,12 +66,7 @@ internal class DependencyCheck(private val project: Project, private val scope: 
         }
         // Gradle reads the files, not the editors.
         FileDocumentManager.getInstance().saveAllDocuments()
-        val startedAt = System.currentTimeMillis()
-        val reports = DependencyReports.getInstance(project)
-        project.service<GradleTaskRunner>().run(settings) { isSuccess ->
-            if (isSuccess) reports.checked(check.folders, startedAt)
-            reports.refresh()
-        }
+        project.service<GradleTaskRunner>().run(settings)
     }
 
     companion object {
@@ -90,12 +89,33 @@ internal class CheckDependenciesAction : DumbAwareAction() {
     }
 }
 
-/** A run that someone starts another way, from the Gradle tool window for example, can write reports too. */
+/**
+ * Follows every run of Gradle, as a click in the Gradle tool window can write reports too. A run can fail and still have
+ * written them, because a project can ask for a failure if there are findings.
+ */
 @JvmDefaultWithoutCompatibility
 internal class DependencyReportListener : ExternalSystemTaskNotificationListener {
+    override fun onStart(projectPath: String, id: ExternalSystemTaskId) {
+        if (CatalogsSettings.isOn { it.dependencyFindings }) reportsOf(id)?.runStarted(id)
+    }
+
+    override fun onStatusChange(event: ExternalSystemTaskNotificationEvent) {
+        val finished = (event as? ExternalSystemBuildEvent)?.buildEvent as? FinishEvent ?: return
+        if (finished.message.endsWith(WRITES_REPORT) && finished.result is SuccessResult) {
+            reportsOf(event.id)?.reportReady(event.id, finished.message.removeSuffix(WRITES_REPORT).ifEmpty { ":" })
+        }
+    }
+
     override fun onEnd(projectPath: String, id: ExternalSystemTaskId) {
-        if (id.type != ExternalSystemTaskType.EXECUTE_TASK || id.projectSystemId != GradleConstants.SYSTEM_ID) return
-        if (!CatalogsSettings.isOn { it.dependencyFindings }) return
-        id.findProject()?.let { DependencyReports.getInstance(it).refresh() }
+        reportsOf(id)?.runEnded(id, projectPath)
+    }
+
+    private fun reportsOf(id: ExternalSystemTaskId): DependencyReports? =
+        if (id.type == ExternalSystemTaskType.EXECUTE_TASK && id.projectSystemId == GradleConstants.SYSTEM_ID) {
+            id.findProject()?.let(DependencyReports::getInstance)
+        } else null
+
+    private companion object {
+        const val WRITES_REPORT = ":filterAdvice"
     }
 }
