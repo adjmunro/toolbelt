@@ -6,6 +6,7 @@ import nz.adjmunro.toolbelt.verticalmap.Opening
 import nz.adjmunro.toolbelt.verticalmap.Reach
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
@@ -30,9 +31,12 @@ internal interface LibraryRule {
     /** Words, one of which is in every file with a definition. */
     val definitionWords: Set<String> get() = emptySet()
 
-    /** Where [file] says how types are provided. */
+    /** Whatever in [file] may say how a type is provided. It has to name that type, and [definition] then takes a closer look. */
+    fun definitionsIn(file: KtFile): List<KtElement> = emptyList()
+
+    /** What [element] says, if it is one of [definitionsIn] and does say something. */
     context(_: KaSession)
-    fun definitions(file: KtFile): List<Definition> = emptyList()
+    fun definition(element: KtElement): Definition? = null
 
     /** The function of [superType], if that is a class whose subclasses the library starts by themselves. */
     fun started(superType: String): String? = null

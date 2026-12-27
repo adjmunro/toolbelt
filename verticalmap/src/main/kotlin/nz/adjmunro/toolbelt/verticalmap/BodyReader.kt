@@ -72,6 +72,8 @@ import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isAncestor
 import org.jetbrains.kotlin.psi.psiUtil.parents
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /** What something is called on, before the type parameters of the class it is in are filled in. */
 internal class ReadReceiver(val receiver: Receiver, val typeParameter: String? = null) {
@@ -121,11 +123,30 @@ internal class BodyReader(
     private val parameters: List<KtParameter> = (declaration as? KtNamedFunction)?.valueParameters.orEmpty()
     private val owner: KtClassOrObject? = declaration as? KtClassOrObject ?: declaration.ownerClass()
 
-    /** Everything in [code], or only where one of [words] is. */
+    /** Everything in [code]. */
     context(_: KaSession)
-    fun read(code: List<KtElement>, words: Set<String>? = null): List<ReadUse> = elements(code, words).flatMap { element ->
+    fun read(code: List<KtElement>): List<ReadUse> = elements(code, words = null).flatMap { read(it) }
+
+    /** [next] is null if [uses] has everything to the end. */
+    class Part(val from: Int, val uses: List<ReadUse>, val next: Int?)
+
+    /** What is in [code], or only where one of [words] is, starting with number [from] and for no longer than a read should take. */
+    context(_: KaSession)
+    fun readPart(code: List<KtElement>, words: Set<String>?, from: Int): Part {
+        val start = TimeSource.Monotonic.markNow()
+        val elements = elements(code, words)
+        val uses = ArrayList<ReadUse>()
+        for (number in from..elements.lastIndex) {
+            if (number > from && start.elapsedNow() > READ) return Part(from, uses, number)
+            uses += read(elements[number])
+        }
+        return Part(from, uses, next = null)
+    }
+
+    context(_: KaSession)
+    private fun read(element: KtElement): List<ReadUse> {
         ProgressManager.checkCanceled()
-        when (element) {
+        return when (element) {
             is KtCallExpression -> element.functionCall()?.let { listOfNotNull(use(element, it), calledProperty(element, it)) } ?: emptyList()
             is KtArrayAccessExpression -> element.functionCall()?.let { listOfNotNull(use(element, it)) } ?: emptyList()
             is KtSuperTypeCallEntry -> listOfNotNull(superConstructor(element))
@@ -496,6 +517,8 @@ private fun KtLambdaExpression.callItIsFor(): KtCallExpression? {
     val parent = argument?.parent
     return (if (parent is KtValueArgumentList) parent.parent else parent) as? KtCallExpression
 }
+
+private val READ = 20.milliseconds
 
 private val PROJECT = setOf(KaSymbolOrigin.SOURCE, KaSymbolOrigin.SOURCE_MEMBER_GENERATED, KaSymbolOrigin.JAVA_SOURCE, KaSymbolOrigin.PLUGIN)
 

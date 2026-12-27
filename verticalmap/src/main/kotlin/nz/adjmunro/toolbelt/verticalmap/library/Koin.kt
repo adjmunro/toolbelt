@@ -34,19 +34,19 @@ internal object Koin : LibraryRule {
     private val BLOCKS = setOf("single", "factory", "scoped", "viewModel", "worker")
     private val REFERENCES = BLOCKS.mapTo(HashSet()) { "${it}Of" }
 
-    context(_: KaSession)
-    override fun definitions(file: KtFile): List<Definition> {
+    override fun definitionsIn(file: KtFile): List<KtElement> {
         if (file.importDirectives.none { it.importedFqName?.asString()?.startsWith("org.koin.") == true }) return emptyList()
-        return file.collectDescendantsOfType<KtCallExpression> { it.name() in BLOCKS || it.name() in REFERENCES }.mapNotNull { definition(it) }
+        return file.collectDescendantsOfType<KtCallExpression> { it.name() in BLOCKS || it.name() in REFERENCES }.map { it.whole() }
     }
 
     context(_: KaSession)
-    private fun definition(call: KtCallExpression): Definition? {
+    override fun definition(element: KtElement): Definition? {
+        val binding = element as? KtExpression ?: return null
+        val call = binding.definingCall() ?: return null
         val function = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol ?: return null
         if (function.callableId?.packageName?.asString()?.startsWith("org.koin") != true) return null
         val around = codeAround(call) as? KtNamedDeclaration ?: return null
         val name = around.fqName?.asString() ?: return null
-        val binding = call.whole()
         val bound = call.boundTypes() + binding.boundTypes()
         val explicit = call.typeArguments.firstOrNull()?.typeReference?.type?.sourceClass()?.takeIf { call.name() in BLOCKS }
         val made = if (call.name() in BLOCKS) {
@@ -65,7 +65,6 @@ internal object Koin : LibraryRule {
             annotations = emptySet(),
             isMaker = made.isMaker,
             passesOn = made.passesOn,
-            range = binding.pointer(),
         )
     }
 
@@ -82,6 +81,14 @@ internal object Koin : LibraryRule {
                 else -> return whole
             }
         }
+    }
+
+    /** `single { … }` in `single { … } bind A::class`. */
+    private fun KtExpression.definingCall(): KtCallExpression? = when (this) {
+        is KtCallExpression -> this
+        is KtBinaryExpression -> left?.definingCall()
+        is KtQualifiedExpression -> receiverExpression.definingCall()
+        else -> null
     }
 
     context(_: KaSession)
