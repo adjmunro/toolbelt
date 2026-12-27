@@ -560,6 +560,60 @@ class PathTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 4 - a class that also keeps something in a key-value store is not the end`() = check(
+        """
+        // file: app/Session.kt
+        interface SessionApi { @POST("login") suspend fun logIn(): String }
+        class Tokens(private val preferences: SharedPreferences) { fun save(token: String) { preferences.edit().putString("token", token) } }
+        class SessionRepository(private val api: SessionApi, private val preferences: SharedPreferences, private val tokens: Tokens) {
+            suspend fun logIn() { tokens.save(api.logIn()); remember() }
+            private fun remember() { preferences.edit().putString("name", "Emma") }
+        }
+        class Greeting(private val preferences: SharedPreferences) { fun name() = preferences.getString("name", "") }
+        class SessionViewModel(private val session: SessionRepository, private val greeting: Greeting) : ViewModel() {
+            suspend fun <caret>logIn() { session.logIn(); greeting.name() }
+        }
+        """,
+        """
+        start: app.SessionViewModel.logIn
+
+        boxes
+        vm      app.SessionViewModel : logIn
+        middle  app.SessionRepository : logIn, remember
+        end     app.Greeting : name
+        end     app.SessionApi : logIn
+        end     app.Tokens : save
+
+        arrows
+        app.SessionRepository -> app.SessionApi
+        app.SessionRepository -> app.Tokens
+        app.SessionViewModel -> app.Greeting
+        app.SessionViewModel -> app.SessionRepository
+        """,
+    )
+
+    fun `test rule 4 - ends at the companion object of what Android starts`() = check(
+        """
+        // file: app/Widget.kt
+        interface LoanApi { @GET("loans") fun <caret>count(): Int }
+        class LoanReceiver : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { refresh(TODO()) }
+            companion object { fun refresh(api: LoanApi) { api.count() } }
+        }
+        class SettingsActivity(private val api: LoanApi) : Activity() { fun save() { LoanReceiver.refresh(api) } }
+        """,
+        """
+        start: app.LoanApi.count
+
+        boxes
+        ui      app.LoanReceiver : refresh
+        end     app.LoanApi : count
+
+        arrows
+        app.LoanReceiver -> app.LoanApi
+        """,
+    )
+
     fun `test rule 4 - what stands in for the network is an end like the real thing`() = check(
         """
         // file: app/Demo.kt
@@ -624,7 +678,8 @@ class PathTest : VerticalMapTestCase() {
         """
         // file: app/Data.kt
         data class Book(val title: String)
-        data class Shelf(val books: List<Book>)
+        interface Named
+        data class Shelf(val books: List<Book>) : Named
         data class BookQuery(val title: String? = null)
         data class ShelfState(val shelf: Shelf? = null)
         @kotlinx.serialization.Serializable class ShelfRoute(val id: Int) : androidx.navigation3.runtime.NavKey

@@ -84,7 +84,7 @@ internal object DataStore : LibraryRule {
     override val packages = listOf("androidx.datastore")
 
     override fun reach(call: LibraryCall): Reach? =
-        Reach.STORAGE.takeIf { call.owner == STORE || call.receiver == STORE || call.name in DELEGATES }
+        Reach.SETTINGS.takeIf { call.owner == STORE || call.receiver == STORE || call.name in DELEGATES }
 
     private const val STORE = "androidx.datastore.core.DataStore"
     private val DELEGATES = setOf("androidx.datastore.preferences.preferencesDataStore", "androidx.datastore.dataStore")
@@ -94,7 +94,7 @@ internal object SharedPreferences : LibraryRule {
     // PreferenceManager has moved between packages, and Context has a function for it that needs no import.
     override val packages = listOf("android.content", "android.preference", "androidx.preference", "androidx.core.content")
 
-    override fun reach(call: LibraryCall): Reach? = Reach.STORAGE.takeIf {
+    override fun reach(call: LibraryCall): Reach? = Reach.SETTINGS.takeIf {
         call.owner in PREFERENCES || call.receiver in PREFERENCES || call.name.endsWith(".getSharedPreferences") || call.name.endsWith(".getDefaultSharedPreferences")
     }
 

@@ -142,9 +142,30 @@ internal class Walk(
         place.outer != null -> part(place.outer)
         isUi(place) -> Part.UI
         isViewModel(place) || isShared(place) -> Part.VIEW_MODEL
-        code.reach(place) != null -> Part.END
+        // A repository that keeps a token in its preferences is not at the bottom, if it also asks the network.
+        code.reach(place).let { it != null && (it != Reach.SETTINGS || !leadsElsewhere(place)) } -> Part.END
         else -> Part.MIDDLE
     }.also { parts[place] = it }
+
+    /** Whether any other class that [place] uses, near or far, is a possible end. This is for finding its part, so it can't ask for those. */
+    private suspend fun leadsElsewhere(place: Place): Boolean {
+        val seen = HashSet<Step>()
+        var open: Collection<Step> = code.steps(place)
+        while (open.isNotEmpty()) {
+            seen += open
+            val next = LinkedHashSet<Step>()
+            for (step in open) for (use in code.uses(step)) when (use) {
+                is LibraryUse -> if (step.place.name != place.name && (!isPlumbing(use.call) || code.libraries.any { it.reach(use.call) != null })) return true
+                is OwnUse -> if (!use.hasBlock) for (link in targets(step, use).links) {
+                    val target = link.step.place
+                    if (target.name == place.name) next += link.step
+                    else if (!isUi(target.outer ?: target) && !isViewModel(target)) if (code.reach(target) != null) return true else next += link.step
+                }
+            }
+            open = next - seen
+        }
+        return false
+    }
 
     private suspend fun isUi(place: Place): Boolean {
         if (code.isComposable(place)) return true
@@ -353,8 +374,8 @@ internal class Walk(
     /** What the parameters of the user must be for [use] to lead to [step]. Its own callers then have to show that. */
     private fun given(step: Step, use: OwnUse): Map<Int, Place> {
         val given = HashMap<Int, Place>()
-        (use.receiver as? Receiver.Parameter)?.takeIf { it.type.isAbstract }?.let { given[it.index] = step.place }
-        for ((index, type) in step.given) (use.arguments[index] as? Receiver.Parameter)?.let { given[it.index] = type }
+        (use.receiver as? Receiver.Parameter)?.takeIf { it.type.isAbstract && it.type != step.place }?.let { given[it.index] = step.place }
+        for ((index, type) in step.given) (use.arguments[index] as? Receiver.Parameter)?.takeIf { it.type != type }?.let { given[it.index] = type }
         return given
     }
 
@@ -372,7 +393,7 @@ internal class Walk(
 
     // Rule 4
 
-    private suspend fun isStarted(place: Place) = place.isClass && (code.superTypes(place).any { it in STARTED } || code.started(place) != null)
+    private suspend fun isStarted(place: Place): Boolean = if (place.outer != null) isStarted(place.outer) else place.isClass && (code.superTypes(place).any { it in STARTED } || code.started(place) != null)
     private suspend fun isScreenClass(place: Place) = code.superTypes(place).any { it in SCREENS }
 
     // Rule 7: whatever reads the state of a ViewModel is joined to whatever writes it.

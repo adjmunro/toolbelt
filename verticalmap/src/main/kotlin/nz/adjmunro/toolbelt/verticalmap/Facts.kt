@@ -131,7 +131,13 @@ internal class LibraryCall(
     val packageName: String get() = owner?.substringBeforeLast('.') ?: name.substringBeforeLast('.')
 }
 
-internal enum class Reach { NETWORK, STORAGE }
+internal enum class Reach {
+    NETWORK,
+    STORAGE,
+
+    /** A key-value store. Many a class keeps a switch in one, and is about something else. */
+    SETTINGS,
+}
 
 internal enum class Opening {
     /** The composable is a screen that navigation opens. */

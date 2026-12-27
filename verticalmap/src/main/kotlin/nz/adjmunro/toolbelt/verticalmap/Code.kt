@@ -243,18 +243,21 @@ internal class Code(
         }
     }
 
-    /** Network or storage, if the class is annotated for it or calls such a library. */
+    /** Network or storage, if the class is annotated for it or calls such a library. A key-value store only if there is nothing else. */
     suspend fun reach(place: Place): Reach? = remember("reach", place) {
         val annotated = read { (place.code.element as? KtClassOrObject)?.let { declaration -> libraries.firstNotNullOfOrNull { it.reach(declaration) } } }
         if (annotated != null) return@remember annotated
+        var settings: Reach? = null
         // What a data source inherits counts too, or a shared `get()` in its base class would hide the network.
         for (part in if (place.isClass) listOf(place) + parents(place).filterNot { it.isInterface() } else listOf(place)) {
             if (!read { part.code.element?.containingKtFile?.mentionsNetworkOrStorage() == true }) continue
             for (step in ownSteps(part)) for (use in uses(step)) {
-                if (use is LibraryUse) libraries.firstNotNullOfOrNull { it.reach(use.call) }?.let { return@remember it }
+                val reach = (use as? LibraryUse)?.let { libraries.firstNotNullOfOrNull { library -> library.reach(it.call) } } ?: continue
+                if (reach != Reach.SETTINGS) return@remember reach
+                settings = reach
             }
         }
-        null
+        settings
     }
 
     private suspend fun Place.isInterface() = read { (code.element as? KtClass)?.isInterface() == true }
@@ -663,7 +666,7 @@ internal class Code(
     private fun KtClassOrObject.isModel(): Boolean = this is KtClass && (isData() || hasAnnotation("Entity", "Serializable", "JsonClass")) &&
         superTypeListEntries.none { entry ->
             val type = entry.typeReference?.type
-            type?.sourceClass()?.toPlace()?.isAbstract == true || type?.className()?.startsWith("androidx.navigation") == true
+            type?.sourceClass()?.hasModifier(KtTokens.SEALED_KEYWORD) == true || type?.className()?.startsWith("androidx.navigation") == true
         }
 
     /** Whether any function or property of the app says that it gives a [type], or is annotated as a DTO or an entity. */
