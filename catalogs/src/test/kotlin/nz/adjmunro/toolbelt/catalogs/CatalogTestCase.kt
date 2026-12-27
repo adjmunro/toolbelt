@@ -13,18 +13,15 @@ import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 
-/** The developer's own Gradle cache, init scripts and local repository, which no test may look at. */
+/**
+ * The developer's own Gradle cache, init scripts and local repository, which no test may look at. They stay hidden after a
+ * test, as highlighting can go on while it is torn down.
+ */
 internal object OwnCaches {
     fun hide() {
         LocalArtifacts.getInstance().forget()
         GradleHome.folder = FileUtil.createTempDirectory("gradle-home", null).toPath()
         LocalMaven.home = FileUtil.createTempDirectory("m2", null).toPath()
-    }
-
-    fun showAgain() {
-        LocalArtifacts.getInstance().forget()
-        GradleHome.folder = null
-        LocalMaven.home = null
     }
 }
 
@@ -43,7 +40,6 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
         try {
             settings.loadState(CatalogsSettings.Data())
             ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
-            OwnCaches.showAgain()
             FakeSync.clear(project)
         } catch (e: Throwable) {
             addSuppressedException(e)
