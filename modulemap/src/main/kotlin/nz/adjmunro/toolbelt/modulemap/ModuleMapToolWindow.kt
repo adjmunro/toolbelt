@@ -49,12 +49,12 @@ class ModuleMapToolWindowFactory : ToolWindowFactory, DumbAware {
         content.preferredFocusableComponent = panel.canvas
         content.setDisposer(panel)
         toolWindow.contentManager.addContent(content)
-        toolWindow.setTitleActions(TITLE_ACTIONS.mapNotNull<String, AnAction>(ActionManager.getInstance()::getAction))
+        fun actions(vararg names: String) = names.mapNotNull<String, AnAction> { ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.modulemap.$it") }
+        toolWindow.setTitleActions(actions("ShowTestDependencies", "ShowOnlyConnected") + panel.zoomButtons + actions("Fit"))
         panel.start()
     }
 
     companion object {
         const val ID = "Module Map"
-        private val TITLE_ACTIONS = listOf("ShowTestDependencies", "ShowOnlyConnected", "Fit").map { "nz.adjmunro.toolbelt.modulemap.$it" }
     }
 }

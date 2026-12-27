@@ -13,6 +13,7 @@ import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.ActionUtil
 import com.intellij.openapi.application.ApplicationManager
@@ -23,6 +24,8 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileNavigator
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.keymap.KeymapManager
+import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowManager
@@ -42,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import nz.adjmunro.toolbelt.canvas.MapView
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.verticalmap.picture.ItemKind
 import nz.adjmunro.toolbelt.verticalmap.picture.PictureItem
@@ -49,11 +53,14 @@ import java.awt.Dimension
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.awt.event.InputEvent
+import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.geom.Point2D
+import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -818,13 +825,125 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertTrue("$before was under the pointer, now ${under()}", under().distance(before) <= 1.0)
     }
 
+    fun `test from a huge map that was fitted in, Actual Size brings back the box it starts at`() {
+        file("app/Chain.kt", "class Step0(private val dao: BookDao) { fun run0() = dao.getAll() }\n" + (1..19).joinToString("\n") { "class Step$it(private val next: Step${it - 1}) { fun run$it() = next.run${it - 1}() }" } +
+            "\nclass StepFragment(private val last: Step19) : androidx.fragment.app.Fragment() { fun show() { last.run19() } }")
+        canvas.size = Dimension(300, 250)
+        // Near one end of the map, so fitted in it is near a side of the window.
+        show("fun run1()")
+        perform(action("Fit"))
+        assertTrue("fitted at ${canvas.view.scale}", canvas.view.scale < MapView.SMALLEST)
+        assertFalse("further out than the buttons go", isPossible("ZoomOut"))
+        assertTrue(isPossible("ZoomIn"))
+
+        perform(action("ActualSize"))
+        assertEquals(1.0, canvas.view.scale)
+        val start = canvas.view.toScreen(boxOf("Step1").box)
+        val heading = canvas.drawing.headingHeight
+        assertTrue("$start is in sight, below the headings", start.x >= 0 && start.right <= 300 && start.y >= heading && start.bottom <= 250)
+    }
+
+    fun `test the zoom buttons keep the selected box where it is`() {
+        show("press()")
+        val box = boxOf("BookDao")
+        select(box.key)
+        val at = middleOf(box)
+        for (button in listOf("ZoomIn", "ZoomIn", "ZoomOut", "ActualSize")) {
+            perform(action(button))
+            assertTrue("$button moved it from $at to ${middleOf(boxOf("BookDao"))}", middleOf(boxOf("BookDao")).distance(at) <= 1.0)
+        }
+    }
+
+    fun `test with nothing selected in sight the box the map starts at stays where it is`() {
+        show("press()")
+        val at = middleOf(boxOf("BookFragment"))
+        fun check(button: String) {
+            perform(action(button))
+            assertTrue("$button moved it from $at to ${middleOf(boxOf("BookFragment"))}", middleOf(boxOf("BookFragment")).distance(at) <= 1.0)
+        }
+        for (button in listOf("ZoomIn", "ZoomIn", "ZoomOut", "ActualSize")) check(button)
+
+        // Something else is selected, but off the side.
+        select(boxOf("BookDao").key)
+        canvas.size = Dimension((canvas.view.toScreen(boxOf("BookDao").box).x - 5).toInt(), 500)
+        canvas.moveTo(canvas.view)
+        check("ZoomIn")
+    }
+
+    fun `test with the start out of sight too, Zoom In and Zoom Out keep the middle`() {
+        show("press()")
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        canvas.zoom(1.7, Point(0, 0))
+        canvas.moveTo(canvas.view.movedBy(-canvas.view.toScreen(boxOf("BookFragment").box).right - 10, 0.0))
+        assertFalse(canvas.view.toScreen(boxOf("BookFragment").box).right > 0)
+        val before = middle()
+        for (button in listOf("ZoomIn", "ZoomOut")) {
+            perform(action(button))
+            assertTrue("$button moved the middle from $before to ${middle()}", middle().distance(before) <= 1.0)
+        }
+    }
+
+    fun `test the zoom buttons are grey with no map and at the limits, and work from the title bar`() {
+        for (button in ZOOM_BUTTONS) assertFalse("$button without a map", isPossible(button))
+        show("press()")
+        assertEquals(1.0, canvas.view.scale)
+        assertFalse("already at actual size", isPossible("ActualSize"))
+        // The buttons at the top aren't in the panel.
+        perform(action("ZoomIn"), myFixture.editor.contentComponent)
+        perform(action("ZoomIn"), myFixture.editor.contentComponent)
+        assertEquals(2.0, canvas.view.scale, 0.001)
+        for ((button, limit) in listOf("ZoomIn" to MapView.LARGEST, "ZoomOut" to MapView.SMALLEST)) {
+            var clicks = 0
+            while (isPossible(button)) {
+                perform(action(button))
+                assertTrue("$button never goes grey", ++clicks < 20)
+            }
+            assertEquals(limit, canvas.view.scale)
+        }
+        ToolbeltSettings.getInstance().setEnabled(VerticalMapFeature.id, false)
+        for (button in ZOOM_BUTTONS) assertFalse("$button switched off", isPossible(button))
+    }
+
+    fun `test the keys for zooming work on the map, and are in no keymap`() {
+        show("press()")
+        val menuKey = if (SystemInfoRt.isMac) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+        fun keyed(key: Int, modifiers: Int = menuKey) = ActionUtil.getActions(canvas).firstOrNull { action ->
+            action.shortcutSet.shortcuts.any { it is KeyboardShortcut && it.firstKeyStroke == KeyStroke.getKeyStroke(key, modifiers) }
+        }
+        perform(checkNotNull(keyed(KeyEvent.VK_EQUALS)) { "nothing to zoom in with" })
+        assertEquals(sqrt(2.0), canvas.view.scale, 0.001)
+        perform(checkNotNull(keyed(KeyEvent.VK_MINUS)) { "nothing to zoom out with" })
+        assertEquals(1.0, canvas.view.scale, 0.001)
+        assertNull("that is for typing", keyed(KeyEvent.VK_MINUS, 0))
+        for (button in ZOOM_BUTTONS) assertEmpty(KeymapManager.getInstance().activeKeymap.getShortcuts("nz.adjmunro.toolbelt.verticalmap.$button"))
+    }
+
+    fun `test the title bar has the zoom buttons after Back and Forward, and Fit at the end`() {
+        val title = ArrayList<AnAction>()
+        val other = object : ToolWindowHeadlessManagerImpl.MockToolWindow(project) {
+            override fun setTitleActions(actions: List<AnAction>) {
+                title += actions
+            }
+        }
+        VerticalMapToolWindowFactory().createToolWindowContent(project, other)
+        try {
+            assertEquals(
+                listOf("Back to Previous Vertical Map", "Forward to Next Vertical Map", "|", "Zoom Out of Vertical Map", "Zoom In on Vertical Map", "Vertical Map at Actual Size", "Fit Vertical Map"),
+                title.map { if (it is Separator) "|" else it.templatePresentation.text },
+            )
+        } finally {
+            other.contentManager.removeAllContents(true)
+        }
+    }
+
     // Helpers
+
+    private fun isPossible(button: String) = update(action(button)).presentation.isEnabled
 
     /** The item for the title of a box, which is all of the box. */
     private fun boxOf(name: String) = canvas.drawing.items.single { it.kind == ItemKind.BOX && it.text == name }
 
     private fun middleOf(item: PictureItem) = canvas.view.toScreen(item.box).let { Point(it.centerX.roundToInt(), it.centerY.roundToInt()) }
-
 
     /** Performs it on what is selected, and says what the menu called it. Null if it wasn't there. */
     private fun closeAgain(): String? {
@@ -930,5 +1049,9 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
     private fun settle() {
         val end = System.nanoTime() + 500.milliseconds.inWholeNanoseconds
         PlatformTestUtil.waitWithEventsDispatching("", { System.nanoTime() > end }, 10)
+    }
+
+    private companion object {
+        val ZOOM_BUTTONS = listOf("ZoomOut", "ZoomIn", "ActualSize")
     }
 }

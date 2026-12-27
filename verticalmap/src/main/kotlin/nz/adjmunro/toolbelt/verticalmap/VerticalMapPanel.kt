@@ -44,6 +44,7 @@ import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
 import nz.adjmunro.toolbelt.canvas.MapView
 import nz.adjmunro.toolbelt.canvas.PinchZoom
+import nz.adjmunro.toolbelt.canvas.zoomButtons
 import nz.adjmunro.toolbelt.verticalmap.picture.AboutCode
 import nz.adjmunro.toolbelt.verticalmap.picture.Aim
 import nz.adjmunro.toolbelt.verticalmap.picture.Folds
@@ -123,6 +124,9 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
 
     /** Whether anyone can see the map, and a question on it. */
     internal var isInSight: () -> Boolean = { canvas.isShowing }
+
+    /** For the title bar. Making them also gives the canvas its keys. */
+    val zoomButtons = zoomButtons(canvas, "nz.adjmunro.toolbelt.verticalmap", this)
 
     private val cancelAction = object : DumbAwareAction() {
         override fun getActionUpdateThread() = ActionUpdateThread.EDT

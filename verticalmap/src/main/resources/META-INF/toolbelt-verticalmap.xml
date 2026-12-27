@@ -33,6 +33,12 @@
         text="Back to Previous Vertical Map" description="Show the Vertical Map that was there before this one" icon="AllIcons.Actions.Back"/>
     <action id="nz.adjmunro.toolbelt.verticalmap.Forward" class="nz.adjmunro.toolbelt.verticalmap.ForwardAction"
         text="Forward to Next Vertical Map" description="Show the Vertical Map that Back left" icon="AllIcons.Actions.Forward"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.ZoomOut" class="nz.adjmunro.toolbelt.verticalmap.ZoomOutVerticalMapAction"
+        text="Zoom Out of Vertical Map" description="Make everything on the Vertical Map smaller" icon="AllIcons.General.ZoomOut"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.ZoomIn" class="nz.adjmunro.toolbelt.verticalmap.ZoomInVerticalMapAction"
+        text="Zoom In on Vertical Map" description="Make everything on the Vertical Map bigger" icon="AllIcons.General.ZoomIn"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.ActualSize" class="nz.adjmunro.toolbelt.verticalmap.ActualSizeVerticalMapAction"
+        text="Vertical Map at Actual Size" description="Show the Vertical Map at 100%" icon="AllIcons.General.ActualZoom"/>
     <action id="nz.adjmunro.toolbelt.verticalmap.Fit" class="nz.adjmunro.toolbelt.verticalmap.FitVerticalMapAction"
         text="Fit Vertical Map" description="Fit the whole Vertical Map into its window" icon="AllIcons.General.FitContent"/>
     <action id="nz.adjmunro.toolbelt.verticalmap.OpenCode" class="nz.adjmunro.toolbelt.verticalmap.OpenCodeAction"

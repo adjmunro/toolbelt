@@ -38,6 +38,7 @@ import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
 import nz.adjmunro.toolbelt.canvas.MapView
 import nz.adjmunro.toolbelt.canvas.PinchZoom
+import nz.adjmunro.toolbelt.canvas.zoomButtons
 import nz.adjmunro.toolbelt.gradlemodel.GradleChanges
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import java.awt.BorderLayout
@@ -57,6 +58,9 @@ internal class ModuleMapPanel(private val project: Project, val canvas: MapCanva
     internal val notice = ActionLink("Sync to see what plugins add") {
         ExternalSystemUtil.refreshProjects(ImportSpecBuilder(project, GradleConstants.SYSTEM_ID))
     }
+
+    /** For the title bar. Making them also gives the canvas its keys. */
+    val zoomButtons = zoomButtons(canvas, "nz.adjmunro.toolbelt.modulemap", this)
 
     /** Where to go back to once the whole map is shown again, if that wasn't fitted in. */
     private var viewOfAll: MapView? = null

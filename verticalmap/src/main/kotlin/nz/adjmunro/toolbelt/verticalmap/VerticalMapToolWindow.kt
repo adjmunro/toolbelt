@@ -29,7 +29,7 @@ class VerticalMapToolWindowFactory : ToolWindowFactory, DumbAware {
         content.setDisposer(panel)
         toolWindow.contentManager.addContent(content)
         fun actions(vararg names: String) = names.mapNotNull<String, AnAction> { ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.verticalmap.$it") }
-        toolWindow.setTitleActions(actions("Back", "Forward", "Fit"))
+        toolWindow.setTitleActions(actions("Back", "Forward") + panel.zoomButtons + actions("Fit"))
         toolWindow.setAdditionalGearActions(DefaultActionGroup(actions("CopyAsText")))
     }
 

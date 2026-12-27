@@ -63,6 +63,10 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
 
     override val coveredAtTop: Double get() = drawing.headingHeight * view.scale
 
+    /** The box that the map starts at. */
+    override val home: Int?
+        get() = drawing.map?.startsAt?.firstNotNullOfOrNull(drawing::itemOf)?.let { drawing.boxes[drawing.items[it].owner].lines.first() }
+
     /**
      * How a new map comes up: all of it, or if that would be too small to read, the start with whatever is around it. The button
      * still fits everything in.

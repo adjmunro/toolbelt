@@ -5,6 +5,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.util.ref.GCWatcher
 import com.intellij.util.ui.UIUtil
 import nz.adjmunro.toolbelt.canvas.MapColors
+import nz.adjmunro.toolbelt.canvas.MapView
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.Rectangle
@@ -107,6 +108,19 @@ class MapCanvasTest : BasePlatformTestCase() {
         assertTrue("${margins()}", margins().all { it >= 0 })
         canvas.setBounds(0, 0, 1200, 200)
         assertTrue("after a resize ${margins()}", margins().all { it >= 0 })
+    }
+
+    fun `test zooming out never zooms in, though the window has grown around a map that was further out`() {
+        val canvas = canvas(many(400, 5))
+        canvas.setBounds(0, 0, 200, 100)
+        canvas.zoom(1.01, Point(100, 50))
+        val small = canvas.view.scale
+        assertTrue("$small", small < MapView.SMALLEST)
+        canvas.setBounds(0, 0, 4000, 3000)
+        canvas.zoom(0.9, Point(100, 50))
+        assertEquals(small, canvas.view.scale)
+        canvas.zoom(1.1, Point(100, 50))
+        assertEquals("and in is only as far as asked", small * 1.1, canvas.view.scale, 0.0001)
     }
 
     fun `test a map with a great many lines gets smooth ones once it is still`() {

@@ -1,7 +1,7 @@
 package nz.adjmunro.toolbelt.canvas
 
-import java.awt.Point
 import java.awt.geom.AffineTransform
+import java.awt.geom.Point2D
 import kotlin.math.max
 import kotlin.math.min
 
@@ -15,8 +15,8 @@ data class MapView(val scale: Double = 1.0, val x: Double = 0.0, val y: Double =
     fun movedBy(dx: Double, dy: Double) = copy(x = x + dx, y = y + dy)
 
     /** Whatever is at [at] stays there. */
-    fun scaledTo(newScale: Double, at: Point): MapView =
-        MapView(newScale, at.x - toMapX(at.x.toDouble()) * newScale, at.y - toMapY(at.y.toDouble()) * newScale)
+    fun scaledTo(newScale: Double, at: Point2D): MapView =
+        MapView(newScale, at.x - toMapX(at.x) * newScale, at.y - toMapY(at.y) * newScale)
 
     /** Never so far off that there is nothing left to see. */
     fun keptInSight(map: Bounds, width: Int, height: Int): MapView {
