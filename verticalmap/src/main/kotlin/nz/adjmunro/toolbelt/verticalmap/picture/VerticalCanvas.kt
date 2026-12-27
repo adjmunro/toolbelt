@@ -76,6 +76,27 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
         moveTo(MapView(scale, place(width, map.x, map.width, box.centerX), place(height, map.y, map.height, middle)))
     }
 
+    /**
+     * Shows [opened], which has more on it than before because of a click on [clicked]. What came stays where that was. Anything
+     * else could leave it out of sight, as a map with thirty more boxes is a lot higher.
+     */
+    fun showOpened(opened: MapPicture, clicked: String) {
+        val before = view
+        val (from, wasFitted) = drawing.boxes.firstOrNull { it.name == clicked }?.bounds?.let(before::toScreen) to isFitted
+        val known = drawing.boxes.mapTo(HashSet()) { it.name }
+        show(opened)
+        if (from == null || wasFitted && view.scale >= READABLE) return
+        val new = opened.boxes.filter { it.name !in known }.sortedBy { it.bounds.y }
+        // If it is no longer there, it was a folded part, and all of that is in one column.
+        val to = (opened.boxes.firstOrNull { it.name == clicked } ?: new.getOrNull(new.size / 2) ?: return).bounds
+        moveTo(MapView(before.scale, from.x - to.x * before.scale, from.y - to.y * before.scale))
+    }
+
+    /** Goes back to the zoom of [before] if a map that is fitted in has become too small to read. */
+    fun keepReadable(before: MapView) {
+        if (view.scale < READABLE && before.scale > view.scale) moveTo(before)
+    }
+
     // Typing
 
     private class Hidden(override val key: String, override val text: String, val spot: MapSpot) : Named

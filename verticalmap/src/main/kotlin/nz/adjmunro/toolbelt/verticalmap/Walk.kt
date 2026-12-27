@@ -3,6 +3,8 @@ package nz.adjmunro.toolbelt.verticalmap
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.withTimeoutOrNull
 import nz.adjmunro.toolbelt.verticalmap.library.isPlumbing
 import java.util.concurrent.ConcurrentHashMap
@@ -210,9 +212,8 @@ internal class Walk(
 
     /** Whether any ViewModel names [place], or an interface that it goes by. */
     suspend fun isAskedByViewModels(place: Place): Boolean = place.isClass && (listOf(place) + code.parents(place)).any { type ->
-        val users = ConcurrentHashMap.newKeySet<Place>()
-        code.sitesOfClass(type) { site -> if (site.place.isClass && isViewModel(site.place)) users += site.place }
-        users.isNotEmpty()
+        // The first is enough, as some classes are named in hundreds of files.
+        channelFlow { code.sitesOfClass(type) { site -> if (site.place.isClass && isViewModel(site.place)) send(site.place) } }.firstOrNull() != null
     }
 
     private suspend fun takesAllStateFrom(viewModel: Place, place: Place): Boolean {

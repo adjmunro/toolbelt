@@ -10,6 +10,7 @@ import nz.adjmunro.toolbelt.canvas.MapColors
 import nz.adjmunro.toolbelt.verticalmap.MapBox
 import nz.adjmunro.toolbelt.verticalmap.MapNote
 import nz.adjmunro.toolbelt.verticalmap.MapSpot
+import nz.adjmunro.toolbelt.verticalmap.Part
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.event.ActionEvent
@@ -306,6 +307,24 @@ class VerticalCanvasTest : BasePlatformTestCase() {
         assertTrue("$start is in sight", start.x >= 0 && start.right <= 420 && start.y >= 0 && start.bottom <= 260)
         canvas.fit()
         assertTrue(canvas.drawing.items.map { canvas.view.toScreen(it.box) }.all { it.x >= 0 && it.right <= 420 && it.y >= 0 && it.bottom <= 260 })
+    }
+
+    fun `test what a click opens is where the click was`() {
+        val map = madeUpMap("end* Dao\n" + (1..40).joinToString("\n") { "ui Screen$it : show\nScreen$it.show > Dao" } + "\nmiddle Hub\nHub > Dao")
+        val folds = Folds.of(map)
+        fun picture(folds: Folds) = picture(map, folds, AboutCode(), UIUtil.getLabelFont())
+        for (isFitted in listOf(true, false)) {
+            canvas = VerticalCanvas().apply { size = Dimension(900, 300); show(picture(folds)) }
+            if (!isFitted) canvas.zoom(1.5, Point(100, 100))
+            val group = Folds.groupOf(Part.UI)
+            val before = canvas.view.toScreen(item(keyOf(group)).box)
+            val scale = canvas.view.scale
+            canvas.showOpened(picture(folds.open(group)), group)
+            assertEquals("not shrunk until nobody can read it", scale, canvas.view.scale)
+            val screens = canvas.drawing.boxes.filter { it.part == Part.UI }.map { canvas.view.toScreen(it.bounds) }
+            assertEquals(40, screens.size)
+            assertTrue("one of them is at $before", screens.any { kotlin.math.abs(it.x - before.x) < 1 && kotlin.math.abs(it.y - before.y) < 1 })
+        }
     }
 
     fun `test the headings stay in sight`() {

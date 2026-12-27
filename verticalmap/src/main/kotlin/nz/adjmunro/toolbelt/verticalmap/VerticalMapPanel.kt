@@ -217,12 +217,14 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     }
 
     /** Lays out [shown] and puts it on screen. One that [isNew] on screen brings its own zoom and selection. */
-    private fun paint(shown: Entry, isNew: Boolean) {
+    private fun paint(shown: Entry, isNew: Boolean) = paint(shown) { show(shown, it, isNew) }
+
+    private fun paint(shown: Entry, show: (MapPicture) -> Unit) {
         painting?.cancel()
         val font = UIUtil.getLabelFont()
         painting = scope.launch {
             val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.about, font) { ensureActive() } }
-            withContext(Dispatchers.EDT) { if (shown === entry) show(shown, picture, isNew) }
+            withContext(Dispatchers.EDT) { if (shown === entry) show(picture) }
         }
         tell()
     }
@@ -342,23 +344,21 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     private fun change(box: String, open: (Folds) -> Folds) {
         val shown = entry ?: return
         shown.folds = open(shown.folds)
-        // The line that was clicked goes, and its box stays where it is.
-        canvas.drawing.indexOf(keyOf(box))?.let { canvas.select(it) }
-        paint(shown, isNew = false)
+        // The line that was clicked goes.
+        canvas.select(canvas.drawing.indexOf(keyOf(box)))
+        paint(shown) { canvas.showOpened(it, box) }
     }
 
     private fun reveal(spot: MapSpot) {
         val shown = entry ?: return
         shown.folds = shown.folds.openTo(spot)
-        painting?.cancel()
-        val font = UIUtil.getLabelFont()
-        painting = scope.launch {
-            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.about, font) { ensureActive() } }
-            withContext(Dispatchers.EDT) {
-                if (shown !== entry) return@withContext
-                show(shown, picture, isNew = false)
-                picture.itemOf(spot)?.let { canvas.select(it, isScrolling = true) }
-            }
+        val before = canvas.view
+        paint(shown) { picture ->
+            val wasFitted = canvas.isFitted
+            show(shown, picture, isNew = false)
+            // Too small to read, if there is a lot more on it now.
+            if (wasFitted) canvas.keepReadable(before)
+            picture.itemOf(spot)?.let { canvas.select(it, isScrolling = true) }
         }
     }
 
