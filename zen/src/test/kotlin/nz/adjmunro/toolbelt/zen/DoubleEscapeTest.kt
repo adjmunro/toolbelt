@@ -41,8 +41,24 @@ import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
 import com.intellij.openapi.wm.ToolWindowAnchor.LEFT
 import com.intellij.testFramework.TestActionEvent
+import com.intellij.testFramework.TestApplicationManager
 import com.intellij.testFramework.replaceService
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.project.Project
+import com.intellij.openapi.wm.IdeFrame
+import com.intellij.openapi.wm.WindowManager
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.KeyboardShortcut
+import com.intellij.openapi.keymap.KeymapManager
+import com.intellij.openapi.project.DumbAwareAction
+import com.intellij.ui.speedSearch.SpeedSearchSupply
+import com.jediterm.terminal.ui.JediTermWidget
+import com.jediterm.terminal.ui.settings.DefaultSettingsProvider
+import java.beans.PropertyChangeListener
+import javax.swing.JComponent
+import javax.swing.KeyStroke
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
@@ -76,6 +92,7 @@ class DoubleEscapeTest : ZenTestCase() {
     /** Nothing here is on screen, so nothing can have the real focus. */
     private var focusOwner: Component? = null
     private var focusedWindow: Window? = null
+    private lateinit var focusManager: KeyboardFocusManager
 
     /** Whether zen mode should be on by now. */
     private var on = true
@@ -86,10 +103,11 @@ class DoubleEscapeTest : ZenTestCase() {
         editor = myFixture.editor
         focusOwner = editor.contentComponent
         val real = KeyboardFocusManager.getCurrentKeyboardFocusManager()
-        KeyboardFocusManager.setCurrentKeyboardFocusManager(object : DefaultKeyboardFocusManager() {
+        focusManager = object : DefaultKeyboardFocusManager() {
             override fun getFocusOwner(): Component? = this@DoubleEscapeTest.focusOwner
             override fun getFocusedWindow(): Window? = this@DoubleEscapeTest.focusedWindow
-        })
+        }
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(focusManager)
         Disposer.register(testRootDisposable) { KeyboardFocusManager.setCurrentKeyboardFocusManager(real) }
         frame.layeredPane.add(editor.component)
         useFrameAsMainWindow()
@@ -381,6 +399,53 @@ class DoubleEscapeTest : ZenTestCase() {
         assertTheNextPairSwitches()
     }
 
+    /** A "Got It" tooltip takes the key to close, and leaves it unconsumed. */
+    fun `test one that something takes from an editor without consuming it`() = bothWays {
+        var open = true
+        val tooltip = Disposer.newDisposable(testRootDisposable)
+        IdeEventQueue.getInstance().addDispatcher(object : IdeEventQueue.NonLockedEventDispatcher {
+            override fun dispatch(e: AWTEvent): Boolean {
+                if (!open || !isEscapePress(e)) return false
+                open = false
+                return true
+            }
+        }, tooltip)
+
+        escape()
+        assertFalse("Esc still does its job", open)
+        assertOnlyTheNextTwoCount()
+        Disposer.dispose(tooltip)
+    }
+
+    /** The IDE's chain is asked first, and says it has nothing to do. */
+    fun `test one that another action uses in an editor`() {
+        var used = 0
+        val action = object : DumbAwareAction() {
+            override fun actionPerformed(e: AnActionEvent) {
+                used++
+            }
+        }
+        val id = "nz.adjmunro.toolbelt.zen.test"
+        val keymap = KeymapManager.getInstance().activeKeymap
+        ActionManager.getInstance().registerAction(id, action)
+        keymap.addShortcut(id, KeyboardShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), null))
+        try {
+            bothWays {
+                repeat(3) { assertTrue(escape().isConsumed) }
+                assertStays()
+            }
+            assertEquals("or this tests nothing", 6, used)
+        } finally {
+            keymap.removeAllActionShortcuts(id)
+            ActionManager.getInstance().unregisterAction(id)
+        }
+    }
+
+    fun `test twice in a file that can't be changed`() {
+        (editor as EditorEx).isViewer = true
+        bothWays { assertTheNextPairSwitches() }
+    }
+
     fun `test one that closes what had the focus, such as a diff`() {
         val diff = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.DIFF)
         try {
@@ -503,6 +568,104 @@ class DoubleEscapeTest : ZenTestCase() {
         frame.layeredPane.add(editor.component)
         pause()
         assertTheNextPairSwitches()
+    }
+
+    /** Outside the editor area the IDE takes every Esc to put the focus back in it, editor or not. */
+    fun `test with no file open it can be left though the IDE consumes the key`() {
+        closeTheFile()
+        val inside = JPanel()
+        frame.layeredPane.add(inside)
+        consumeAsTheIdeDoes()
+
+        focusOwner = inside
+        doubleEscape()
+        assertSwitches()
+        doubleEscape()
+        assertStays("but not turned on")
+
+        // Nothing focused, so the key is the window's own.
+        turnOff()
+        enter()
+        on = true
+        focusOwner = null
+        focusedWindow = frame
+        doubleEscape()
+        assertSwitches()
+    }
+
+    fun `test with no file open it can be left from a tool window, but not turned on`() {
+        closeTheFile()
+        val inside = JPanel()
+        val focus = focusInProject(inside)
+
+        focus()
+        doubleEscape()
+        assertSwitches()
+        focus()
+        doubleEscape()
+        assertStays()
+    }
+
+    fun `test with no file open it can be left from an editor in a tool window`() {
+        val message = EditorFactory.getInstance().createEditor(EditorFactory.getInstance().createDocument("text"), project)
+        try {
+            closeTheFile()
+            // The stand-in finds an editor only through the open files, so the IDE's chain would never be asked.
+            TestApplicationManager.getInstance()
+                .setDataProvider({ if (CommonDataKeys.EDITOR.`is`(it)) message else null }, testRootDisposable)
+            focusInProject(message.component, message.contentComponent)()
+            doubleEscape()
+            assertSwitches()
+        } finally {
+            EditorFactory.getInstance().releaseEditor(message)
+        }
+    }
+
+    fun `test with no file open, one that closes a tool window's speed search doesn't count`() {
+        closeTheFile()
+        var searching = false
+        val inside = JPanel()
+        val search = object : SpeedSearchSupply() {
+            override fun isPopupActive() = searching
+            override fun matchingFragments(text: String) = null
+            override fun refreshSelection() = Unit
+            override fun addChangeListener(listener: PropertyChangeListener) = Unit
+            override fun removeChangeListener(listener: PropertyChangeListener) = Unit
+            override fun findAndSelectElement(searchQuery: String) = Unit
+        }
+        search.installSupplyTo(inside, false)
+        focusInProject(inside)()
+        // As the search's own key listener does.
+        focusManager.addKeyEventPostProcessor {
+            if (isEscapePress(it)) searching = false
+            false
+        }
+
+        searching = true
+        escape()
+        assertFalse(searching)
+        assertOnlyTheNextTwoCount()
+    }
+
+    fun `test with no file open, a terminal in a tool window still keeps its Esc`() {
+        closeTheFile()
+        val console = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.CONSOLE)
+        val terminal = JediTermWidget(DefaultSettingsProvider())
+        try {
+            for ((id, component, focus) in listOf(
+                Triple("Terminal", JPanel(), null),
+                Triple("Run", console.component, console.contentComponent),
+                Triple("Services", terminal, terminal.terminalPanel),
+            )) {
+                focusInTool(id, component, focus ?: component)()
+                pause()
+                repeat(3) { escape() }
+                assertStays(id)
+            }
+        } finally {
+            terminal.close()
+            EditorFactory.getInstance().releaseEditor(console)
+        }
     }
 
     fun `test with nothing focused it can be left, but not turned on`() {
@@ -662,6 +825,47 @@ class DoubleEscapeTest : ZenTestCase() {
         assertSwitches()
     }
 
+    /** Everywhere else here says itself which window that is. */
+    fun `test the main window is the one the window manager has for the project`() {
+        turnOff()
+        // A new one, which asks the IDE.
+        killAndRestart()
+        ApplicationManager.getApplication()
+            .replaceService(WindowManager::class.java, windowManagerWith(frame), testRootDisposable)
+
+        bothWays { assertTheNextPairSwitches() }
+    }
+
+    /** The IDE's own for a test, except that it knows [main] as this project's window. */
+    private fun windowManagerWith(main: JFrame): WindowManager {
+        val real = WindowManager.getInstance()
+        return object : WindowManager() {
+            override fun getFrame(project: Project?) = if (project === this@DoubleEscapeTest.project) main else null
+            override fun isAlphaModeSupported() = real.isAlphaModeSupported
+            override fun setAlphaModeRatio(window: Window, ratio: Float) = real.setAlphaModeRatio(window, ratio)
+            override fun isAlphaModeEnabled(window: Window) = real.isAlphaModeEnabled(window)
+            override fun setAlphaModeEnabled(window: Window, state: Boolean) = real.setAlphaModeEnabled(window, state)
+            override fun doNotSuggestAsParent(window: Window) = real.doNotSuggestAsParent(window)
+            override fun suggestParentWindow(project: Project?) = real.suggestParentWindow(project)
+            override fun getStatusBar(project: Project) = real.getStatusBar(project)
+            override fun getIdeFrame(project: Project?) = real.getIdeFrame(project)
+            override fun isInsideScreenBounds(x: Int, y: Int, width: Int) = real.isInsideScreenBounds(x, y, width)
+            override fun getAllProjectFrames() = real.allProjectFrames
+            override fun findVisibleFrame() = real.findVisibleFrame()
+            override fun isFullScreenSupportedInCurrentOS() = real.isFullScreenSupportedInCurrentOS
+            override fun requestUserAttention(frame: IdeFrame, critical: Boolean) = real.requestUserAttention(frame, critical)
+            override fun getFocusedComponent(window: Window) = real.getFocusedComponent(window)
+            override fun getFocusedComponent(project: Project?) = real.getFocusedComponent(project)
+            override fun getMostRecentFocusedWindow() = real.mostRecentFocusedWindow
+        }
+    }
+
+    fun `test switching it off just after a pair stops the switch`() {
+        doubleEscape()
+        settings.change { it.copy(doubleEscape = false) }
+        assertStays()
+    }
+
     fun `test it can be switched off`() {
         settings.change { it.copy(doubleEscape = false) }
         doubleEscape()
@@ -710,6 +914,36 @@ class DoubleEscapeTest : ZenTestCase() {
         ToolbeltSettings.getInstance().setEnabled(ZenFeature.id, false)
         assertEquals("feature off", 0, hiddenByEsc())
     }
+
+    private fun closeTheFile() = FileEditorManager.getInstance(project).closeFile(myFixture.file.virtualFile)
+
+    private fun focusInProject(component: JComponent, focus: Component = component) = focusInTool("Project", component, focus)
+
+    /**
+     * A tool window holding [component], in which the IDE consumes Esc as it really does. The result puts the focus on
+     * [focus].
+     */
+    private fun focusInTool(id: String, component: JComponent, focus: Component): () -> Unit {
+        val toolWindow = toolWindow(id, LEFT, visible = false)
+        toolWindow.component.add(component)
+        consumeAsTheIdeDoes()
+        return {
+            // With the focus, or zen mode hides it again.
+            toolWindow.activate(null)
+            settle()
+            assertSame("or this tests nothing", frame, SwingUtilities.getWindowAncestor(focus))
+            focusOwner = focus
+        }
+    }
+
+    /** As the IDE's own post processor, which puts the focus in the editor, and takes the key even with none. */
+    private fun consumeAsTheIdeDoes() = focusManager.addKeyEventPostProcessor {
+        if (isEscapePress(it)) it.consume()
+        false
+    }
+
+    private fun isEscapePress(e: AWTEvent) =
+        e is KeyEvent && e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_ESCAPE
 
     /**
      * A tool window in which something consumes Esc and then does [onEscape]. The result puts the focus there, which

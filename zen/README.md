@@ -13,6 +13,7 @@ Zen mode hides the docked tool windows, their buttons, the toolbar, the navigati
 - **Esc twice** turns zen mode on. Twice again turns it off, and everything comes back.
 - Each Esc still does its normal job, and both must have nothing to do. One that closes something, such as a popup or the search bar, doesn't count. Nor does one that takes the focus from a tool window back to your code.
 - It counts in a project's main window, outside tool windows and terminals. Turning it on also needs an open file.
+- With no file open it counts in a tool window too, so you can always get out, though never in a terminal.
 - A tool window that takes the focus shows, because you asked for it. One that opens in the background, such as Run, stays hidden until you leave.
 - Palettes and floating tool windows stay where they are.
 
@@ -44,7 +45,9 @@ Files are read and written off the EDT, except when the plugin is being removed.
 
 ## Limits
 
-- In the terminal, Esc belongs to the program running there. Click into the editor first, or use the menu.
+- In a terminal or console, Esc belongs to the program running there. Click into the editor first, or use the menu, which is the way out when a terminal is all that is open.
+- A balloon that closes on any key and then passes the key on still counts.
+- The Emacs keymap uses Esc as a prefix, so double Esc doesn't work there.
 - Updating or removing Toolbelt ends zen mode. A project that was closed in zen mode may then open with its tool windows hidden. Their buttons bring them back.
 
 [Back to Toolbelt](../README.md)

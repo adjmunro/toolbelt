@@ -14,6 +14,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.project.ProjectManager
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.openapi.wm.WindowManager
+import com.intellij.ui.speedSearch.SpeedSearchSupply
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.Dialog
@@ -21,6 +22,7 @@ import java.awt.KeyboardFocusManager
 import java.awt.Window
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import javax.swing.JComponent
 import javax.swing.MenuSelectionManager
 import javax.swing.SwingUtilities
 
@@ -32,6 +34,9 @@ import javax.swing.SwingUtilities
  *
  * In a terminal Esc belongs to the program that runs there. So it never counts, and pressing it twice in vim does
  * nothing here.
+ *
+ * With a file open it doesn't count in a tool window either. Without one there is no code to go back to, so there it
+ * can leave, or you could be stuck.
  */
 internal class ZenKeys(private val zen: ZenMode) {
     /** An Esc that may count, as things were before the IDE dealt with it. */
@@ -40,6 +45,8 @@ internal class ZenKeys(private val zen: ZenMode) {
         val isInEditor: Boolean,
         /** Whether it was pressed in a main window that zen mode would leave an open file in. */
         val canTurnOn: Boolean,
+        /** Whether it was pressed in a main window with no file open, where it can only be for leaving. */
+        val isStranded: Boolean,
     )
 
     /** The first Esc, or null if there hasn't been one that counts. */
@@ -70,7 +77,7 @@ internal class ZenKeys(private val zen: ZenMode) {
                 last = e.`when`
                 if (e.id == KeyEvent.KEY_PRESSED) {
                     current = if (down || !zen.listensForEscape) null else press()
-                    EscapeWithNothingToDo.happened = false
+                    EscapeWithNothingToDo.forget()
                 }
                 down = e.id == KeyEvent.KEY_PRESSED
             }
@@ -84,8 +91,7 @@ internal class ZenKeys(private val zen: ZenMode) {
         this.first = null
         current = null
         if (press == null || e.modifiersEx != 0 || !zen.listensForEscape) return
-        // Something had a use for it. Hiding a light bulb consumes it too, which is no job.
-        if (e.isConsumed && !(press.isInEditor && EscapeWithNothingToDo.happened)) return
+        if (!hadNothingToDo(press, e)) return
         val leaving = zen.isWanted
         // Leaving has to work with no file open and nothing focused, or you could be stuck.
         if (!leaving && !press.canTurnOn) return
@@ -95,6 +101,15 @@ internal class ZenKeys(private val zen: ZenMode) {
         } else {
             this.first = press
         }
+    }
+
+    /** Whether nothing had a use for it, as far as can be told once the IDE has dealt with it. */
+    private fun hadNothingToDo(press: Press, e: KeyEvent): Boolean {
+        // Outside the editor area the IDE consumes every Esc to put the focus back in it, even with no editor to go to.
+        val untaken = press.isStranded || !e.isConsumed
+        // Not consumed is too weak a sign in an editor: some things take the key and leave it like that. Such a key
+        // never gets to the IDE's chain. Hiding a light bulb consumes it, which is no job.
+        return if (press.isInEditor) EscapeWithNothingToDo.happened || EscapeWithNothingToDo.found && untaken else untaken
     }
 
     /** Null if something else gets it: a popup, a dialog or another window, a tool window or a terminal. */
@@ -107,16 +122,34 @@ internal class ZenKeys(private val zen: ZenMode) {
         val project = window?.let { ProjectManager.getInstance().openProjects.firstOrNull { mainWindow(it) === window } }
         // A dialog, a palette, a diff or anything else with a window of its own.
         if (project == null && (focus != null || window != null)) return null
-        if (focus == null || project == null) return Press(null, isInEditor = false, canTurnOn = false)
-        val manager = ToolWindowManager.getInstance(project)
-        for (id in manager.toolWindowIdSet) {
-            val toolWindow = manager.getToolWindow(id) ?: continue
-            if (toolWindow.isVisible && SwingUtilities.isDescendingFrom(focus, toolWindow.component)) return null
-        }
+        if (project == null) return Press(null, isInEditor = false, canTurnOn = false, isStranded = false)
+        if (focus == null) return Press(null, isInEditor = false, canTurnOn = false, isStranded = !showsAFile(project, window))
         val editor = EditorFactory.getInstance().allEditors.firstOrNull { it.contentComponent === focus }
         // A terminal can also sit in an editor tab.
         if (editor?.editorKind == EditorKind.CONSOLE) return null
-        return Press(focus, editor != null, showsAFile(project, window))
+        val showsAFile = showsAFile(project, window)
+        val toolWindow = toolWindowWith(project, focus)
+        if (showsAFile) {
+            if (toolWindow != null) return null
+        } else {
+            // Being consumed says nothing here, so what takes Esc for a job of its own has to be ruled out now.
+            val searching = (focus as? JComponent)?.let(SpeedSearchSupply::getSupply)?.isPopupActive == true
+            if (searching || toolWindow == TERMINAL || isTerminal(focus)) return null
+        }
+        return Press(focus, editor != null, canTurnOn = showsAFile, isStranded = !showsAFile)
+    }
+
+    /** By name, because the plugin's class loader may not reach the terminal widget's library. */
+    private fun isTerminal(component: Component): Boolean =
+        generateSequence<Class<*>>(component.javaClass) { it.superclass }.any { it.name == TERMINAL_PANEL }
+
+    /** The id of the tool window that [focus] is in, if it is in one. */
+    private fun toolWindowWith(project: Project, focus: Component): String? {
+        val manager = ToolWindowManager.getInstance(project)
+        return manager.toolWindowIdSet.firstOrNull {
+            val toolWindow = manager.getToolWindow(it)
+            toolWindow != null && toolWindow.isVisible && SwingUtilities.isDescendingFrom(focus, toolWindow.component)
+        }
     }
 
     /** Files that are only open in other windows would leave this one empty. */
@@ -129,6 +162,12 @@ internal class ZenKeys(private val zen: ZenMode) {
     private companion object {
         /** Milliseconds between a press and its release, and up to the next press. The IDE allows the same for double ⇧. */
         const val GAP = 300
+
+        /** The id of the Terminal plugin's tool window. */
+        const val TERMINAL = "Terminal"
+
+        /** What the classic terminal draws on, wherever it is. */
+        const val TERMINAL_PANEL = "com.jediterm.terminal.ui.TerminalPanel"
     }
 }
 
@@ -138,6 +177,8 @@ internal class ZenKeys(private val zen: ZenMode) {
  * The IDE has a chain of handlers for Esc: suggestions, templates, hints, highlights, debugger choices and more. This is
  * the first link, so it can ask the rest whether any of them has something to close, before one of them does. Asking later
  * isn't enough, because some close their thing and then pass the key on as if they hadn't.
+ *
+ * With nothing to do, the IDE only asks the chain and doesn't run it.
  */
 internal class EscapeWithNothingToDo(private val next: EditorActionHandler) : EditorActionHandler() {
     override fun doExecute(editor: Editor, caret: Caret?, dataContext: DataContext?) {
@@ -151,10 +192,19 @@ internal class EscapeWithNothingToDo(private val next: EditorActionHandler) : Ed
     }
 
     override fun isEnabledForCaret(editor: Editor, caret: Caret, dataContext: DataContext?): Boolean =
-        next.isEnabled(editor, caret, dataContext)
+        next.isEnabled(editor, caret, dataContext).also { found = !it }
 
     companion object {
-        /** About the latest Esc. EDT only. */
+        /** Whether the chain ran for the latest Esc and had nothing to do. EDT only. */
         var happened = false
+
+        /** Whether it was asked and had nothing to do. The IDE asks off the EDT. */
+        @Volatile
+        var found = false
+
+        fun forget() {
+            happened = false
+            found = false
+        }
     }
 }
