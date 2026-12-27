@@ -659,6 +659,36 @@ class ClassesTest : VerticalMapTestCase() {
     fun `test a class that keeps a shared ViewModel cuts off no path to it`() =
         check("$sharedBooks\n        class Container(dao: BookDao, scope: CoroutineScope) { val books = SharedBooks(dao, scope) }", sharedMap("middle"))
 
+    // A function that makes it is all that is left to tell, and a shared ViewModel can have one too. So the column is wrong.
+    private val refreshed = """
+        $users
+        suspend fun refreshUser(api: UserApi) = UserRepository(api).refresh()
+        class SettingsViewModel(private val api: UserApi) : ViewModel() { suspend fun reload() { refreshUser(api) } }
+        class SettingsFragment(private val viewModel: SettingsViewModel) : Fragment() { suspend fun show() { viewModel.reload() } }
+    """
+
+    private val refreshedMap = """
+        boxes
+        ui      app.SettingsFragment : show
+        vm      app.SettingsViewModel : reload
+        vm      app.UserRepository : refresh
+        middle  app.refreshUser
+        end     app.UserApi : me
+
+        arrows
+        app.SettingsFragment -> app.SettingsViewModel
+        app.SettingsViewModel -> app.refreshUser
+        app.UserRepository -> app.UserApi
+        app.refreshUser -> app.UserRepository
+    """
+
+    fun `test a path through a repository that looks like a shared ViewModel, down`() = check(
+        refreshed.replace("<caret>", "").replace("suspend fun show()", "suspend fun <caret>show()"),
+        "        start: app.SettingsFragment.show\n$refreshedMap",
+    )
+
+    fun `test a path through a repository that looks like a shared ViewModel, up`() = check(refreshed, "        start: app.UserApi.me\n$refreshedMap")
+
     fun `test a repository with state, used by its interface, is no ViewModel`() = check(
         """
         // file: app/Users.kt
