@@ -277,7 +277,12 @@ internal class Walk(
     private suspend fun above(step: Step): Links = above[step] ?: findAbove(step).also { above[step] = it }
 
     /** Whether the code of [from] uses [to]. */
-    suspend fun isCalledBy(to: Step, from: Step): Boolean = below(from).to.any { it.step.place == to.place && it.step.member == to.member }
+    suspend fun isCalledBy(to: Step, from: Step): Boolean {
+        fun leadsThere(links: Links) = links.to.any { it.step.place == to.place && it.step.member == to.member }
+        below[from]?.let { return leadsThere(it) }
+        // To look for one name in a screen takes far less time than to read all that it does.
+        return code.uses(from, code.wordsFor(to, from)).any { it is OwnUse } && leadsThere(below(from))
+    }
 
     private suspend fun findBelow(step: Step): Links {
         // Rule 4: the first network or storage class is the end.

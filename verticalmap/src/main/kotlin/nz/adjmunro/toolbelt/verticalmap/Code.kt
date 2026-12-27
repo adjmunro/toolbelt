@@ -327,12 +327,15 @@ internal class Code(
     private fun KtFile.mentionsNetworkOrStorage(): Boolean = mentions(libraries.flatMap { it.packages })
 
     /** By its text, as nobody has to import what they write out in full. */
-    private fun KtFile.mentions(packages: List<String>): Boolean = viewProvider.contents.let { text -> packages.any { text.contains("$it.") } }
+    private fun KtFile.mentions(packages: List<String>): Boolean = viewProvider.contents.toString().let { text -> packages.any { "$it." in text } }
 
     /** Whether a file with code of the class names one of [packages]. If not, no call in it can be to those. */
     suspend fun mentions(place: Place, packages: List<String>): Boolean = remember("mentions", place to packages) {
-        val files = listOf(place) + parents(place)
-        read { files.any { it.code.element?.containingKtFile?.mentions(packages) == true } }
+        (listOf(place) + parents(place)).mapNotNull { it.code.virtualFile }.distinct().any { fileMentions(it, packages) }
+    }
+
+    private suspend fun fileMentions(file: VirtualFile, packages: List<String>): Boolean = remember("fileMentions", file to packages) {
+        read { ktFile(file)?.mentions(packages) == true }
     }
 
     /** The function of a worker that the library runs. */
@@ -552,6 +555,19 @@ internal class Code(
         sites(words, file, usage, near, found)
     }
 
+    /** What the code of [from] would call [to]. Null if that can be behind any name, as an `invoke` is. */
+    suspend fun wordsFor(to: Step, from: Step): Set<String>? {
+        val name = to.member.name
+        if (name == "invoke") return null
+        // Whoever makes the source of the pages only names its class.
+        val words = if (name == null || handled(to.place)?.member == to.member) namesOf(to.place) + setOfNotNull(name) else setOf(name)
+        return words + read { from.member.code.element?.containingKtFile?.aliasesOf(words).orEmpty() }
+    }
+
+    /** `loadBooks` in `import com.example.load as loadBooks`. */
+    private fun KtFile.aliasesOf(words: Set<String>): List<String> =
+        importDirectives.filter { it.importedFqName?.shortName()?.asString() in words }.mapNotNull { it.aliasName }
+
     /** How something can be used, as far as that shows without types. Those take far longer. */
     private enum class Usage { CALL, PROPERTY, ANY }
 
@@ -644,9 +660,7 @@ internal class Code(
 
     private fun sitesIn(file: VirtualFile, words: Set<String>, usage: Usage): List<Site> {
         val psi = ktFile(file) ?: return emptyList()
-        // `import com.example.load as loadBooks`
-        val aliases = psi.importDirectives.filter { it.importedFqName?.shortName()?.asString() in words }.mapNotNull { it.aliasName }
-        val names = words + aliases
+        val names = words + psi.aliasesOf(words)
         val found = LinkedHashSet<KtDeclaration>()
         for (name in names) {
             val variables = LocalVariables(name)

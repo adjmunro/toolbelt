@@ -138,7 +138,7 @@ private class MapMaker(private val code: Code, private val walk: Walk, private v
             MapBox(
                 name = name,
                 part = part,
-                isNetwork = box.any { walk.reach(it) == Reach.NETWORK },
+                isNetwork = part == Part.END && box.any { walk.reach(it) == Reach.NETWORK },
                 isAskedByViewModels = hasMany && part == Part.MIDDLE && box.any { walk.isAskedByViewModels(it) },
                 interfaces = (interfaces.intersect(byDi).ifEmpty { byDi }.ifEmpty { interfaces } - name).sorted(),
                 functions = steps.filter { it.place.isClass && !it.member.isInit }.groupBy({ it.member.name!! }, { it.member.code })

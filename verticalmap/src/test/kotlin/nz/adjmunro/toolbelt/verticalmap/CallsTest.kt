@@ -155,6 +155,63 @@ class CallsTest : VerticalMapTestCase() {
         """,
     )
 
+    /** Like the one before, but what the screens call doesn't go by its own name. */
+    fun `test the same through Paging, a use case and an import with another name`() = checkCalls(
+        """
+        // file: app/Data.kt
+        import androidx.paging.*
+
+        interface BookApi { @GET("books") suspend fun fetch(): Int }
+        @Entity data class BookEntity(val title: String)
+        @Dao interface BookDao {
+            @Query("SELECT * FROM BookEntity") fun <caret>getAll(): Flow<List<BookEntity>>
+            @Insert suspend fun insert(books: List<BookEntity>)
+        }
+        class BookSync(private val api: BookApi, private val dao: BookDao) { suspend fun sync() { api.fetch(); dao.insert(emptyList()) } }
+        class BookMediator(dao: BookDao, private val sync: BookSync) : RemoteMediator<Int, BookEntity>() {
+            val books = dao.getAll()
+            override suspend fun load(key: Int?): Boolean { sync.sync(); return true }
+        }
+        class SyncBooks(dao: BookDao, private val sync: BookSync) {
+            val books = dao.getAll()
+            suspend operator fun invoke() { sync.sync() }
+        }
+        object Loader {
+            fun books(dao: BookDao) = dao.getAll()
+            suspend fun load(sync: BookSync) { sync.sync() }
+        }
+        // file: app/Ui.kt
+        import androidx.paging.*
+        import app.Loader.load as loadBooks
+
+        class PagesFragment(private val dao: BookDao, private val sync: BookSync, private val mediator: BookMediator) : Fragment() {
+            fun show() { println(mediator.books); Pager(BookMediator(dao, sync)) { TODO() } }
+        }
+        class SyncFragment(private val syncBooks: SyncBooks) : Fragment() {
+            suspend fun show() { println(syncBooks.books); syncBooks() }
+        }
+        class LoadFragment(private val dao: BookDao, private val sync: BookSync) : Fragment() {
+            suspend fun show() { println(Loader.books(dao)); loadBooks(sync) }
+        }
+        """,
+        """
+        BookMediator.books > BookDao.getAll
+        BookMediator.load > BookSync.sync
+        BookSync.sync > BookApi.fetch
+        BookSync.sync > BookDao.insert
+        LoadFragment.show > Loader.books
+        LoadFragment.show > Loader.load
+        Loader.books > BookDao.getAll
+        Loader.load > BookSync.sync
+        PagesFragment.show > BookMediator.books
+        PagesFragment.show > BookMediator.load
+        SyncBooks.books > BookDao.getAll
+        SyncBooks.invoke > BookSync.sync
+        SyncFragment.show > SyncBooks.books
+        SyncFragment.show > SyncBooks.invoke
+        """,
+    )
+
     fun `test it knows which data class is made from which`() {
         val map = draw(
             """
