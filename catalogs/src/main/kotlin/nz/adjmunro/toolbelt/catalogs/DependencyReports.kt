@@ -148,21 +148,30 @@ internal class DependencyReports(private val project: Project) {
         runs[id]?.modules?.add(module)
     }
 
-    /** Not to be called on the EDT. */
-    fun runEnded(id: ExternalSystemTaskId, buildPath: String) {
+    /** [startedIn] is the folder of any module, not always the one at the top. Not to be called on the EDT. */
+    fun runEnded(id: ExternalSystemTaskId, startedIn: String) {
         val run = runs[id] ?: return
         try {
             if (run.modules.isNotEmpty()) {
                 val look = Look(run.startedAt, System.currentTimeMillis())
-                ReadAction.nonBlocking<List<String>> {
-                    gradleBuilds(project).filter { FileUtil.pathsEqual(it.main.path, buildPath) || it.main.canonicalPath == buildPath }
-                        .flatMap { it.modules }.filter { it.identityPath in run.modules }.map { it.directory.path }
-                }.executeSynchronously().forEach { looks[it] = look }
+                ReadAction.nonBlocking<List<String>> { foldersOf(run.modules, startedIn) }.executeSynchronously().forEach { looks[it] = look }
             }
         } finally {
             runs.remove(id)
         }
         refresh()
+    }
+
+    /** The folders of [modules], as Gradle calls them when it starts in the folder [startedIn]. */
+    private fun foldersOf(modules: Set<String>, startedIn: String): List<String> {
+        val builds = gradleBuilds(project)
+        val build = builds.firstOrNull { build ->
+            build.modules.any { FileUtil.pathsEqual(it.directory.path, startedIn) || it.directory.canonicalPath == startedIn }
+        } ?: return emptyList()
+        val found = if (build.isMain) builds.filter { it.main == build.main }.flatMap { it.modules }.filter { it.identityPath in modules }
+        // Started in there, an included build is the whole build.
+        else build.modules.filter { it.path in modules }
+        return found.map { it.directory.path }
     }
 
     /** Highlights the open scripts again if any of them has another report than before. */

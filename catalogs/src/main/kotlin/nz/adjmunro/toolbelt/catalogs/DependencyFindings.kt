@@ -12,6 +12,7 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.util.text.DateFormatUtil
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.plugins.groovy.lang.psi.GroovyFileBase
@@ -168,7 +169,10 @@ private class AddDependenciesFix(private val missing: List<MissingDependency>) :
     override fun applyFix(project: Project, element: PsiElement, updater: ModPsiUpdater) {
         val dependencies = DeclaredDependencies.parse(element.containingFile)
         val block = dependencies.blocks.firstOrNull { it.name.textRange == element.textRange } ?: return
-        val lines = ScriptLines(updater.document, block.body.textRange)
+        // The editor may not have noticed yet that this has been done.
+        val present = dependencies.of(block).mapTo(HashSet()) { it.statement.text }
+        val missing = missing.filter { it.line !in present }.ifEmpty { return }
+        val lines = ScriptLines(updater.document, block.body)
         if (lines.isOneLine) return lines.addToOnlyLine(missing.map { it.line })
 
         val declared = dependencies.of(block).filter { it.isDirectlyInBlock }
@@ -194,9 +198,8 @@ private fun rangeToRemove(document: Document, statement: TextRange): TextRange {
     val line = document.getLineNumber(statement.endOffset)
     val start = document.getLineStartOffset(document.getLineNumber(statement.startOffset))
     val before = text.subSequence(start, statement.startOffset)
-    val after = restOfLine(document, statement.endOffset)
     // A comment behind it is about it.
-    if (before.isBlank() && (after.isEmpty() || after.startsWith("//") || after.startsWith("/*") && after.indexOf("*/") == after.length - 2)) {
+    if (before.isBlank() && isLastOnLine(document, statement.endOffset)) {
         return if (line + 1 < document.lineCount) TextRange(start, document.getLineStartOffset(line + 1))
         else TextRange((start - 1).coerceAtLeast(0), document.textLength)
     }
@@ -207,34 +210,37 @@ private fun rangeToRemove(document: Document, statement: TextRange): TextRange {
     return TextRange(start + semicolon.length - 1, statement.endOffset)
 }
 
-/** What comes after a statement on its line, without the semicolon that ends it. */
-private fun restOfLine(document: Document, statementEnd: Int): CharSequence =
-    document.immutableCharSequence.subSequence(statementEnd, document.getLineEndOffset(document.getLineNumber(statementEnd)))
-        .trim().removePrefix(";").trim()
+/** Whether a statement that ends at [end] has nothing behind it on its line but a semicolon and comments that end there. */
+private fun isLastOnLine(document: Document, end: Int): Boolean =
+    ONLY_COMMENTS.matches(document.immutableCharSequence.subSequence(end, document.getLineEndOffset(document.getLineNumber(end))))
 
-/** Adds lines to a [block], which includes its brackets, and leaves the others as they are. */
-private class ScriptLines(private val document: Document, private val block: TextRange) {
+private const val BLOCK_COMMENT = """/\*(?:(?!\*/).)*\*/"""
+private val ONLY_COMMENTS = Regex("""\s*;?\s*($BLOCK_COMMENT\s*)*(//.*)?""")
+private val COMMENTS_BEHIND = Regex("""([ \t]*$BLOCK_COMMENT)*""")
+
+/** Adds lines to a block, whose [body] includes its brackets, and leaves the others as they are. */
+private class ScriptLines(private val document: Document, private val body: PsiElement) {
+    private val block = body.textRange
     private val text get() = document.immutableCharSequence
     private val firstLine = document.getLineNumber(block.startOffset)
     val isOneLine: Boolean = firstLine == document.getLineNumber(block.endOffset)
 
     /** Right after the last thing in the block, or after its opening bracket. */
     private val end = (block.startOffset until block.endOffset - 1).last { !text[it].isWhitespace() } + 1
-    private val isEmpty = end == block.startOffset + 1
 
     fun addToOnlyLine(statements: List<String>) {
-        val all = statements.joinToString("; ")
-        document.insertString(end, if (!isEmpty) "; $all" else if (text[end] == ' ') " $all" else " $all ")
+        val last = PsiTreeUtil.prevCodeLeaf(PsiTreeUtil.lastChild(body))
+        val isSeparate = last == null || last.text == ";" || last.textRange.startOffset == block.startOffset
+        document.insertString(end, (if (isSeparate) " " else "; ") + statements.joinToString("; ") + if (text[end].isWhitespace()) "" else " ")
     }
 
     /** Below [neighbour], or at the end of the block. Call it from the bottom up. */
     fun add(statements: List<String>, neighbour: TextRange?) {
         val at = when {
             neighbour == null -> end
-            restOfLine(document, neighbour.endOffset).let { it.isEmpty() || it.startsWith("//") } ->
-                document.getLineEndOffset(document.getLineNumber(neighbour.endOffset))
-            // A bracket, another statement or a comment that goes on.
-            else -> neighbour.endOffset
+            isLastOnLine(document, neighbour.endOffset) -> document.getLineEndOffset(document.getLineNumber(neighbour.endOffset))
+            // Before a bracket, another statement or a comment that goes on, but after a comment about the neighbour.
+            else -> neighbour.endOffset + (COMMENTS_BEHIND.matchAt(text, neighbour.endOffset)?.value?.length ?: 0)
         }
         val indent = indentOf(neighbour?.startOffset ?: end)
         document.insertString(at, statements.joinToString("") { "\n$indent$it" })

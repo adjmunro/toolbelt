@@ -115,14 +115,20 @@ internal class DeclaredDependencies private constructor(val blocks: List<Depende
 
         /** Null if the block isn't about this module's own code, as in `buildscript { }` and `subprojects { }`. */
         private fun sourceSetOf(call: Call): String? {
-            val around = blocksAround(call.expression).filter { it.name !in TRANSPARENT }.toList()
+            val blocks = blocksAround(call.expression).toList()
+            // project(":a").afterEvaluate { dependencies { } } is about the other project.
+            if (blocks.any { !isOwn(it.receiver) }) return null
+            val around = blocks.filter { it.name !in TRANSPARENT }
             val names = around.map { it.name }
             val receiver = call.receiver
-            if (receiver != null && receiver.text !in OWN_PROJECT) {
-                // commonMain.dependencies { }, sourceSets.commonMain.dependencies { }, but not project(":a").dependencies { }
-                val isSourceSet = names.any { it in SOURCE_SET_LISTS } || SOURCE_SET_LISTS.any { "$it." in receiver.text }
-                if (!isSourceSet || names.any { it !in SOURCE_SET_PARENTS }) return null
-                return callOf(receiver)?.let(::nameOf) ?: receiver.text.substringAfterLast('.')
+            if (receiver != null && receiver.text != "this") {
+                if (names.any { it !in SOURCE_SET_PARENTS }) return null
+                if (receiver.text == "project") return ""
+                // commonMain.dependencies { }, sourceSets.commonMain.dependencies { }, sourceSets.named("commonMain").dependencies { }
+                val named = callOf(receiver)
+                val path = if (named != null) named.receiver?.let(::segments).orEmpty() else segments(receiver).dropLast(1)
+                if (path.any { it !in OWN_PATH } || (names + path).none { it in SOURCE_SET_LISTS }) return null
+                return if (named != null) nameOf(named) else segments(receiver).last()
             }
             return when {
                 names.isEmpty() -> ""
@@ -133,13 +139,21 @@ internal class DeclaredDependencies private constructor(val blocks: List<Depende
             }
         }
 
+        /** Whether a block with this in front of it is still about the module of the script. */
+        private fun isOwn(receiver: PsiElement?): Boolean = receiver == null || segments(receiver).all { it in OWN_PATH }
+
+        /** `kotlin` and `sourceSets` for `kotlin.sourceSets`. A call stays as it is written, so it is none of the names we know. */
+        private fun segments(expression: PsiElement): List<String> = expression.text.split('.').map { it.trim() }
+
         /** `commonMain` for `val commonMain by getting { }`, `getByName("commonMain") { }` and `commonMain { }`. */
         private fun nameOf(call: Call): String? = call.label ?: if (call.name in BY_NAME) call.firstString else call.name
 
         private val TRANSPARENT = setOf("afterEvaluate", "withPlugin", "withId")
-        private val OWN_PROJECT = setOf("project", "this")
         private val SOURCE_SET_LISTS = setOf("sourceSets", "suites")
         private val SOURCE_SET_PARENTS = SOURCE_SET_LISTS + setOf("kotlin", "testing")
+
+        /** What can lead to a part of the module itself. */
+        private val OWN_PATH = SOURCE_SET_PARENTS + setOf("project", "this", "plugins", "pluginManager")
         private val BY_NAME = setOf("named", "getByName", "create", "register", "maybeCreate")
 
         private fun dependency(block: DependenciesBlock, element: PsiElement, call: Call): DeclaredDependency? {

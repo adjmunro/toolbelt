@@ -28,6 +28,8 @@ import com.intellij.openapi.externalSystem.ExternalSystemModulePropertyManager
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.ui.TestDialog
 import com.intellij.openapi.ui.TestDialogManager
+import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
@@ -75,7 +77,6 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
 
     override fun tearDown() {
         try {
-            OwnCaches.showAgain()
             settings.loadState(CatalogsSettings.Data())
             ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
         } catch (e: Throwable) {
@@ -101,9 +102,9 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
      * A run in the IDE, as it told us about real ones. [tasks] are those that end, and whether they succeed. [meanwhile] is
      * what happens after its start.
      */
-    private fun gradleRuns(vararg tasks: Pair<String, Boolean>, meanwhile: () -> Unit = {}) {
+    private fun gradleRuns(vararg tasks: Pair<String, Boolean>, folder: String = rootPath, meanwhile: () -> Unit = {}) {
         val id = ExternalSystemTaskId.create(GradleConstants.SYSTEM_ID, ExternalSystemTaskType.EXECUTE_TASK, project)
-        listener.onStart(rootPath, id)
+        listener.onStart(folder, id)
         // The clock and the disk count in thousandths of a second.
         Thread.sleep(5)
         meanwhile()
@@ -111,7 +112,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
             val result = if (succeeds) SuccessResultImpl(true) else FailureResultImpl()
             listener.onStatusChange(ExternalSystemBuildEvent(id, FinishEventImpl(task, null, System.currentTimeMillis(), task, result)))
         }
-        inBackground { listener.onEnd(rootPath, id) }
+        inBackground { listener.onEnd(folder, id) }
         settle()
     }
 
@@ -151,6 +152,8 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
     /** The script after the fix called [name]. */
     private fun fixed(name: String): String {
         fixture.launchAction(fixture.getAllQuickFixes().first { it.text == name })
+        PsiDocumentManager.getInstance(project).commitAllDocuments()
+        assertFalse(fixture.editor.document.text, PsiTreeUtil.hasErrorElements(fixture.file))
         return fixture.editor.document.text
     }
 
@@ -290,6 +293,10 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
             "dependencies {}" to "dependencies { api(\"a:b:1\") }",
             "dependencies { }" to "dependencies { api(\"a:b:1\") }",
             "dependencies { api(\"a:c:1\") }" to "dependencies { api(\"a:c:1\"); api(\"a:b:1\") }",
+            "dependencies { api(\"a:c:1\"); }" to "dependencies { api(\"a:c:1\"); api(\"a:b:1\") }",
+            "dependencies { api(\"a:c:1\"); /* why */ }" to "dependencies { api(\"a:c:1\"); /* why */ api(\"a:b:1\") }",
+            "dependencies { api(\"a:c:1\") /* why */ }" to "dependencies { api(\"a:c:1\") /* why */; api(\"a:b:1\") }",
+            "dependencies { /* none */ }" to "dependencies { /* none */ api(\"a:b:1\") }",
             "dependencies {\n}" to "dependencies {\n    api(\"a:b:1\")\n}",
             "dependencies {\n    // None yet\n\n}" to "dependencies {\n    // None yet\n    api(\"a:b:1\")\n\n}",
         )
@@ -317,6 +324,11 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
                 "dependencies {\n    if (x) {\n        implementation(\"a:d:1\")\n    }\n    NEW\n}",
             "dependencies {\n    implementation(\"a:c:1\") }\n// End" to "dependencies {\n    implementation(\"a:c:1\")\n    NEW }\n// End",
             "dependencies {\n    implementation(\"a:c:1\") /* one\n    two */\n}" to "dependencies {\n    implementation(\"a:c:1\")\n    NEW /* one\n    two */\n}",
+            "dependencies {\n    implementation(\"a:c:1\") /* why */\n    api(\"a:d:1\")\n}" to "dependencies {\n    implementation(\"a:c:1\") /* why */\n    NEW\n    api(\"a:d:1\")\n}",
+            "dependencies {\n    implementation(\"a:c:1\"); /* why */ // and\n}" to "dependencies {\n    implementation(\"a:c:1\"); /* why */ // and\n    NEW\n}",
+            "dependencies {\n    implementation(\"a:c:1\") /* why */ }" to "dependencies {\n    implementation(\"a:c:1\") /* why */\n    NEW }",
+            "dependencies {\n    implementation(\"a:c:1\"); /* x */ api(\"a:d:1\") /* y */\n}" to
+                "dependencies {\n    implementation(\"a:c:1\")\n    NEW; /* x */ api(\"a:d:1\") /* y */\n}",
             "dependencies {\n    implementation(\"a:c:1\"); // one\n}" to "dependencies {\n    implementation(\"a:c:1\"); // one\n    NEW\n}",
             "dependencies { // Keep short\n}" to "dependencies { // Keep short\n    NEW\n}",
             "dependencies { api(\"a:c:1\")\n}" to "dependencies { api(\"a:c:1\")\n    NEW\n}",
@@ -328,6 +340,16 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         }
         script("dependencies {\n    if (x) {\n        implementation 'a:d:1'\n    }\n}", "a:b:1 - implementation", name = "build.gradle")
         assertEquals("dependencies {\n    if (x) {\n        implementation 'a:d:1'\n    }\n    implementation 'a:b:1'\n}", fixed("Declare implementation 'a:b:1'"))
+    }
+
+    fun `test declaring twice adds nothing the second time`() {
+        script("dependencies {\n    api(\"a:c:1\")\n}", "a:b:1 - implementation", "a:d:1 - testImplementation")
+        fixture.doHighlighting()
+        val fixes = fixture.getAllQuickFixes().associateBy { it.text }
+        fixture.launchAction(fixes.getValue("Declare implementation(\"a:b:1\")"))
+        // From the menu as it still was before the editor looked again.
+        repeat(2) { fixture.launchAction(fixes.getValue("Declare all 2")) }
+        assertEquals("dependencies {\n    api(\"a:c:1\")\n    implementation(\"a:b:1\")\n    testImplementation(\"a:d:1\")\n}", fixture.editor.document.text)
     }
 
     fun `test a new line is written as the script writes its others`() {
@@ -426,6 +448,18 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
             project(":tools").dependencies { implementation("a:b:1") }
             rootProject.dependencies { implementation("a:b:1") }
             test.dependencies { implementation("a:b:1") }
+            project(":tools").afterEvaluate { dependencies { implementation("a:b:1") } }
+            project(":tools").plugins.withId("java") { dependencies { implementation("a:b:1") } }
+            tools.afterEvaluate { dependencies { implementation("a:b:1") } }
+            allprojects { afterEvaluate { dependencies { implementation("a:b:1") } } }
+            configure(subprojects) { dependencies { implementation("a:b:1") } }
+            configure(listOf(project(":tools"))) { afterEvaluate { dependencies { implementation("a:b:1") } } }
+            project(":tools").kotlin { sourceSets { commonMain.dependencies { implementation("a:b:1") } } }
+            project(":tools").kotlin { sourceSets { commonMain { dependencies { implementation("a:b:1") } } } }
+            project(":tools").kotlin { dependencies { implementation("a:b:1") } }
+            project(":tools").kotlin.sourceSets.commonMain.dependencies { implementation("a:b:1") }
+            project(":tools").kotlin.sourceSets.named("commonMain").dependencies { implementation("a:b:1") }
+            subprojects { kotlin { sourceSets { commonMain.dependencies { implementation("a:b:1") } } } }
             project(":tools") { dependencies { implementation("a:b:1") } }
             dependencies {
                 constraints { implementation("a:b:1") }
@@ -435,9 +469,43 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
                 listOf("a:b:1").forEach { implementation(it) }
             }
             """,
-            "a:b:1 implementation -", ":tools implementation -", "a:b:1 testImplementation -",
+            "a:b:1 implementation -", ":tools implementation -", "a:b:1 testImplementation -", "a:b:1 commonMainImplementation -",
         )
         assertEmpty(findings())
+    }
+
+    fun `test blocks of another project in a Groovy script are left alone too`() {
+        script(
+            """
+            subprojects { dependencies { implementation 'a:b:1' } }
+            allprojects { afterEvaluate { dependencies { implementation 'a:b:1' } } }
+            configure(subprojects) { dependencies { implementation 'a:b:1' } }
+            project(':tools').afterEvaluate { dependencies { implementation 'a:b:1' } }
+            project(':tools').kotlin { sourceSets { commonMain { dependencies { implementation 'a:b:1' } } } }
+            """,
+            "a:b:1 implementation -", "a:b:1 commonMainImplementation -", name = "build.gradle",
+        )
+        assertEmpty(findings())
+    }
+
+    fun `test the module's own blocks count, whatever is in front of them`() {
+        for (own in listOf(
+            "afterEvaluate { dependencies { LINE } }", "project.afterEvaluate { dependencies { LINE } }", "project.dependencies { LINE }",
+            "plugins.withId(\"java\") { dependencies { LINE } }", "project.pluginManager.withPlugin(\"java\") { dependencies { LINE } }",
+        )) {
+            script(own.replace("LINE", "implementation(\"a:b:1\")"), "a:b:1 implementation -")
+            assertSize(1, findings())
+            startAgain()
+        }
+        for (own in listOf(
+            "kotlin { dependencies { LINE } }", "project.kotlin { sourceSets { commonMain.dependencies { LINE } } }",
+            "sourceSets.commonMain.dependencies { LINE }", "sourceSets.getByName(\"commonMain\").dependencies { LINE }",
+            "kotlin { sourceSets { val commonMain by getting { dependencies { LINE } } } }",
+        )) {
+            script(own.replace("LINE", "implementation(\"a:b:1\")"), "a:b:1 commonMainImplementation -")
+            assertSize(1, findings())
+            startAgain()
+        }
     }
 
     fun `test nothing is added to the block of another project`() {
@@ -709,6 +777,36 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         assertEmpty("after it", findings())
         gradleRuns(":app:filterAdvice" to true)
         assertSize(1, findings())
+    }
+
+    fun `test a run can start in the folder of a module`() {
+        script(unused, unusedAdvice)
+        edit()
+        reportIsOld("app", "build.gradle.kts")
+        gradleRuns(":app:filterAdvice" to true, folder = "$rootPath/app")
+        assertSize(1, findings())
+        gradleRuns(":app:filterAdvice" to true, folder = "$rootPath/app") {
+            edit()
+            Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(System.currentTimeMillis()))
+        }
+        assertEmpty(findings())
+    }
+
+    fun `test a run of an included build on its own`() {
+        save("settings.gradle.kts", "include(\":app\")\nincludeBuild(\"pier\")")
+        write("pier/settings.gradle.kts", "include(\":app\")")
+        write("pier/app/build.gradle.kts", unused)
+        report("pier/app", "build.gradle.kts", json(":app", unusedAdvice))
+        script(unused, unusedAdvice)
+        edit()
+        reportIsOld("app", "build.gradle.kts")
+        open("pier/app/build.gradle.kts")
+        edit()
+        reportIsOld("pier/app", "build.gradle.kts")
+        gradleRuns(":app:filterAdvice" to true, folder = "$rootPath/pier/app")
+        assertSize(1, findings())
+        open("app/build.gradle.kts")
+        assertEmpty("the module with that path in the main build", findings())
     }
 
     fun `test never offers what is there by now`() {
