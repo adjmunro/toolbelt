@@ -44,6 +44,7 @@ internal class Gaps(private val scale: Double = 1.0) {
     val bulge get() = 12 * scale
     val moreBulge get() = 3 * scale
     val inset get() = 22 * scale
+    val nearlyLevel get() = 8 * scale
 }
 
 /**
@@ -152,7 +153,10 @@ private class Columns(private val boxes: List<LayoutBox>, private val links: Lis
     fun place(all: List<LayoutLink>): ColumnLayout {
         order()
         align()
-        repeat(4) { straighten() }
+        repeat(4) {
+            straighten()
+            level()
+        }
         val widths = columns.map { column -> column.maxOf { spot -> spot.box?.let { boxes[it].width } ?: 0.0 } }
         val left = DoubleArray(columns.size)
         var x = gaps.aroundLane
@@ -356,6 +360,16 @@ private class Columns(private val boxes: List<LayoutBox>, private val links: Lis
                 val places = settle(column.doubles { it.wanted }, column.doubles { it.weight }, column.zipWithNext(::distance).toDoubleArray())
                 column.forEachIndexed { index, spot -> spot.y = places[index] }
             }
+        }
+    }
+
+    /** An arrow that is nearly level looks like a mistake. */
+    private fun level() {
+        for (column in columns.drop(1)) for (spot in column) {
+            val nearest = spot.before.minByOrNull { abs(it.y - spot.y) }?.takeIf { abs(it.y - spot.y) < gaps.nearlyLevel } ?: continue
+            val lowest = column.getOrNull(spot.position - 1)?.let { it.y + distance(it, spot) } ?: Double.NEGATIVE_INFINITY
+            val highest = column.getOrNull(spot.position + 1)?.let { it.y - distance(spot, it) } ?: Double.POSITIVE_INFINITY
+            if (nearest.y in lowest..highest) spot.y = nearest.y
         }
     }
 

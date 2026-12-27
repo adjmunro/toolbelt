@@ -44,7 +44,7 @@ internal fun CodePlace.open(project: Project, goThere: Boolean) {
 }
 
 /** What the interfaces of [box] say about [function], or the interfaces themselves if there is none. */
-internal suspend fun interfacesOf(project: Project, box: MapBox, function: String?): List<CodePlace> = committedReadAction(project) {
+internal suspend fun interfacesOf(project: Project, box: MapBox, function: String?): List<CodePlace> = smartReadAction(project) {
     val pointers = box.functions.firstOrNull { it.name == function }?.code ?: box.code
     val members = if (function == null) emptyList() else pointers.mapNotNull { it.element }.flatMap { declaration ->
         analyze(declaration) {

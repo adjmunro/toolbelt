@@ -76,7 +76,10 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         if (isTooSmall(font.size2D)) return
         g.font = font
         g.color = secondary
-        g.drawString(lane.part.heading, (lane.bounds.x + LANE_INSET * scale).toFloat(), (top + 21 * scale).toFloat())
+        // Still in sight if only the left of a wide part isn't.
+        val width = g.getFontMetrics(font).stringWidth(lane.part.heading) + 2 * LANE_INSET * scale
+        val x = view.toMapX(0.0).coerceIn(lane.bounds.x, max(lane.bounds.x, lane.bounds.right - width))
+        g.drawString(lane.part.heading, (x + LANE_INSET * scale).toFloat(), (top + 21 * scale).toFloat())
     }
 
     /** Where the top of a part is out of sight, its heading moves down to where the sight begins. Last of all, as it is above the boxes. */
@@ -215,6 +218,5 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
 
     private companion object {
         const val PADDING_X = 10
-        const val LANE_INSET = 16
     }
 }

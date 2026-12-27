@@ -46,3 +46,7 @@ internal class Start private constructor(private val project: Project, val name:
 
 /** What is in the editors counts, and not what was there before the last keystroke. */
 internal suspend fun <T> committedReadAction(project: Project, action: () -> T): T = constrainedReadAction(ReadConstraint.withDocumentsCommitted(project)) { action() }
+
+/** The same for whatever needs an index or types. */
+internal suspend fun <T> smartReadAction(project: Project, action: () -> T): T =
+    constrainedReadAction(ReadConstraint.withDocumentsCommitted(project), ReadConstraint.inSmartMode(project)) { action() }

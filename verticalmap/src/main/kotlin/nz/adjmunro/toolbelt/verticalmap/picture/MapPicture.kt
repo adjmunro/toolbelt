@@ -12,6 +12,7 @@ import nz.adjmunro.toolbelt.verticalmap.CodeLink
 import nz.adjmunro.toolbelt.verticalmap.CodePointer
 import nz.adjmunro.toolbelt.verticalmap.MapBox
 import nz.adjmunro.toolbelt.verticalmap.MapCall
+import nz.adjmunro.toolbelt.verticalmap.Conversion
 import nz.adjmunro.toolbelt.verticalmap.MapData
 import nz.adjmunro.toolbelt.verticalmap.MapNote
 import nz.adjmunro.toolbelt.verticalmap.MapSpot
@@ -39,6 +40,9 @@ internal sealed interface Aim {
 
     data object Nothing : Aim
 }
+
+/** How far the text of a heading is from the edge of its part. */
+internal const val LANE_INSET = 16
 
 internal enum class ItemKind { BOX, INTERFACE, FUNCTION, OPENED_BY, LABEL, NOTE, MORE, DATA }
 
@@ -155,17 +159,21 @@ internal fun shortName(name: String) = name.substringAfterLast('.')
 private fun labelName(name: String): String =
     name.split('.').filter { it != "Companion" }.let { parts -> parts.getOrNull(parts.size - 2)?.takeIf { it.first().isUpperCase() } ?: parts.last() }
 
-/**
- * Finds a place for everything on [map]. [functions] are the spots to write with brackets after them. Slow for a big map, so not on
- * the EDT.
- */
-internal fun picture(map: VerticalMap, folds: Folds, functions: Set<MapSpot>, font: Font, checkCanceled: () -> Unit = {}): MapPicture =
-    PictureMaker(map, folds, functions, Fonts(font), checkCanceled).make()
+/** What the picture of a map shows of the code beyond what the search says. */
+internal class AboutCode(
+    /** The spots that are functions and not properties. They have brackets after their name. */
+    val functions: Set<MapSpot> = emptySet(),
+    val conversions: Set<Conversion> = emptySet(),
+)
+
+/** Finds a place for everything on [map]. Slow for a big one, so not on the EDT. */
+internal fun picture(map: VerticalMap, folds: Folds, about: AboutCode, font: Font, checkCanceled: () -> Unit = {}): MapPicture =
+    PictureMaker(map, folds, about, Fonts(font), checkCanceled).make()
 
 private class PictureMaker(
     private val map: VerticalMap,
     private val folds: Folds,
-    private val functions: Set<MapSpot>,
+    private val about: AboutCode,
     private val fonts: Fonts,
     private val checkCanceled: () -> Unit,
 ) {
@@ -208,7 +216,7 @@ private class PictureMaker(
 
     private fun display(box: String, function: String?): String {
         val name = function ?: shortName(box)
-        return if (MapSpot(box, function) in functions) "$name()" else name
+        return if (MapSpot(box, function) in about.functions) "$name()" else name
     }
 
     fun make(): MapPicture {
@@ -284,7 +292,7 @@ private class PictureMaker(
             MapNote.MoreUses -> Line("note ${box.name}", "More uses. Keep looking?", ItemKind.NOTE, "The search for what uses it ran out of time", Aim.KeepLooking, spots)
             is MapNote.UsedThrough -> Line("note ${box.name} ${note.type}", "Used through ${shortName(note.type)}", ItemKind.NOTE, "${note.type} has too many implementations to follow all of them", Aim.Nothing, spots)
         }
-        if (behind != null) details += Line("more ${box.name}", "+$behind", ItemKind.MORE, "Show ${if (behind == 1) "one more box" else "$behind more boxes"}", Aim.Open(box.name), spots)
+        if (behind != null) details += Line("more ${box.name}", if (behind == 1) "+1 box" else "+$behind boxes", ItemKind.MORE, "Show what else it is joined to, near or far", Aim.Open(box.name), spots)
         // A little apart from the functions.
         details.firstOrNull()?.let { first -> details[0] = Line(first.key, first.text, first.kind, first.tip, first.aim, first.spots, isFirstOfGroup = box.functions.isNotEmpty()) }
         return Draft(box.name, box.part, listOf(box), lines + details)
@@ -308,23 +316,23 @@ private class PictureMaker(
         if (map.data.isEmpty()) return Strip(emptyList(), null, null)
         val height = heights.getValue(ItemKind.DATA) + 6 * scale
         val top = area.bottom + STRIP_GAP * scale
-        val left = area.x + widthOf(DATA_HEADING, ItemKind.LABEL) * 1.1 + 2 * CHIP_GAP * scale
+        val left = area.x + 2 * LANE_INSET * scale + widthOf(DATA_HEADING, ItemKind.LABEL)
         val right = max(area.right, left + 3 * NARROWEST * scale)
         val marks = ArrayList<Pair<Double, Double>>()
         var x = left
         var y = top
-        for ((index, group) in dataInOrder(map).withIndex()) for ((place, data) in group.withIndex()) {
-            val text = shortName(data.name)
+        for (group in stripOf(map, about.conversions)) for ((index, entry) in group.withIndex()) {
+            val text = shortName(entry.data.name)
             val label = shorten(text, ItemKind.DATA, WIDEST * scale)
             val width = widthOf(label, ItemKind.DATA) + 2 * PADDING_X * scale
-            val isMarked = index > 0 && place == 0
-            val gap = if (x == left) 0.0 else if (isMarked) 3 * CHIP_GAP * scale else CHIP_GAP * scale
+            val gap = if (x == left) 0.0 else scale * if (index == 0) GROUP_GAP else if (entry.isMadeFromLast) MARK_GAP else CHIP_GAP
             if (x > left && x + gap + width > right) {
                 x = left
                 y += height + CHIP_GAP * scale
             } else x += gap
-            if (isMarked && x > left) marks += (x - 1.5 * CHIP_GAP * scale) to (y + height / 2)
-            items += PictureItem(keyOf(data), text, Bounds(x, y, width, height), ItemKind.DATA, label, data.name, Aim.Code(listOf(CodeLink(data.name, data.code))), -1, data.usedBy.toSet())
+            // At the start of a row as well, or it would look like a new group.
+            if (entry.isMadeFromLast) marks += (x - MARK_GAP * scale / 2) to (y + height / 2)
+            items += PictureItem(keyOf(entry.data), text, Bounds(x, y, width, height), ItemKind.DATA, label, entry.data.name, Aim.Code(listOf(CodeLink(entry.data.name, entry.data.code))), -1, entry.data.usedBy.toSet())
             x += width
         }
         val end = items.filter { it.kind == ItemKind.DATA }.map { it.box }.reduce(Bounds::union)
@@ -338,6 +346,8 @@ private class PictureMaker(
         const val PADDING_Y = 6
         const val STRIP_GAP = 14
         const val CHIP_GAP = 8
+        const val MARK_GAP = 22
+        const val GROUP_GAP = 34
         const val MOST_OPENERS = 2
         const val LISTED = 12
         const val MOST_OF_END = 8
@@ -345,18 +355,3 @@ private class PictureMaker(
 }
 
 internal const val DATA_HEADING = "Data"
-
-/**
- * The data classes from network to UI, as far as the map shows it: what the network gives, what storage keeps, and then what
- * is used furthest from the UI. Those at the same distance are together.
- */
-internal fun dataInOrder(map: VerticalMap): List<List<MapData>> {
-    val boxes = map.boxes.sortedWith(compareBy({ it.part }, { it.name }))
-    val numbers = boxes.withIndex().associate { it.value.name to it.index }
-    val columns = columnsOf(boxes.map { it.part }, map.arrows.map { LayoutLink(numbers.getValue(it.from), numbers.getValue(it.to)) })
-    return map.data.sortedBy { it.name }.groupBy { data ->
-        data.usedBy.mapNotNull { numbers[it.box] }.minOfOrNull { number ->
-            if (boxes[number].part != Part.END) 2 + columns.max() - columns[number] else if (boxes[number].isNetwork) 0 else 1
-        } ?: Int.MAX_VALUE
-    }.toSortedMap().values.toList()
-}

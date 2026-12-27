@@ -14,15 +14,15 @@ import com.intellij.openapi.diagnostic.logger
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
-import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.AnimatedIcon
 import com.intellij.ui.PopupHandler
-import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
+import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
 import nz.adjmunro.toolbelt.canvas.MapView
+import nz.adjmunro.toolbelt.verticalmap.picture.AboutCode
 import nz.adjmunro.toolbelt.verticalmap.picture.Aim
 import nz.adjmunro.toolbelt.verticalmap.picture.Folds
 import nz.adjmunro.toolbelt.verticalmap.picture.ItemKind
@@ -61,7 +62,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     private val scope = project.service<VerticalMapScope>().scope.let { CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext.job)) }
 
     /** A map with everything needed to show it again. */
-    private class Entry(val start: Start, val map: VerticalMap, val functions: Set<MapSpot>, val drawnAt: Long, var folds: Folds) {
+    private class Entry(val start: Start, val map: VerticalMap, val about: AboutCode, val drawnAt: Long, var folds: Folds) {
         /** Null if it wasn't on screen yet, or if all of it is fitted in. */
         var view: MapView? = null
         var isFitted = false
@@ -92,6 +93,9 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     internal val message = JBLabel()
     internal val cancel = ActionLink("Cancel") { cancelSearch() }
     private val bar = JBPanel<JBPanel<*>>(FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0))
+
+    /** How long one search for what uses something may take. */
+    internal var limit: Duration? = SEARCH_LIMIT
 
     /** Asks which of several places to open. A test answers by itself. */
     internal var choose: (String, List<CodePlace>, Point, (CodePlace) -> Unit) -> Unit = ::showChoice
@@ -124,7 +128,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     // Drawing
 
     /** Draws the map that starts at the caret. If there is nothing to start from, [onNothing] says so where the caret is. */
-    fun draw(file: com.intellij.openapi.vfs.VirtualFile, offset: Int, onNothing: () -> Unit) = search(null) {
+    fun draw(file: VirtualFile, offset: Int, onNothing: () -> Unit) = search(null) {
         val start = Start.at(project, file, offset)
         withContext(Dispatchers.EDT) { searchingFor = start?.name; tell() }
         if (start == null || !drawFrom(start)) withContext(Dispatchers.EDT) { onNothing() }
@@ -134,7 +138,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     fun startFrom(name: String, code: CodePointer) = search(name) { drawFrom(Start(project, name, code)) }
 
     /** The same map again, in the place of the old one. */
-    fun drawAgain(limit: Duration? = SEARCH_LIMIT) {
+    fun drawAgain(limit: Duration? = this.limit) {
         val old = entry ?: return
         search(old.start.name) { drawFrom(old.start, limit, old) }
     }
@@ -171,7 +175,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     }
 
     /** Whether there was anything to start from. */
-    private suspend fun drawFrom(start: Start, limit: Duration? = SEARCH_LIMIT, old: Entry? = null): Boolean {
+    private suspend fun drawFrom(start: Start, limit: Duration? = this.limit, old: Entry? = null): Boolean {
         val before = KotlinChanges.getInstance(project).count.value
         val found = start.find()
         val map = found?.let { (file, offset) -> verticalMap(project, file, offset, limit) }
@@ -179,8 +183,8 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
             if (old != null) withContext(Dispatchers.EDT) { trouble = "The code that this map starts from is gone" }
             return false
         }
-        val functions = functionsOn(project, map)
-        val new = Entry(start, map, functions, before, Folds.of(map).let { if (old == null) it else it.openedLike(old.folds) })
+        val about = AboutCode(functionsOn(project, map), conversionsOn(project, map))
+        val new = Entry(start, map, about, before, Folds.of(map).let { if (old == null) it else it.openedLike(old.folds) })
         withContext(Dispatchers.EDT) {
             if (old != null && old === entry) {
                 history[place] = new
@@ -202,7 +206,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         painting?.cancel()
         val font = UIUtil.getLabelFont()
         painting = scope.launch {
-            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.functions, font) { ensureActive() } }
+            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.about, font) { ensureActive() } }
             withContext(Dispatchers.EDT) { if (shown === entry) show(shown, picture, isNew) }
         }
         tell()
@@ -271,9 +275,10 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
             status.appendText(waiting)
             status.appendLine("Cancel", SimpleTextAttributes.LINK_PLAIN_ATTRIBUTES) { cancelSearch() }
         } else {
-            trouble?.let { status.appendLine(it) }
-            status.appendLine("Right-click a function or a class in a Kotlin file")
-            status.appendLine("and choose \"Show Vertical Map\"")
+            val help = listOf("Right-click a function or a class in a Kotlin file", "and choose \"Show Vertical Map\"")
+            val lines = listOfNotNull(trouble) + help
+            status.appendText(lines.first())
+            lines.drop(1).forEach(status::appendLine)
         }
         message.icon = if (isSearching) AnimatedIcon.Default.INSTANCE else null
         message.text = when {
@@ -333,7 +338,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         painting?.cancel()
         val font = UIUtil.getLabelFont()
         painting = scope.launch {
-            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.functions, font) { ensureActive() } }
+            val picture = withContext(Dispatchers.Default) { picture(shown.map, shown.folds, shown.about, font) { ensureActive() } }
             withContext(Dispatchers.EDT) {
                 if (shown !== entry) return@withContext
                 show(shown, picture, isNew = false)
@@ -369,7 +374,10 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
 
     private fun showChoice(title: String, places: List<CodePlace>, at: Point, onChosen: (CodePlace) -> Unit) {
         JBPopupFactory.getInstance().createPopupChooserBuilder(places).setTitle(title)
-            .setRenderer(SimpleListCellRenderer.create { label, place, _ -> label.text = "${place.text}   ${place.location}" })
+            .setRenderer(listCellRenderer {
+                text(value.text)
+                text(value.location) { foreground = greyForeground }
+            })
             .setNamerForFiltering { it.text }
             .setItemChosenCallback { onChosen(it) }
             .createPopup().show(RelativePoint(canvas, at))
