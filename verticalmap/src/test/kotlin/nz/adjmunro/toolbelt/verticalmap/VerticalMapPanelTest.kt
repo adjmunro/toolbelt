@@ -270,6 +270,33 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertEquals("function app.BookViewModel.add", canvas.selected)
     }
 
+    fun `test a theme change right after Back or Forward leaves that map where it was`() {
+        show("getBooks(): List<Book>\n")
+        zoomIn()
+        select("function app.BookViewModel.books")
+        val first = canvas.view
+        show("fun add()")
+        zoomIn()
+        zoomIn()
+        select("function app.BookViewModel.add")
+        val second = canvas.view
+
+        // Before the map is on screen.
+        panel.go(-1)
+        changeTheme()
+        waitFor("the first") { canvas.drawing.map?.start == "app.BookRepository.getBooks" }
+        settle()
+        assertEquals(first, canvas.view)
+        assertEquals("function app.BookViewModel.books", canvas.selected)
+
+        panel.go(1)
+        changeTheme()
+        waitFor("the second") { canvas.drawing.map?.start == "app.BookViewModel.add" }
+        settle()
+        assertEquals(second, canvas.view)
+        assertEquals("function app.BookViewModel.add", canvas.selected)
+    }
+
     fun `test Back ends a search`() {
         show("getBooks(): List<Book>\n")
         show("fun add()")
@@ -807,6 +834,8 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
     private fun select(key: String) = canvas.select(checkNotNull(canvas.drawing.indexOf(key)) { "no $key in ${canvas.drawing.items.map { it.key }}" })
 
     private fun zoomIn() = canvas.zoom(1.3, Point(400, 200))
+
+    private fun changeTheme() = ApplicationManager.getApplication().messageBus.syncPublisher(LafManagerListener.TOPIC).lookAndFeelChanged(LafManager.getInstance())
 
     private fun click(key: String, clicks: Int = 1) = pointOf(key).let { point -> for (count in 1..clicks) press(point, count) }
 
