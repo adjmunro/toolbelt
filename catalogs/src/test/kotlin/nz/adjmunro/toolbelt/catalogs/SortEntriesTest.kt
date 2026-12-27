@@ -3,11 +3,18 @@ package nz.adjmunro.toolbelt.catalogs
 import com.intellij.codeInsight.hint.HintManager
 import com.intellij.codeInsight.hint.HintManagerImpl
 import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.IdeActions
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.actionSystem.impl.SimpleDataContext
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.editor.Editor
+import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.PlatformTestUtil
@@ -49,6 +56,16 @@ class SortEntriesTest : CatalogTestCase() {
     }
 
     private fun isOffered() = isOffered(SORT)
+
+    fun `test typing in the meantime is sorted too`() {
+        open("[versions]\nb = \"1\"\na = \"1\"\n")
+        val job = CatalogSorting.getInstance(project).sort(myFixture.editor)
+        // Long enough to work out the order, which can't be put in place before this method is done.
+        Thread.sleep(300)
+        WriteCommandAction.runWriteCommandAction(project) { myFixture.editor.document.insertString(text.length, "0 = \"1\"\n") }
+        PlatformTestUtil.waitWithEventsDispatching("Sorting never ended", { job.isCompleted }, 30)
+        assertEquals("[versions]\n0 = \"1\"\na = \"1\"\nb = \"1\"\n", text)
+    }
 
     /** Sorts [before], and once more to see that nothing changes then. */
     private fun assertSorts(before: String, after: String) {
@@ -124,11 +141,10 @@ class SortEntriesTest : CatalogTestCase() {
         """,
     )
 
-    fun `test a comment at the top is the heading of its section`() = assertSorts(
+    fun `test a title at the top of a section stays there`() = assertSorts(
         """
         [versions]
         # Everything for the build
-        # and nothing else
         c = "1" # not newer, see the wiki
         a = "1"
         b = "1"
@@ -136,12 +152,23 @@ class SortEntriesTest : CatalogTestCase() {
         """
         [versions]
         # Everything for the build
-        # and nothing else
         a = "1"
         b = "1"
         c = "1" # not newer, see the wiki
         """,
     )
+
+    fun `test any other comment at the top is about the first entry`() {
+        for (remark in listOf(
+            "# The same as in the IDE.",
+            "# Has to match the version of the compiler",
+            "# https://example.com/releases",
+            "# See www.example.com",
+            "# Everything for the build\n# and nothing else",
+        )) {
+            assertSorts("[versions]\n$remark\nc = \"1\"\na = \"1\"", "[versions]\na = \"1\"\n$remark\nc = \"1\"")
+        }
+    }
 
     fun `test comments move with their entries once there are several`() = assertSorts(
         """
@@ -309,6 +336,26 @@ class SortEntriesTest : CatalogTestCase() {
         open("[versions]\na = \"1\"\nb = \"1\"\n")
         sort()
         assertTrue(hints.single().contains("already sorted"))
+    }
+
+    fun `test not offered where nothing can be changed`() {
+        val file = open("[versions]\nb = \"1\"\na = \"1\"")
+        val document = myFixture.editor.document
+        val viewer = EditorFactory.getInstance().createViewer(document, project)
+        try {
+            fun offered(editor: Editor): Boolean {
+                val action = ActionManager.getInstance().getAction(SORT)
+                val context = SimpleDataContext.builder().add(CommonDataKeys.PROJECT, project).add(CommonDataKeys.EDITOR, editor)
+                    .add(CommonDataKeys.PSI_FILE, psiManager.findFile(file)).build()
+                val event = AnActionEvent.createEvent(action, context, null, ActionPlaces.EDITOR_POPUP, ActionUiKind.POPUP, null)
+                ActionUtil.updateAction(action, event)
+                return event.presentation.isEnabledAndVisible
+            }
+            assertTrue(offered(myFixture.editor))
+            assertFalse(offered(viewer))
+        } finally {
+            EditorFactory.getInstance().releaseEditor(viewer)
+        }
     }
 
     fun `test offered in catalogues only, and not when off`() {

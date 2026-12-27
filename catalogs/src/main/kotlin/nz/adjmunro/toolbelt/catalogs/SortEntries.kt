@@ -124,13 +124,28 @@ internal object CatalogSorter {
 
         fun sorted(lines: Lines): Rearrangement? {
             if (entries.size < 2) return null
-            // A comment at the top is about the whole section, unless the others have one each too.
-            if (entries.indices.drop(1).none { starts[it] < entries[it].lines.first }) starts[0] = entries[0].lines.first
+            // The title of a section stays at its top. It can only be one if no other entry has a comment.
+            if (entries.indices.drop(1).none(::hasComment) && hasTitle(lines)) starts[0] = entries[0].lines.first
             val order = entries.indices.sortedWith(compareBy(BY_NAME) { entries[it].name })
             val moved = entries.indices.filter { order[it] != it }.ifEmpty { return null }
             val affected = moved.first()..moved.last()
             fun textOf(index: Int) = lines.range(starts[index]..entries[index].lines.last)
             return Rearrangement(lines.text, affected.map(::textOf), affected.map { textOf(order[it]) })
+        }
+
+        private fun hasComment(index: Int) = starts[index] < entries[index].lines.first
+
+        /** `# Compose`, but not a remark about the first entry, which is longer, a whole sentence or a link. */
+        private fun hasTitle(lines: Lines): Boolean {
+            if (starts[0] != entries[0].lines.first - 1) return false
+            val text = lines.range(starts[0]..starts[0]).substring(lines.text.toString()).trim().trimStart('#').trim()
+            return text.split(WORD_BREAK).size <= MAX_TITLE_WORDS && !text.endsWith('.') && !LINK.containsMatchIn(text)
+        }
+
+        private companion object {
+            const val MAX_TITLE_WORDS = 5
+            val WORD_BREAK = Regex("\\s+")
+            val LINK = Regex("://|\\bwww\\.")
         }
     }
 

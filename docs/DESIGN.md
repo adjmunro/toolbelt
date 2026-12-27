@@ -125,7 +125,7 @@ The rest was left for later and planned on 2026-12-27, when Adam asked for every
 **Sorting (4.3)**
 - "Sort Catalogue Entries", in the context menu of a catalogue. It sorts the entries by name, inside each section, in every table. With a selection, only in the tables it touches. One undo takes it back.
 - A blank line ends a section. Sections stay in the order they are in, and nothing moves from one to another.
-- A comment directly above an entry moves with it. A comment at the top of a section is its heading and stays there, unless other entries in that section have comments of their own.
+- A comment directly above an entry moves with it. A comment at the top of a section is its heading and stays there only if it is one line of at most five words, without a full stop at the end and without a link, and no other entry in that section has a comment. Otherwise it moves with its entry.
 - Every byte that isn't moved stays as it was: spacing, trailing comments, line endings. A file with a syntax error isn't touched.
 
 **Jumping between the catalogue and the scripts (5.1)**

@@ -70,7 +70,7 @@ The options are in Settings, Tools, Toolbelt, Version Catalogues.
 
 - A blank line ends a section. Entries never move from one section to another, and tables stay where they are.
 - A comment right above an entry moves with it.
-- A comment at the top of a section is its heading and stays there, unless other entries in the section have comments too.
+- A short title at the top of a section, such as `# Compose`, stays there. It counts as a title if it is one line of at most five words, without a link or a full stop at the end, and no other entry in the section has a comment.
 - `-`, `_` and `.` count as the same, as they do for Gradle, and capitals make no difference.
 - A catalogue with a syntax error is left alone.
 
