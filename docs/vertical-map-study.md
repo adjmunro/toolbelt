@@ -157,13 +157,13 @@ Measured on 2026-12-27 with the finished search, in the off-screen IDE on an App
 | | Listed by hand | Missing | Wrong |
 |---|---|---|---|
 | Eight maps that its builder worked with | 90 | 0 | 1 |
-| Six maps that its builder never saw | 54 | 3 | 7 |
+| Six maps that its builder never saw | 54 | 2 | 2 |
 | of those, Now in Android and the sample | 28 | 0 | 0 |
-| of those, AnkiDroid | 26 | 3 | 7 |
+| of those, AnkiDroid | 26 | 2 | 2 |
 
-Wrong and missing boxes together are 19% on the six unseen maps, and the limit was 20%. Six of the ten faults have one cause, AnkiDroid's own crash reporter and analytics.
+Wrong and missing boxes together are 7% on the six unseen maps, and the limit was 20%. The first time they were drawn it was 19%. Six of those ten faults were AnkiDroid's own crash reporter and analytics, which led to the last sentence of rule 5. Its builder was told about that cause, but not about the maps.
 
-The first map in a fresh IDE took up to 2.7 s, any other up to 1.8 s, and one drawn before at most 0.13 s. The limit was 10 s.
+The first map in a fresh IDE took up to 3.7 s, any other up to 3.4 s, and one drawn before at most 0.3 s, with other builds running. The limit was 10 s. A class that everything uses takes longer.
 
 So it is worth building. Expect clean maps in an app with layers, and some noise in one without.
 
