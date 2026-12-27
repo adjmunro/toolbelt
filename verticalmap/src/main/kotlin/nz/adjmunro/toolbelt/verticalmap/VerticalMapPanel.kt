@@ -389,7 +389,8 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         // The line that was clicked goes.
         canvas.select(canvas.drawing.indexOf(keyOf(box)))
         paint(shown) { picture ->
-            canvas.showOpened(picture, box)
+            // Right after Back or Forward, the map hasn't been on screen yet.
+            if (shown.isToBeShown) show(shown, picture) else canvas.showOpened(picture, box)
             if (canvas.selectedItem() == null) canvas.select(picture.indexOf(keyOf(shown.folds.placeOf(box) ?: box)))
         }
     }

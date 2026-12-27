@@ -297,6 +297,28 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertEquals("function app.BookViewModel.add", canvas.selected)
     }
 
+    fun `test a box opened right after Back doesn't make the map jump at a later theme change`() {
+        file("app/Many.kt", (1..11).joinToString("\n") { "class Other${it}Fragment(private val dao: BookDao) : androidx.fragment.app.Fragment() { fun list$it() { dao.getAll() } }" })
+        show("getAll()")
+        zoomIn()
+        select("function app.BookDao.getAll")
+        show("interface BookDao")
+        val screens = pointOf(canvas.drawing.items.first { it.text == "12 screens" }.key)
+
+        // Before the map is on screen.
+        panel.go(-1)
+        press(screens, 1)
+        waitFor("the screens of the first") { canvas.drawing.map?.start == "app.BookDao.getAll" && "Other3Fragment" in boxes() }
+        settle()
+        canvas.zoom(1.7, Point(300, 100))
+        select("box app.Other3Fragment")
+        val view = canvas.view
+        changeTheme()
+        settle()
+        assertEquals(view, canvas.view)
+        assertEquals("box app.Other3Fragment", canvas.selected)
+    }
+
     fun `test Back ends a search`() {
         show("getBooks(): List<Book>\n")
         show("fun add()")
