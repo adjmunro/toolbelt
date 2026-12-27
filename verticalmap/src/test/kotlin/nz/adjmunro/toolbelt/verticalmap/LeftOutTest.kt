@@ -33,9 +33,9 @@ class LeftOutTest : VerticalMapTestCase() {
         """
         $books
         annotation class PhonePreviews
-        @PhonePreviews @Composable fun BookScreenPreview() { ExampleFragment(TODO()).show() }
         class ExampleFragment(private val books: BookRepository) : Fragment() {
             @Preview @Composable fun Example() { books.getBooks() }
+            @PhonePreviews @Composable fun OnPhones() { books.getBooks() }
             fun show() { }
         }
         """,

@@ -260,6 +260,41 @@ class StateTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 8 - follows what is passed on, and not what else the screen gets`() = check(
+        """
+        // file: app/Members.kt
+        @Dao interface LoanDao { @Query("SELECT 1") fun count(): Flow<Int> }
+        @Dao interface NameDao { @Query("SELECT 1") fun name(): Flow<String> }
+        class MemberViewModel(private val loans: LoanDao, private val names: NameDao) : ViewModel() {
+            val count = loans.count().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+            val name = names.name().stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        }
+        @Composable fun <caret>LoanCount(count: Int) { Text(count.toString()) }
+        @Composable fun MemberCard(name: String, count: Int) { Text(name); LoanCount(count) }
+        @Composable fun MemberScreen(viewModel: MemberViewModel) { MemberCard(viewModel.name.value, viewModel.count.value) }
+        fun NavGraphBuilder.member(viewModel: MemberViewModel) { composable("member") { MemberScreen(viewModel) } }
+        """,
+        """
+        start: app.LoanCount
+
+        boxes
+        ui      app.LoanCount
+        ui      app.MemberCard
+        ui      app.MemberScreen
+        vm      app.MemberViewModel : count
+        end     app.LoanDao : count
+
+        arrows
+        app.MemberCard -> app.LoanCount
+        app.MemberScreen -> app.MemberCard
+        app.MemberScreen -> app.MemberViewModel
+        app.MemberViewModel -> app.LoanDao
+
+        opened by
+        app.MemberScreen : app.member
+        """,
+    )
+
     fun `test rule 8 - a function that draws part of a list counts as UI`() = check(
         """
         $loans

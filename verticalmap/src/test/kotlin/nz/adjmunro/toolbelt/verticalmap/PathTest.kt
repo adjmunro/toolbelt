@@ -576,6 +576,37 @@ class PathTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 6 - nothing else fills the table if the network is on the map already`() = check(
+        """
+        // file: app/Books.kt
+        @Entity class Book(val title: String)
+        @Dao interface BookDao { @Query("SELECT * FROM Book") suspend fun getAll(): List<Book>; @Insert suspend fun insertAll(books: List<Book>) }
+        interface BookApi { @GET("books") suspend fun getBooks(): List<Book>; @GET("books/new") suspend fun getNew(): List<Book> }
+        class BookRepository(private val dao: BookDao, private val api: BookApi) { suspend fun getBooks() = dao.getAll() + api.getBooks() }
+        class SyncWorker(private val dao: BookDao, private val api: BookApi) : CoroutineWorker() {
+            override suspend fun doWork(): Result { dao.insertAll(api.getNew()); return Result() }
+        }
+        class BookFragment(private val books: BookRepository) : Fragment() { suspend fun <caret>show() { println(books.getBooks()) } }
+        """,
+        """
+        start: app.BookFragment.show
+
+        boxes
+        ui      app.BookFragment : show
+        middle  app.BookRepository : getBooks
+        end     app.BookApi : getBooks
+        end     app.BookDao : getAll
+
+        arrows
+        app.BookFragment -> app.BookRepository
+        app.BookRepository -> app.BookApi
+        app.BookRepository -> app.BookDao
+
+        data
+        app.Book
+        """,
+    )
+
     fun `test rule 6 - what fills the table is also linked to what is on the map already`() = check(
         """
         // file: app/Loans.kt

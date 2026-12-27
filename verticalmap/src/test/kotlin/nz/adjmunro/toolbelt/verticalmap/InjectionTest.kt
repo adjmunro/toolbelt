@@ -220,6 +220,35 @@ class InjectionTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test callers get the wrapper that a definition puts together, and not what is in it`() = check(
+        """
+        $books
+        class CachedBooks(private val remote: RemoteBooks, private val dao: BookDao) : Books { override suspend fun getAll() = dao.getAll() + remote.getAll() }
+        @dagger.Module object BooksModule { @dagger.Provides fun books(api: BookApi, dao: BookDao): Books = CachedBooks(RemoteBooks(api), dao) }
+        class BooksViewModel(private val books: Books) : ViewModel() { suspend fun <caret>load() = books.getAll() }
+        """,
+        """
+        start: app.BooksViewModel.load
+
+        boxes
+        vm      app.BooksViewModel : load
+        middle  app.CachedBooks (app.Books) : getAll
+        middle  app.RemoteBooks (app.Books) : getAll
+        end     app.BookApi : getAll
+        end     app.BookDao : getAll
+
+        arrows
+        app.BooksViewModel -> app.CachedBooks
+        app.CachedBooks -> app.BookDao
+        app.CachedBooks -> app.RemoteBooks
+        app.RemoteBooks -> app.BookApi
+
+        labels
+        app.CachedBooks : app.BooksModule.books
+        app.RemoteBooks : app.BooksModule.books
+        """,
+    )
+
     fun `test an ordinary class that DI replaces with one below it`() = check(
         """
         $books
