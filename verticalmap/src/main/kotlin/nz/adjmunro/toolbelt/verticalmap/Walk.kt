@@ -4,6 +4,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
+import nz.adjmunro.toolbelt.verticalmap.library.LOGGERS
+import nz.adjmunro.toolbelt.verticalmap.library.REPORTERS
+import nz.adjmunro.toolbelt.verticalmap.library.isIn
 import nz.adjmunro.toolbelt.verticalmap.library.isPlumbing
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -157,24 +160,57 @@ internal class Walk(
     }.also { partsOfSteps[step] = it }
 
     /** Whether it uses any other class, near or far, that is a possible end. This is for finding the part, so it can't ask for those. */
-    private suspend fun leadsElsewhere(start: Step): Boolean {
-        val place = start.place
+    private suspend fun leadsElsewhere(start: Step): Boolean =
+        leadsTo(start.place, listOf(start)) { target, call -> if (call != null) !isPlumbing(call) || code.libraries.any { it.reach(call) != null } else code.reach(target) != null }
+
+    /** Whether the way down from [start], in [place], comes to another class that [isEnd], or to one with such a call. */
+    private suspend fun leadsTo(place: Place, start: Collection<Step>, isEnd: suspend (Place, LibraryCall?) -> Boolean): Boolean {
         val seen = HashSet<Step>()
-        var open: Collection<Step> = listOf(start)
+        var open = start
         while (open.isNotEmpty()) {
             seen += open
             val next = LinkedHashSet<Step>()
             for (step in open) for (use in code.uses(step)) when (use) {
-                is LibraryUse -> if (step.place.name != place.name && (!isPlumbing(use.call) || code.libraries.any { it.reach(use.call) != null })) return true
-                is OwnUse -> if (!use.hasBlock) for (link in targets(step, use).links) {
+                is LibraryUse -> if (step.place.name != place.name && isEnd(step.place, use.call)) return true
+                is OwnUse -> if (!use.hasBlock) for (link in allTargets(step, use).links) {
                     val target = link.step.place
                     if (target.name == place.name) next += link.step
-                    else if (!isUi(target.outer ?: target) && !isViewModel(target)) if (code.reach(target) != null) return true else next += link.step
+                    else if (!isUi(target.outer ?: target) && !isViewModel(target)) if (isEnd(target, null)) return true else next += link.step
                 }
             }
             open = next - seen
         }
         return false
+    }
+
+    private val reporters = ConcurrentHashMap<Place, Boolean>()
+
+    /**
+     * Rule 5: the app's own crash reporter, analytics, logger or image loader. It hands on what it is given and nothing comes
+     * back. What it reads on the way, such as whether the user agreed, isn't what a path through it is about. A repository
+     * that also reports something has other functions, or does something else with what it is given.
+     */
+    private suspend fun handsOver(place: Place): Boolean = reporters[place] ?: run {
+        val isReporter = place.isClass && !place.isAbstract && code.mentions(place, REPORTERS)
+        if (!isReporter && !(place.isClass && !place.isAbstract && code.mentions(place, LOGGERS))) return@run false
+        if (isUi(place) || isViewModel(place) || code.reach(place).let { it == Reach.NETWORK || it == Reach.STORAGE }) return@run false
+        val functions = code.steps(place).filter { !it.member.isInit && it.member.hasCode && !code.isPrivate(it.member) }
+        // Everyone writes to the log, so for that it has to be all that the class does.
+        if (!isReporter) return@run functions.isNotEmpty() && functions.all { handsOver(it, LOGGERS) }
+        val others = functions.filterNot { handsOver(it, REPORTERS + LOGGERS) }
+        others.size < functions.size && !leadsTo(place, others) { target, call -> call == null && code.reach(target).let { it == Reach.NETWORK || it == Reach.STORAGE } }
+    }.also { reporters[place] = it }
+
+    /** Whether all that [step] does with what it is given is to tell one of [libraries]. */
+    private suspend fun handsOver(step: Step, libraries: List<String>): Boolean {
+        val uses = code.uses(step)
+        if (uses.none { it is LibraryUse && it.passesParameter && it.call.isIn(libraries) } || !code.isOneWay(step.member)) return false
+        return uses.none { use ->
+            when (use) {
+                is LibraryUse -> use.isStatement && (!isPlumbing(use.call) || code.libraries.any { it.reach(use.call) != null })
+                is OwnUse -> use.isStatement && allTargets(step, use).links.any { link -> code.reach(link.step.place) != null || leadsElsewhere(link.step) }
+            }
+        }
     }
 
     private suspend fun isUi(place: Place): Boolean {
@@ -354,7 +390,7 @@ internal class Walk(
         step: Step, user: Step, use: OwnUse,
         links: MutableCollection<Link>, notes: MutableCollection<MapNote>, openedBy: MutableCollection<CodeLink>,
     ) {
-        if (use.isWrite && isStateOf(user.place, use)) return
+        if (use.isWrite && isStateOf(user.place, use) || user.place != step.place && handsOver(user.place)) return
         // Rule 7: a function that looks at state to change it, as in `if (!isLoading) isLoading = true`, shows it to nobody.
         if (isKeptState(step) && writers(step).any { it.step == user && it.via.isEmpty() }) return
         val given = given(step, use)
@@ -481,7 +517,12 @@ internal class Walk(
 
     private class Targets(val links: List<Link>, val usedThrough: Place? = null)
 
-    private suspend fun targets(from: Step, use: OwnUse): Targets {
+    /** Without whatever [handsOver], unless the user asked for just that. */
+    private suspend fun targets(from: Step, use: OwnUse): Targets = allTargets(from, use).let { all ->
+        Targets(all.links.filter { link -> val place = link.step.place; place == from.place || start.any { it.place == place } || !handsOver(place) }, all.usedThrough)
+    }
+
+    private suspend fun allTargets(from: Step, use: OwnUse): Targets {
         val declared = use.member
         // Without a class there is nothing to choose, except between platforms.
         if (!declared.writtenIn.isClass) {

@@ -67,19 +67,24 @@ internal val LIBRARIES: List<LibraryRule> = listOf(
  * Compose libraries, and those for logging, analytics, images, and reading and writing JSON and the like.
  */
 internal fun isPlumbing(call: LibraryCall): Boolean =
-    !call.isFunction || call.isComposable || PLUMBING.any { call.packageName == it || call.packageName.startsWith("$it.") } ||
-        call.receiver?.startsWith("androidx.compose.") == true
+    !call.isFunction || call.isComposable || call.isIn(PLUMBING) || call.receiver?.startsWith("androidx.compose.") == true
 
-private val PLUMBING = listOf(
+internal fun LibraryCall.isIn(packages: List<String>): Boolean = packages.any { packageName == it || packageName.startsWith("$it.") }
+
+/** What an app reports crashes to, sends its statistics to, or loads images with. */
+internal val REPORTERS = listOf(
+    "io.sentry", "org.acra", "com.bugsnag", "com.datadog",
+    "com.google.firebase.analytics", "com.google.firebase.crashlytics", "com.google.firebase.perf", "com.mixpanel", "com.amplitude", "com.segment",
+    "coil", "coil3", "com.bumptech.glide", "com.squareup.picasso", "com.facebook.fresco", "com.airbnb.lottie",
+)
+
+internal val LOGGERS = listOf("timber", "co.touchlab.kermit", "io.github.aakira.napier", "org.slf4j")
+
+private val PLUMBING = REPORTERS + LOGGERS + listOf(
     // Kotlin, Java, Android and Compose
     "kotlin", "kotlinx", "java", "javax", "jakarta", "android", "androidx", "org.jetbrains", "com.google.android.material", "com.google.accompanist",
     // Dependency injection and navigation
     "dagger", "org.koin", "dev.zacsweers.metro", "me.tatarko.inject", "com.ramcosta.composedestinations", "cafe.adriaan.voyager",
-    // Logging, crash reports and analytics
-    "timber", "co.touchlab.kermit", "io.github.aakira.napier", "org.slf4j", "io.sentry", "org.acra", "com.bugsnag", "com.datadog",
-    "com.google.firebase.analytics", "com.google.firebase.crashlytics", "com.google.firebase.perf", "com.mixpanel", "com.amplitude", "com.segment",
-    // Images
-    "coil", "coil3", "com.bumptech.glide", "com.squareup.picasso", "com.facebook.fresco", "com.airbnb.lottie",
     // JSON and the like
     "com.google.gson", "com.squareup.moshi", "com.fasterxml.jackson", "com.google.protobuf", "com.squareup.wire", "com.google.flatbuffers", "org.json",
 )

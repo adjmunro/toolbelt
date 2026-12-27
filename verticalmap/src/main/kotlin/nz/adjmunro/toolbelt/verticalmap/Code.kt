@@ -50,6 +50,7 @@ import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.allSupertypes
 import org.jetbrains.kotlin.analysis.api.types.defaultType
+import org.jetbrains.kotlin.analysis.api.types.isUnitType
 import org.jetbrains.kotlin.analysis.api.types.type
 import org.jetbrains.kotlin.idea.KotlinFileType
 import org.jetbrains.kotlin.idea.base.facet.platform.platform
@@ -303,9 +304,16 @@ internal class Code(
 
     private suspend fun Place.isInterface() = read { (code.element as? KtClass)?.isInterface() == true }
 
+    private fun KtFile.mentionsNetworkOrStorage(): Boolean = mentions(libraries.flatMap { it.packages })
+
     /** By its text, as nobody has to import what they write out in full. */
-    private fun KtFile.mentionsNetworkOrStorage(): Boolean =
-        viewProvider.contents.let { text -> libraries.any { library -> library.packages.any { text.contains("$it.") } } }
+    private fun KtFile.mentions(packages: List<String>): Boolean = viewProvider.contents.let { text -> packages.any { text.contains("$it.") } }
+
+    /** Whether a file with code of the class names one of [packages]. If not, no call in it can be to those. */
+    suspend fun mentions(place: Place, packages: List<String>): Boolean = remember("mentions", place to packages) {
+        val files = listOf(place) + parents(place)
+        read { files.any { it.code.element?.containingKtFile?.mentions(packages) == true } }
+    }
 
     /** The function of a worker that the library runs. */
     suspend fun started(place: Place): Step? {
@@ -397,6 +405,11 @@ internal class Code(
     context(_: KaSession)
     private fun KaCallableSymbol.declares(member: Member): Boolean =
         (sequenceOf(this) + allOverriddenSymbols).any { it.source?.toMember() == member }
+
+    /** Whether it returns nothing, so that others can only tell it something. */
+    suspend fun isOneWay(member: Member): Boolean = remember("isOneWay", member) {
+        ask(member.code, false) { declaration -> (declaration as? KtNamedFunction)?.symbol?.returnType?.isUnitType == true }
+    }
 
     suspend fun isPrivate(member: Member): Boolean = read { member.code.element?.hasModifier(KtTokens.PRIVATE_KEYWORD) == true }
 

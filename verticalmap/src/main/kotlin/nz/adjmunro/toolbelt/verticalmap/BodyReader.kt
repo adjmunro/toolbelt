@@ -47,7 +47,9 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtContainerNode
 import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
@@ -114,6 +116,7 @@ internal sealed interface ReadUse {
         val target: Member,
         val receiver: ReadReceiver?,
         val isWrite: Boolean,
+        val isStatement: Boolean = false,
         val hasBlock: Boolean = false,
         val passesParameter: Boolean = false,
         val arguments: Map<Int, ReadReceiver> = emptyMap(),
@@ -124,7 +127,7 @@ internal sealed interface ReadUse {
     fun filledIn(typeArgument: (String) -> TypeArgument?): Use = when (this) {
         is OfLibrary -> use
         is Own -> OwnUse(
-            target, receiver?.filledIn(typeArgument), isWrite, hasBlock, passesParameter,
+            target, receiver?.filledIn(typeArgument), isWrite, isStatement, hasBlock, passesParameter,
             arguments.mapValues { it.value.filledIn(typeArgument) }, opening, screens,
         )
     }
@@ -242,6 +245,7 @@ internal class BodyReader(
             target = target.toMember() ?: return null,
             receiver = receiver,
             isWrite = isWrite(element, call),
+            isStatement = isStatement(element),
             hasBlock = (element as? KtCallExpression)?.lambdaArguments?.isNotEmpty() == true,
             passesParameter = passesParameter(element),
             arguments = arguments,
@@ -316,7 +320,7 @@ internal class BodyReader(
             isFunction = symbol is KaNamedFunctionSymbol,
             isComposable = symbol.annotations.any { it.classId?.shortClassName?.asString() == "Composable" },
         )
-        return LibraryUse(call, if (element is KtCallExpression) element.namedClasses() else emptyList())
+        return LibraryUse(call, if (element is KtCallExpression) element.namedClasses() else emptyList(), passesParameter(element), isStatement(element))
     }
 
     /** `Sync` in `OneTimeWorkRequestBuilder<Sync>()` and `Builder(Sync::class.java)`. */
@@ -527,6 +531,13 @@ internal class BodyReader(
         var statement: PsiElement = element
         while (statement.parent.let { it is KtQualifiedExpression || it is KtBinaryExpression || it is KtArrayAccessExpression }) statement = statement.parent
         return statement.anyDescendantOfType<KtNameReferenceExpression> { it.getReferencedName() in names }
+    }
+
+    /** Also for the body of an `if`, and for the last line of a block, whose value may not be used either. */
+    private fun isStatement(element: KtElement): Boolean {
+        var whole: PsiElement = element
+        while (whole.parent is KtQualifiedExpression) whole = whole.parent
+        return whole.parent.let { it is KtBlockExpression || it is KtContainerNode }
     }
 
     // Screens

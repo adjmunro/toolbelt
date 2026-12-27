@@ -68,6 +68,10 @@ internal class LibraryUse(
     val call: LibraryCall,
     /** Classes of the project that the call names between angle brackets or as `X::class`. */
     val named: List<Place>,
+    /** Whether what it is given comes from a parameter of the function it is in. */
+    val passesParameter: Boolean,
+    /** Whether it is a line of its own, so that nobody looks at what comes back. */
+    val isStatement: Boolean,
 ) : Use
 
 /** It uses a function, property or constructor of the project. */
@@ -77,6 +81,8 @@ internal class OwnUse(
     /** What it is called on. Null outside a class, and for the members of an object. */
     val receiver: Receiver?,
     val isWrite: Boolean,
+    /** As in [LibraryUse]. */
+    val isStatement: Boolean,
     /** Whether it has a block after its brackets. */
     val hasBlock: Boolean,
     /** Whether what it writes or passes on comes from a parameter of the function it is in. */
