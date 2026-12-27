@@ -5,10 +5,11 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.firstOrNull
-import nz.adjmunro.toolbelt.verticalmap.library.LOGGERS
-import nz.adjmunro.toolbelt.verticalmap.library.REPORTERS
-import nz.adjmunro.toolbelt.verticalmap.library.isIn
+import nz.adjmunro.toolbelt.verticalmap.library.LOGGER_WORDS
+import nz.adjmunro.toolbelt.verticalmap.library.REPORTER_WORDS
+import nz.adjmunro.toolbelt.verticalmap.library.isLogger
 import nz.adjmunro.toolbelt.verticalmap.library.isPlumbing
+import nz.adjmunro.toolbelt.verticalmap.library.isReporter
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.time.Duration
@@ -171,17 +172,17 @@ internal class Walk(
 
     /** Whether it uses any other class, near or far, that is a possible end. This is for finding the part, so it can't ask for those. */
     private suspend fun leadsElsewhere(start: Step): Boolean =
-        leadsTo(start.place, listOf(start)) { target, call -> if (call != null) !isPlumbing(call) || code.libraries.any { it.reach(call) != null } else code.reach(target) != null }
+        leadsTo(start.place, listOf(start)) { target, use -> if (use != null) !isPlumbing(use.call) || code.libraries.any { it.reach(use.call) != null } else code.reach(target) != null }
 
     /** Whether the way down from [start], in [place], comes to another class that [isEnd], or to one with such a call. */
-    private suspend fun leadsTo(place: Place, start: Collection<Step>, isEnd: suspend (Place, LibraryCall?) -> Boolean): Boolean {
+    private suspend fun leadsTo(place: Place, start: Collection<Step>, isEnd: suspend (Place, LibraryUse?) -> Boolean): Boolean {
         val seen = HashSet<Step>()
         var open = start
         while (open.isNotEmpty()) {
             seen += open
             val next = LinkedHashSet<Step>()
             for (step in open) for (use in code.uses(step)) when (use) {
-                is LibraryUse -> if (step.place.name != place.name && isEnd(step.place, use.call)) return true
+                is LibraryUse -> if (step.place.name != place.name && isEnd(step.place, use)) return true
                 is OwnUse -> if (!use.hasBlock) for (link in allTargets(step, use).links) {
                     val target = link.step.place
                     if (target.name == place.name) next += link.step
@@ -196,29 +197,34 @@ internal class Walk(
     private val reporters = ConcurrentHashMap<Place, Boolean>()
 
     /**
-     * Rule 5: the app's own crash reporter, analytics, logger or image loader. It hands on what it is given and nothing comes
-     * back. What it reads on the way, such as whether the user agreed, isn't what a path through it is about. A repository
-     * that also reports something has other functions, or does something else with what it is given.
+     * Rule 5: the app's own crash reporter, analytics, logger or image loader. It hands on what it is given, nothing comes
+     * back, and it reaches nothing else but preferences. Those may only say whether the user agreed.
      */
     private suspend fun handsOver(place: Place): Boolean = reporters[place] ?: run {
-        val isReporter = place.isClass && !place.isAbstract && code.mentions(place, REPORTERS)
-        if (!isReporter && !(place.isClass && !place.isAbstract && code.mentions(place, LOGGERS))) return@run false
-        if (isUi(place) || isViewModel(place) || code.reach(place).let { it == Reach.NETWORK || it == Reach.STORAGE }) return@run false
-        val functions = code.steps(place).filter { !it.member.isInit && it.member.hasCode && !code.isPrivate(it.member) }
+        if (!place.isClass || place.isAbstract || isUi(place) || isViewModel(place)) return@run false
+        val isReporter = code.mentions(place, REPORTER_WORDS)
+        if (!isReporter && !code.mentions(place, LOGGER_WORDS)) return@run false
+        val steps = code.steps(place)
+        val functions = steps.filter { !it.member.isInit && it.member.hasCode }
         // Everyone writes to the log, so for that it has to be all that the class does.
-        if (!isReporter) return@run functions.isNotEmpty() && functions.all { handsOver(it, LOGGERS) }
-        val others = functions.filterNot { handsOver(it, REPORTERS + LOGGERS) }
-        others.size < functions.size && !leadsTo(place, others) { target, call -> call == null && code.reach(target).let { it == Reach.NETWORK || it == Reach.STORAGE } }
+        val isTold = isReporter && functions.any { tells(it, LibraryCall::isReporter) } ||
+            functions.any { !code.isPrivate(it.member) } && functions.all { code.isPrivate(it.member) || tells(it, LibraryCall::isLogger) }
+        isTold && steps.none { step -> code.uses(step).any { it is LibraryUse && isData(it) } } &&
+            !leadsTo(place, steps) { target, use -> if (use != null) isData(use) else code.reach(target).let { it == Reach.NETWORK || it == Reach.STORAGE } }
     }.also { reporters[place] = it }
 
-    /** Whether all that [step] does with what it is given is to tell one of [libraries]. */
-    private suspend fun handsOver(step: Step, libraries: List<String>): Boolean {
+    /** Whether a call goes to a network, a table, a worker, or a library that nobody has a rule for. */
+    private suspend fun isData(use: LibraryUse): Boolean =
+        !isPlumbing(use.call) || code.libraries.any { library -> library.reach(use.call).let { it == Reach.NETWORK || it == Reach.STORAGE } } || use.named.any { code.started(it) != null }
+
+    /** Whether [step] only hands on what it is given, to a library that [isFor] that. To change a setting is more than that. */
+    private suspend fun tells(step: Step, isFor: LibraryCall.() -> Boolean): Boolean {
         val uses = code.uses(step)
-        if (uses.none { it is LibraryUse && it.passesParameter && it.call.isIn(libraries) } || !code.isOneWay(step.member)) return false
+        if (uses.none { it is LibraryUse && it.passesParameter && it.call.isFor() } || !code.isOneWay(step.member)) return false
         return uses.none { use ->
             when (use) {
-                is LibraryUse -> use.isStatement && (!isPlumbing(use.call) || code.libraries.any { it.reach(use.call) != null })
-                is OwnUse -> use.isStatement && allTargets(step, use).links.any { link -> code.reach(link.step.place) != null || leadsElsewhere(link.step) }
+                is LibraryUse -> use.isStatement && code.libraries.any { it.reach(use.call) != null }
+                is OwnUse -> use.isStatement && allTargets(step, use).links.any { it.step.place != step.place && code.reach(it.step.place) != null }
             }
         }
     }

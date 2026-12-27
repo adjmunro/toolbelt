@@ -49,7 +49,7 @@ import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtContainerNode
+import org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody
 import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
@@ -537,7 +537,7 @@ internal class BodyReader(
     private fun isStatement(element: KtElement): Boolean {
         var whole: PsiElement = element
         while (whole.parent is KtQualifiedExpression) whole = whole.parent
-        return whole.parent.let { it is KtBlockExpression || it is KtContainerNode }
+        return whole.parent.let { it is KtBlockExpression || it is KtContainerNodeForControlStructureBody }
     }
 
     // Screens

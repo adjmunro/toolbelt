@@ -67,18 +67,27 @@ internal val LIBRARIES: List<LibraryRule> = listOf(
  * Compose libraries, and those for logging, analytics, images, and reading and writing JSON and the like.
  */
 internal fun isPlumbing(call: LibraryCall): Boolean =
-    !call.isFunction || call.isComposable || call.isIn(PLUMBING) || call.receiver?.startsWith("androidx.compose.") == true
+    !call.isFunction || call.isComposable || call.isIn(PLUMBING) || call.isReporter() || call.isLogger() || call.receiver?.startsWith("androidx.compose.") == true
 
-internal fun LibraryCall.isIn(packages: List<String>): Boolean = packages.any { packageName == it || packageName.startsWith("$it.") }
+private fun LibraryCall.isIn(packages: List<String>): Boolean = packages.any { packageName == it || packageName.startsWith("$it.") }
 
-/** What an app reports crashes to, sends its statistics to, or loads images with. */
-internal val REPORTERS = listOf(
+/** For crashes, statistics or images. There are many for the first two, and most say what they are. */
+internal fun LibraryCall.isReporter(): Boolean = isIn(REPORTERS) || name.lowercase().let { "analytics" in it || "crash" in it }
+
+/** Not `com.blogging`, but `HttpLogging` and `org.logging`. */
+internal fun LibraryCall.isLogger(): Boolean = isIn(LOGGERS) || Regex("""(?:Logg|(?<![A-Za-z])logg)(?:er|ing)""") in name
+
+private val REPORTERS = listOf(
     "io.sentry", "org.acra", "com.bugsnag", "com.datadog",
     "com.google.firebase.analytics", "com.google.firebase.crashlytics", "com.google.firebase.perf", "com.mixpanel", "com.amplitude", "com.segment",
     "coil", "coil3", "com.bumptech.glide", "com.squareup.picasso", "com.facebook.fresco", "com.airbnb.lottie",
 )
 
-internal val LOGGERS = listOf("timber", "co.touchlab.kermit", "io.github.aakira.napier", "org.slf4j")
+private val LOGGERS = listOf("timber", "co.touchlab.kermit", "io.github.aakira.napier", "org.slf4j")
+
+/** One of these is in every file with such a call. */
+internal val REPORTER_WORDS = REPORTERS.map { "$it." } + listOf("nalytics", "crash", "Crash")
+internal val LOGGER_WORDS = LOGGERS.map { "$it." } + listOf("ogger", "ogging")
 
 private val PLUMBING = REPORTERS + LOGGERS + listOf(
     // Kotlin, Java, Android and Compose

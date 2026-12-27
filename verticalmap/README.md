@@ -109,7 +109,7 @@ With 60 boxes and 300 functions, a frame takes about 5 ms, and the layout less t
 - What it can't see is in the comment on [`verticalMap`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/VerticalMaps.kt).
 - A class that calls Ktor or builds its own Retrofit is an end, so whatever else it uses isn't on the map. With DataStore or SharedPreferences it is only one if the function leads nowhere else.
 - From the function with the app's navigation in it, the screens it opens aren't followed. Start from a screen instead.
-- A class that only hands things on to a crash reporter, analytics, a logger or an image loader is left out, whatever it reads.
+- A class that only hands things on to a crash reporter, analytics, a logger or an image loader is left out, even if it reads preferences.
 - In a DI module with hundreds of definitions, or a function of thousands of lines, Kotlin itself works out the types in one go. That takes up to a fifth of a second, and starts again if you type a new declaration in the meantime.
 - A class that DI provides in place of a network or storage class counts as one, even if it only reads a file.
 - If two functions of a class have the same name, they share a line, and a click asks which one you mean.

@@ -86,13 +86,13 @@ class LeftOutTest : VerticalMapTestCase() {
         app.LoanRepository -> app.LoanApi
     """
 
-    fun `test rule 5 - a crash reporter of the app's own is left out, whatever it reads`() = check(
+    fun `test rule 5 - a crash reporter of the app's own is left out, though it reads preferences`() = check(
         reported(
             """
-            class SentryReports(private val preferences: SharedPreferences, private val users: UserDao) : Reports {
+            class SentryReports(private val preferences: SharedPreferences) : Reports {
                 override suspend fun report(what: String) {
-                    if (preferences.getString("consent", null) == null) return
-                    val user = users.current()
+                    if (preferences.getBoolean("silent", false)) return
+                    val user = preferences.getString("user", null)
                     Sentry.captureMessage("${'$'}what by ${'$'}user")
                 }
                 fun consent() = preferences.getString("consent", null)
@@ -108,23 +108,42 @@ class LeftOutTest : VerticalMapTestCase() {
         withoutReporter,
     )
 
-    fun `test rule 5 - up from what a crash reporter reads, it is left out as well`() = check(
-        reported(
-            """
-            class SentryReports(private val users: UserDao) : Reports { override suspend fun report(what: String) { Sentry.captureMessage(what + users.current()) } }
-            class UserFragment(private val users: UserDao) : Fragment() { suspend fun show() { println(users.current()) } }
-            class LoanFragment(private val loans: LoanRepository) : Fragment() { suspend fun show() { loans.renew() } }
-            """,
-        ).replace("<caret>", "").replace("fun current()", "fun <caret>current()"),
+    fun `test rule 5 - a crash reporter that also reads a table stays`() = check(
+        reported("class SentryReports(private val users: UserDao) : Reports { override suspend fun report(what: String) { Sentry.captureMessage(what + users.current()) } }"),
         """
-        start: app.UserDao.current
+        start: app.LoanRepository.renew
 
         boxes
-        ui      app.UserFragment : show
+        middle  app.LoanRepository : renew
+        middle  app.SentryReports (app.Reports) : report
+        end     app.LoanApi : renew
         end     app.UserDao : current
 
         arrows
-        app.UserFragment -> app.UserDao
+        app.LoanRepository -> app.LoanApi
+        app.LoanRepository -> app.SentryReports
+        app.SentryReports -> app.UserDao
+        """,
+    )
+
+    fun `test rule 5 - up from what a crash reporter reads, it is left out as well`() = check(
+        reported(
+            """
+            class Consent(private val preferences: SharedPreferences) { fun isGiven() = preferences.getBoolean("consent", false) }
+            class SentryReports(private val consent: Consent) : Reports { override suspend fun report(what: String) { if (consent.isGiven()) Sentry.captureMessage(what) } }
+            class ConsentFragment(private val consent: Consent) : Fragment() { fun show() { println(consent.isGiven()) } }
+            class LoanFragment(private val loans: LoanRepository) : Fragment() { suspend fun show() { loans.renew() } }
+            """,
+        ).replace("<caret>", "").replace("fun isGiven()", "fun <caret>isGiven()"),
+        """
+        start: app.Consent.isGiven
+
+        boxes
+        ui      app.ConsentFragment : show
+        end     app.Consent : isGiven
+
+        arrows
+        app.ConsentFragment -> app.Consent
         """,
     )
 
@@ -183,6 +202,114 @@ class LeftOutTest : VerticalMapTestCase() {
         app.UserFragment -> app.SignInUser
         app.UserFragment -> app.UserRepository
         app.UserRepository -> app.UserDao
+        """,
+    )
+
+    private fun bought(shop: String, middle: String, data: String = "app.ShopApi", function: String = "buy") = check(
+        """
+        // file: app/Shop.kt
+        import com.google.firebase.analytics.FirebaseAnalytics
+        import timber.log.Timber
+
+        interface ShopApi { @POST("buy") suspend fun buy(item: String): Int }
+        @Dao interface OrderDao { @Insert suspend fun insert(order: String): Long }
+        $shop
+        class ShopFragment(private val shop: Shop) : Fragment() { suspend fun <caret>show() { shop.buy("Emma") } }
+        """,
+        """
+        start: app.ShopFragment.show
+
+        boxes
+        ui      app.ShopFragment : show
+        middle  app.Shop : $middle
+        end     $data : $function
+
+        arrows
+        app.Shop -> $data
+        app.ShopFragment -> app.Shop
+        """,
+    )
+
+    fun `test rule 5 - whoever stores something and then logs it stays`() = bought(
+        """
+        class Shop(private val dao: OrderDao) {
+            suspend fun buy(item: String) { val id = dao.insert(item); Timber.d("${'$'}item is ${'$'}id") }
+        }
+        """,
+        "buy", "app.OrderDao", "insert",
+    )
+
+    fun `test rule 5 - whoever asks the network and then tells its analytics stays`() = bought(
+        """
+        class Shop(private val api: ShopApi, private val analytics: FirebaseAnalytics) {
+            suspend fun buy(item: String) { val order = api.buy(item); analytics.logEvent("bought", item + order) }
+        }
+        """,
+        "buy",
+    )
+
+    fun `test rule 5 - whoever also uses a library without a rule stays`() = check(
+        """
+        // file: app/Scans.kt
+        import com.google.firebase.analytics.FirebaseAnalytics
+        import org.barcodes.BarcodeReader
+
+        class ScanRepository(private val reader: BarcodeReader, private val analytics: FirebaseAnalytics) {
+            fun scan(): String = reader.read()
+            fun rate(stars: Int) { analytics.logEvent("rated", stars) }
+        }
+        class ScanFragment(private val scans: ScanRepository) : Fragment() { fun <caret>show() { println(scans.scan()) } }
+        """,
+        """
+        start: app.ScanFragment.show
+
+        boxes
+        ui      app.ScanFragment : show
+        middle  app.ScanRepository : scan
+
+        arrows
+        app.ScanFragment -> app.ScanRepository
+        """,
+    )
+
+    private fun tracked(tracker: String) = check(
+        """
+        // file: app/Books.kt
+        import com.google.firebase.analytics.FirebaseAnalytics
+        import com.example.stats.GoogleAnalytics
+
+        @Dao interface BookDao { @Query("SELECT 1") fun getAll(): Int }
+        $tracker
+        class ScreenReports(private val tracker: Tracker) { fun shown() { tracker.track("books") } }
+        class BookRepository(private val dao: BookDao, private val reports: ScreenReports) { fun <caret>getAll(): Int { reports.shown(); return dao.getAll() } }
+        """,
+        """
+        start: app.BookRepository.getAll
+
+        boxes
+        middle  app.BookRepository : getAll
+        end     app.BookDao : getAll
+
+        arrows
+        app.BookRepository -> app.BookDao
+        """,
+    )
+
+    fun `test rule 5 - a tracker that keeps its analytics in a property is left out, and what only leads to it`() = tracked(
+        """
+        class Tracker(private val preferences: SharedPreferences, private val analytics: FirebaseAnalytics) {
+            fun track(name: String) { if (isOn()) send(name) }
+            private fun isOn() = preferences.getString("on", null) == "yes"
+            private fun send(name: String) { analytics.logEvent(name, 1) }
+        }
+        """,
+    )
+
+    fun `test rule 5 - a tracker with a library whose name says what it is for is left out`() = tracked(
+        """
+        class Tracker(private val preferences: SharedPreferences) {
+            fun track(name: String) { if (preferences.getString("on", null) == "yes") GoogleAnalytics.screen(name) }
+        }
         """,
     )
 

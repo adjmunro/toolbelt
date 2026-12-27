@@ -324,18 +324,18 @@ internal class Code(
 
     private suspend fun Place.isInterface() = read { (code.element as? KtClass)?.isInterface() == true }
 
-    private fun KtFile.mentionsNetworkOrStorage(): Boolean = mentions(libraries.flatMap { it.packages })
+    private fun KtFile.mentionsNetworkOrStorage(): Boolean = mentions(libraries.flatMap { library -> library.packages.map { "$it." } })
 
     /** By its text, as nobody has to import what they write out in full. */
-    private fun KtFile.mentions(packages: List<String>): Boolean = viewProvider.contents.toString().let { text -> packages.any { "$it." in text } }
+    private fun KtFile.mentions(words: List<String>): Boolean = viewProvider.contents.toString().let { text -> words.any { it in text } }
 
-    /** Whether a file with code of the class names one of [packages]. If not, no call in it can be to those. */
-    suspend fun mentions(place: Place, packages: List<String>): Boolean = remember("mentions", place to packages) {
-        (listOf(place) + parents(place)).mapNotNull { it.code.virtualFile }.distinct().any { fileMentions(it, packages) }
+    /** Whether a file with code of the class has one of [words] in it. */
+    suspend fun mentions(place: Place, words: List<String>): Boolean = remember("mentions", place to words) {
+        (listOf(place) + parents(place)).mapNotNull { it.code.virtualFile }.distinct().any { fileMentions(it, words) }
     }
 
-    private suspend fun fileMentions(file: VirtualFile, packages: List<String>): Boolean = remember("fileMentions", file to packages) {
-        read { ktFile(file)?.mentions(packages) == true }
+    private suspend fun fileMentions(file: VirtualFile, words: List<String>): Boolean = remember("fileMentions", file to words) {
+        read { ktFile(file)?.mentions(words) == true }
     }
 
     /** The function of a worker that the library runs. */
