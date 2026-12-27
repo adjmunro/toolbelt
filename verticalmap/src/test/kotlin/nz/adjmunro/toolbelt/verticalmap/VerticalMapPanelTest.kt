@@ -4,6 +4,7 @@ import com.intellij.ide.DataManager
 import com.intellij.ide.impl.HeadlessDataManager
 import com.intellij.ide.ui.LafManager
 import com.intellij.ide.ui.LafManagerListener
+import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionPlaces
 import com.intellij.openapi.actionSystem.ActionUiKind
@@ -273,6 +274,31 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertEquals("from a class like this it asks further", listOf("Open Code", "Start Here"), shown())
     }
 
+    fun `test a class with more than one definition has them all in its menu`() {
+        file(
+            "app/Koin.kt",
+            """
+            class Clock(private val dao: BookDao) { fun tick() = dao.getAll() }
+            val clockModule = module { single { Clock(get()) } }
+            @dagger.Module object BridgeModule {
+                @dagger.Provides fun providesClock(): Clock = org.koin.java.KoinJavaComponent.get(Clock::class.java)
+            }
+            """,
+            "import org.koin.dsl.module",
+        )
+        show("tick()")
+        select("box app.Clock")
+        val group = action("OpenDefinition") as ActionGroup
+        val event = update(group, place = ActionPlaces.getPopupPlace("map"))
+        assertTrue("${panel.map!!.boxes.first { it.name == "app.Clock" }}", event.presentation.isEnabledAndVisible)
+        assertEquals(listOf("app.clockModule", "BridgeModule.providesClock"), group.getChildren(event).map { it.templatePresentation.text })
+        perform(group.getChildren(event)[1])
+        waitFor("the editor") { asked.isNotEmpty() }
+        assertTrue("${asked.single()}", "providesClock" in asked.single().first)
+        select("box app.BookDao")
+        assertFalse(update(group, place = ActionPlaces.getPopupPlace("map")).presentation.isVisible)
+    }
+
     // Keeping up
 
     fun `test after an edit it still opens the right line, says it may be out of date, and draws again on a click`() {
@@ -436,6 +462,12 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         waitFor("the screens") { "Other3Fragment" in boxes() }
         assertTrue("nothing was opened in an editor", asked.isEmpty())
 
+        edit("app/Many.kt") { "// One\n$it" }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        panel.outOfDate.doClick()
+        waitFor("a new map") { !panel.outOfDate.isVisible && !panel.cancel.isVisible }
+        assertTrue("they stay open when the map is drawn again", "Other3Fragment" in boxes())
+
         show("getAll()")
         waitFor("a new map") { "10 screens" in lines() }
         SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("list7")
@@ -479,7 +511,7 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
 
     /** With the caret at the first [text] in any of the files. */
     private fun open(text: String) {
-        val file = listOf("Data", "Ui", "Loans", "Desk", "Many").mapNotNull { myFixture.tempDirFixture.getFile("app/$it.kt") }.first { text in FileDocumentManager.getInstance().getDocument(it)!!.text }
+        val file = listOf("Data", "Ui", "Loans", "Desk", "Many", "Koin").mapNotNull { myFixture.tempDirFixture.getFile("app/$it.kt") }.first { text in FileDocumentManager.getInstance().getDocument(it)!!.text }
         myFixture.openFileInEditor(file)
         myFixture.editor.caretModel.moveToOffset(myFixture.editor.document.text.indexOf(text))
     }

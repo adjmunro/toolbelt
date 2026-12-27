@@ -373,6 +373,13 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         (item.aim as? Aim.Code)?.places?.firstOrNull()?.let { item.text.removeSuffix("()") to it.code }
     }
 
+    /** Where DI says how to make the selected class, if that is more than its label says. */
+    val definitionsOfSelected: List<CodeLink> get() = selectedBox()?.let { it.labels + it.passedOnBy }?.takeIf { it.size > 1 }.orEmpty()
+
+    fun open(link: CodeLink) {
+        canvas.selectedItem()?.let { openCode(it, goThere = true) { placesOf(project, listOf(link)) } }
+    }
+
     val hasInterface: Boolean get() = selectedBox()?.interfaces?.isNotEmpty() == true
 
     fun openSelected() {

@@ -1,11 +1,15 @@
 package nz.adjmunro.toolbelt.verticalmap
 
 import com.intellij.codeInsight.hint.HintManager
+import com.intellij.openapi.actionSystem.ActionGroup
 import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.wm.ToolWindowManager
+import nz.adjmunro.toolbelt.verticalmap.picture.Aim
 
 /** The map the event came from. The buttons at the top of the tool window aren't in it, and neither is a shortcut elsewhere. */
 internal fun panel(e: AnActionEvent): VerticalMapPanel? = if (!VerticalMapFeature.isEnabled) null else e.getData(VerticalMapPanel.PANEL)
@@ -61,8 +65,25 @@ internal class ForwardAction : MapAction({ it.canGoForward }, { it.go(1) })
 
 internal class FitVerticalMapAction : MapAction({ it.map != null }, { it.canvas.fit() })
 
-internal class OpenCodeAction : MapAction({ it.canvas.selectedItem()?.aim is nz.adjmunro.toolbelt.verticalmap.picture.Aim.Code }, { it.openSelected() })
+internal class OpenCodeAction : MapAction({ it.canvas.selectedItem()?.aim is Aim.Code }, { it.openSelected() })
 
 internal class OpenInterfaceAction : MapAction({ it.hasInterface }, { it.openInterface() })
+
+/** With Hilt and Koin in one app, a class can have a definition in each. */
+internal class OpenDefinitionGroup : ActionGroup(), DumbAware {
+    init {
+        templatePresentation.isPopupGroup = true
+    }
+
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabledAndVisible = panel(e)?.definitionsOfSelected.orEmpty().isNotEmpty()
+    }
+
+    override fun getChildren(e: AnActionEvent?): Array<AnAction> = e?.let(::panel)?.let { panel ->
+        panel.definitionsOfSelected.map { link -> DumbAwareAction.create(link.name.split('.').takeLast(2).joinToString(".")) { panel.open(link) } }.toTypedArray()
+    } ?: EMPTY_ARRAY
+}
 
 internal class StartHereAction : MapAction({ it.startOfSelected != null }, { panel -> panel.startOfSelected?.let { (name, code) -> panel.startFrom(name, code) } })

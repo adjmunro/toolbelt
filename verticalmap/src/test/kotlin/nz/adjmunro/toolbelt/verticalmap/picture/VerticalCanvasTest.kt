@@ -207,6 +207,15 @@ class VerticalCanvasTest : BasePlatformTestCase() {
         assertTrue("they open nothing", opened.isEmpty())
     }
 
+    fun `test the way back is the one it came, and not the nearest`() {
+        draw("ui* One : go\nui Two : go\nui Three : go\nend Dao : get\nOne.go > Dao.get\nTwo.go > Dao.get\nThree.go > Dao.get")
+        for (screen in listOf("One", "Two", "Three")) {
+            canvas.select(canvas.drawing.indexOf("function $screen.go"))
+            assertEquals("function Dao.get", press(KeyEvent.VK_RIGHT))
+            assertEquals("function $screen.go", press(KeyEvent.VK_LEFT))
+        }
+    }
+
     fun `test the arrow keys skip what is inside a box, as state is on the way to who fills it`() {
         draw("ui* Screen\nvm Model : load, state\nend Dao : get\nScreen > Model.state\nModel.state > Model.load\nModel.load > Dao.get")
         canvas.select(canvas.drawing.indexOf("function Model.state"))

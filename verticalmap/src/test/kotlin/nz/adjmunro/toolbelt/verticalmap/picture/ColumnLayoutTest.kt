@@ -180,10 +180,24 @@ class ColumnLayoutTest : TestCase() {
     fun `test an arrow is level or clearly isn't`() {
         // The worker of the bakery: two columns of middle boxes, and two ends that are too close to be level with everything.
         val parts = listOf(UI, MIDDLE, MIDDLE, MIDDLE, END, END)
-        val heights = listOf(76.0, 56.0, 92.0, 56.0, 76.0, 76.0)
         val links = listOf(0 to 1, 1 to 2, 2 to 3, 3 to 4, 1 to 5).map { LayoutLink(it.first, it.second) }
-        val layout = layOutColumns(parts.zip(heights) { part, height -> box(part, height) }, links)
-        for (curve in layout.routes.flatten()) assertFalse("$curve", abs(curve.y1 - curve.y2) in 0.1..7.0)
+        for (source in 40..160 step 4) for (end in 40..120 step 4) {
+            val heights = listOf(76.0, 56.0, source.toDouble(), 56.0, end.toDouble(), 76.0)
+            val layout = layOutColumns(parts.zip(heights) { part, height -> box(part, height) }, links)
+            for (curve in layout.routes.flatten()) assertFalse("$source and $end: $curve", abs(curve.y1 - curve.y2) in 0.1..7.0)
+        }
+    }
+
+    fun `test a long line has no bends if there is room for it`() {
+        // Past a ViewModel, two boxes in the middle and their lines, which all pull it their way.
+        val parts = listOf(UI, UI, VIEW_MODEL, MIDDLE, MIDDLE, END, END)
+        val links = listOf(0 to 2, 2 to 3, 3 to 4, 4 to 5, 1 to 6, 3 to 5).map { LayoutLink(it.first, it.second) }
+        for (height in 30..200 step 10) {
+            val layout = layOutColumns(parts.map { box(it, if (it == MIDDLE) height.toDouble() else 60.0) }, links)
+            val line = layout.routes[4]
+            assertTrue("it is long", line.size > 5)
+            assertEquals("$height: ${line.map { it.y1 }}", 1, line.drop(1).map { Math.round(it.y1 * 100) }.distinct().size)
+        }
     }
 
     fun `test nothing at all, and a single box`() {

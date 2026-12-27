@@ -140,6 +140,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
                 functions = steps.filter { it.place.isClass && !it.member.isInit }.groupBy({ it.member.name!! }, { it.member.code })
                     .map { (function, code) -> MapFunction(function, code.distinct()) }.sortedBy { it.name },
                 labels = labels(provided.map { it.first }),
+                passedOnBy = provided.map { it.first }.filter { it.passesOn }.map { it.label }.distinctBy { it.name }.sortedBy { it.name } - labels(provided.map { it.first }).toSet(),
                 openedBy = box.flatMap { drawing.openedBy[it].orEmpty() }.distinctBy { it.name }.sortedBy { it.name },
                 notes = box.flatMapTo(LinkedHashSet()) { drawing.notes[it].orEmpty() }.toList(),
                 code = box.map { it.code },

@@ -43,7 +43,7 @@ Open it with View, Tool Windows, Module Map, or its button at the bottom left. I
 
 [`layOut`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/MapLayout.kt) finds a place for everything. It gives each module a column, orders the columns so that few arrows cross, and lines things up. The same modules always give the same map. It is our own code and knows nothing about Swing.
 
-[`MapCanvas`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/MapCanvas.kt) paints it. When there are more lines in sight than it can draw smoothly in time, they have rough edges while you move, and a smooth picture made in the background replaces them once you stop.
+[`MapCanvas`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/MapCanvas.kt) paints it. Moving, zooming, selecting and typing come from [`canvas`](../canvas/README.md), which the vertical map uses too. When there are more lines in sight than it can draw smoothly in time, they have rough edges while you move, and a smooth picture made in the background replaces them once you stop.
 
 [`ModuleMapPanel`](src/main/kotlin/nz/adjmunro/toolbelt/modulemap/ModuleMapPanel.kt) reads the modules again after a sync, an edit to a script, saved or not, and when files come or go. Reading and layout happen off the EDT. While the tool window is hidden, it only makes sure that it knows what the scripts said at the last sync. Switched off, it does nothing.
 

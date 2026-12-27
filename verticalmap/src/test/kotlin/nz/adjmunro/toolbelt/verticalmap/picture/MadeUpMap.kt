@@ -55,7 +55,7 @@ internal fun madeUpMap(text: String, change: (MapBox) -> MapBox = { it }): Verti
         change(
             MapBox(
                 box, part, isNetwork = word.startsWith("net"), isAskedByViewModels = name != box, interfaces = emptyList(),
-                functions = functions.map { MapFunction(it.removeSuffix("*"), listOf(NO_CODE)) }, labels = emptyList(), openedBy = emptyList(), notes = emptyList(), code = listOf(NO_CODE),
+                functions = functions.map { MapFunction(it.removeSuffix("*"), listOf(NO_CODE)) }, labels = emptyList(), passedOnBy = emptyList(), openedBy = emptyList(), notes = emptyList(), code = listOf(NO_CODE),
             ),
         )
     }

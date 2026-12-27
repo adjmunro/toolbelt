@@ -44,6 +44,8 @@
     <group id="nz.adjmunro.toolbelt.verticalmap.Popup">
       <reference ref="nz.adjmunro.toolbelt.verticalmap.OpenCode"/>
       <reference ref="nz.adjmunro.toolbelt.verticalmap.OpenInterface"/>
+      <group id="nz.adjmunro.toolbelt.verticalmap.OpenDefinition" class="nz.adjmunro.toolbelt.verticalmap.OpenDefinitionGroup"
+          text="Open DI Definition" popup="true"/>
       <separator/>
       <reference ref="nz.adjmunro.toolbelt.verticalmap.StartHere"/>
     </group>

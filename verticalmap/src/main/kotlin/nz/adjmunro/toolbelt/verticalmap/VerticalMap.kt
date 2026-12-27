@@ -45,6 +45,8 @@ data class MapBox(
     val functions: List<MapFunction>,
     /** The DI definitions that provide it. */
     val labels: List<CodeLink>,
+    /** Other DI definitions, which only pass on what one of [labels] makes. */
+    val passedOnBy: List<CodeLink>,
     /** What opens it, if it is a screen. */
     val openedBy: List<CodeLink>,
     val notes: List<MapNote>,
