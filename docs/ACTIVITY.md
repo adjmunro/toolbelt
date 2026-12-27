@@ -73,12 +73,14 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-27 | main | Adam said to start step 1 of the vertical map, then to go on with everything on the list. After the map: 4.3, 5.1, 5.2 and 5.4, planned in `docs/DESIGN.md` | in progress |
 | 2026-12-27 | agent: hand lists | What belongs on six maps, listed by hand, and a made-up multiplatform sample. In the scratchpad, `vertical/expected` and `vertical/sample`. It found four gaps in the rules | done |
 | 2026-12-27 | agent: timing | Now in Android, AnkiDroid and the sample in the off-screen IDE, and how long its searches take. Branch `worktree-agent-ad348f93b1143fe91`, results in `vertical/env/results.md`. Ten searches in a row in AnkiDroid: 0.4 s, and 2.7 s right after adding a function. No commits | done |
-| 2026-12-27 | agent: search | `verticalmap`, the search only. Branch `worktree-agent-aba46f2eebd95995c`. First run on real projects: under 3 s for each map, 16 of 90 boxes missing and 1 wrong. Fixing the causes | in progress |
+| 2026-12-27 | agent: search | `verticalmap`, the search only. Branch `worktree-agent-aba46f2eebd95995c`. First run on real projects: under 3 s for each map, 16 of 90 boxes missing and 1 wrong. After fixing the causes 0 and 1, and on six maps it hadn't seen 3 and 7 of 54 | step 1 passed |
 | 2026-12-27 | main | The off-screen IDE rewrote `.knownPackages`, 16 bytes, in Adam's Android SDK. It has a copy of the SDK now. Told Adam | done |
 | 2026-12-27 | agent: catalogues | 4.3, 5.1, 5.2 and 5.4. Branch `worktree-agent-afe953e349f79fdc8`, 191 tests | built, not merged |
-| 2026-12-27 | agent: review 10 | The catalogue additions, with test-quality. Probes on `review-catalogs-later` | in progress |
-| 2026-12-27 | agent: hand lists | Six more, which the search's builder doesn't see, in `vertical/holdout`. They decide whether the map gets built. Compare with `python3 -I vertical/compare.py` | in progress |
+| 2026-12-27 | agent: review 10 | The catalogue additions, with test-quality. Probes on `review-catalogs-later`. 4 must-fix, all in the fixes for scripts. Being fixed | done |
+| 2026-12-27 | agent: hand lists | Six more, which the search's builder doesn't see, in `vertical/holdout`. They decide whether the map gets built. Draw and compare with `vertical/unseen.sh <name>` | done |
 | 2026-12-27 | main | Usage limit at about 12:40, reset at 15:10. All three agents resumed | done |
+| 2026-12-27 | agent: review 11 | The vertical map's search, with test-quality. Findings in `vertical/review-search.md`, probes on `review-vertical-search` | in progress |
+| 2026-12-27 | agent: vertical map | The picture, getting around, and closing boxes, on top of the search's branch. Shares a new module `canvas` with the module map. Branch `worktree-agent-a59c4b1b01b868d34` | in progress |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
