@@ -86,6 +86,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-27 | main | Moved to a new conversation at about 21:45, which joined the search and the drawing on `vertical-map-final` | done |
 | 2026-12-27 | agent: review 13 | The joined vertical map, without test-quality, which Adam paused to save usage. Probes on `review-vertical-final`. 1 must-fix: the fix for `single { }` made real Koin definitions of a library's type count as uses. 3 smaller ones. All fixed on `vertical-map-fixes`. A second look, with 400 random maps, found one more small one, fixed too | done |
 | 2026-12-27 | agent: a look off screen | The vertical map on AnkiDroid, Now in Android and the sample, in light and dark. Found that the keyboard's menu lost the selection on a map zoomed far out. Fixed and seen again. No log entry has a stack with the plugin in it. New pictures for the README | done |
+| 2026-12-28 | main | Merged the vertical map. Final run on `main`: 1,635 tests pass, verifier Compatible, zip built. The 14 maps drawn once more: of 144 boxes 2 are missing and 3 wrong. Everything on the list is done. Not pushed | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
