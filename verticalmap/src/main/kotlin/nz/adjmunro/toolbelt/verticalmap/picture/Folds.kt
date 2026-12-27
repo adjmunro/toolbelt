@@ -95,7 +95,14 @@ internal class Folds private constructor(
     private fun with(openings: List<Opening>) = Folds(map, around, first, openings)
 
     /** With what was opened in [before], which is the same map drawn earlier. */
-    fun openedLike(before: Folds) = with(before.openings)
+    fun openedLike(before: Folds) = with(before.openings.mapNotNull(::stillHiding))
+
+    /** [opening] with what closing it would hide on this map, as the code may have shrunk since. Null if that is nothing. */
+    private fun stillHiding(opening: Opening): Opening? = when (opening) {
+        is Opening.OfPart -> first.folded[opening.part]?.let { opening.copy(count = it.size) }
+        is Opening.OfBoxes -> opening.boxes.intersect(first.boxes).takeIf { it.isNotEmpty() }?.let { opening.copy(boxes = it) }
+        is Opening.OfList -> opening.takeIf { map.boxes.any { it.name == opening.at && it.functions.size > MOST_LISTED } }
+    }
 
     /** What was opened last of all that has to do with [box]: it was opened there, or the box came with it. */
     fun lastOpeningOf(box: String): Opening? = openings.lastOrNull { opening ->
