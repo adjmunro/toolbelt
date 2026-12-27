@@ -7,10 +7,13 @@ import com.intellij.util.ui.UIUtil
 import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
 import nz.adjmunro.toolbelt.canvas.LineStyle
 import nz.adjmunro.toolbelt.canvas.MapColors
+import nz.adjmunro.toolbelt.canvas.MapView
 import nz.adjmunro.toolbelt.verticalmap.MapBox
 import nz.adjmunro.toolbelt.verticalmap.MapNote
 import nz.adjmunro.toolbelt.verticalmap.MapSpot
 import nz.adjmunro.toolbelt.verticalmap.Part
+import java.awt.Color
+import java.awt.Cursor
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.event.ActionEvent
@@ -21,6 +24,7 @@ import java.awt.event.MouseWheelEvent
 import java.awt.image.BufferedImage
 import javax.accessibility.AccessibleState
 import javax.swing.KeyStroke
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** The map as someone uses it, with a made-up one that has no code behind it. */
@@ -99,7 +103,7 @@ class VerticalCanvasTest : BasePlatformTestCase() {
         val (from, to) = if (item.kind == ItemKind.BOX) box.y + 7 to box.y + 20 else box.y + 1 to box.bottom - 1
         val back = MapColors.background
         return (box.x.toInt() + 8 until box.right.toInt() - 8).maxOf { x ->
-            (from.toInt()..to.toInt()).maxOf { y -> java.awt.Color(picture.getRGB(x, y)).let { kotlin.math.abs(it.red - back.red) + kotlin.math.abs(it.green - back.green) + kotlin.math.abs(it.blue - back.blue) } }
+            (from.toInt()..to.toInt()).maxOf { y -> Color(picture.getRGB(x, y)).let { abs(it.red - back.red) + abs(it.green - back.green) + abs(it.blue - back.blue) } }
         }
     }
 
@@ -174,10 +178,10 @@ class VerticalCanvasTest : BasePlatformTestCase() {
     fun `test labels, what opens a screen and notes are lines of their own`() {
         draw("ui* Screen\nend Dao : getAll\nScreen > Dao.getAll") {
             if (it.name == "Dao") it.copy(labels = listOf(link("app.DataModule.providesDao"), link("app.di.httpModule"), link("app.Holder.Companion.dao")), notes = listOf(MapNote.MoreUses, usedThrough("app.Source")))
-            else it.copy(openedBy = listOf(link("app.AppNavigation")))
+            else it.copy(openedBy = listOf(link("app.AppNavigation"), link("app.MainActivity.onCreate")))
         }
         val lines = canvas.drawing.items.associate { it.text to it.aim }
-        assertTrue("$lines", lines.keys.containsAll(listOf("[DataModule]", "[httpModule]", "[Holder]", "opened by AppNavigation", "More uses. Keep looking?", "Used through Source")))
+        assertTrue("$lines", lines.keys.containsAll(listOf("[DataModule]", "[httpModule]", "[Holder]", "opened by AppNavigation", "opened by MainActivity.onCreate", "More uses. Keep looking?", "Used through Source")))
         assertEquals("app.DataModule.providesDao", (lines.getValue("[DataModule]") as Aim.Code).places.single().name)
         assertEquals("app.AppNavigation", (lines.getValue("opened by AppNavigation") as Aim.Code).places.single().name)
         assertSame(Aim.KeepLooking, lines.getValue("More uses. Keep looking?"))
@@ -190,7 +194,54 @@ class VerticalCanvasTest : BasePlatformTestCase() {
         assertEquals(14, (line.aim as Aim.Code).places.size)
     }
 
+    fun `test the second click of a double click is ignored if the first has put something else there`() {
+        val map = madeUpMap("end* Dao\n" + (1..12).joinToString("\n") { "ui Screen$it : show\nScreen$it.show > Dao" })
+        val folds = Folds.of(map)
+        fun picture(folds: Folds) = picture(map, folds, AboutCode(), UIUtil.getLabelFont())
+        val group = Folds.groupOf(Part.UI)
+        canvas = VerticalCanvas().apply {
+            size = Dimension(900, 400)
+            show(picture(folds))
+            onOpen = { item, goThere -> opened += item.text to goThere; if (item.aim is Aim.Open) showOpened(picture(folds.open(group)), group) }
+        }
+        val point = at(keyOf(group))
+        for (count in 1..3) for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) mouse(id, point, MouseEvent.BUTTON1, count)
+        assertTrue("something else is there now", canvas.itemAt(point) >= 0)
+        assertEquals(listOf("12 screens" to false), opened)
+        assertNull("and it isn't selected either", canvas.drawing.indexOf(canvas.selected))
+        for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED)) mouse(id, point, MouseEvent.BUTTON1, 1)
+        assertEquals("a click of its own counts", 2, opened.size)
+    }
+
+    fun `test a note that leads nowhere does nothing, and doesn't promise to`() {
+        draw("ui* Screen\nend Dao\nScreen > Dao") { if (it.name == "Dao") it.copy(notes = listOf(usedThrough("app.Source"))) else it }
+        val note = canvas.drawing.items.indexOfFirst { it.kind == ItemKind.NOTE }
+        val (forNote, forBox) = listOf(note, canvas.drawing.indexOf("box Dao")!!).map { canvas.accessibleContext.getAccessibleChild(it).accessibleContext.accessibleAction }
+        assertEquals(0, forNote.accessibleActionCount)
+        assertFalse(forNote.doAccessibleAction(0))
+        assertEquals("Open code", forBox.getAccessibleActionDescription(0))
+        pointAt(canvas.drawing.items[note].key)
+        assertEquals(Cursor.DEFAULT_CURSOR, canvas.cursor.type)
+        pointAt("box Dao")
+        assertEquals(Cursor.HAND_CURSOR, canvas.cursor.type)
+    }
+
     // Keys
+
+    fun `test a menu from the keyboard is about what is selected`() {
+        draw(size = Dimension(700, 300))
+        for (scale in listOf(1.0, 2.5)) for (index in canvas.drawing.items.indices) {
+            canvas.moveTo(MapView(scale, 0.0, 0.0))
+            canvas.select(index)
+            // As the IDE's own action does it.
+            val point = checkNotNull(canvas.bestPopupPosition) { "nowhere for ${canvas.selected}" }
+            canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0, 0, point.x, point.y, 1, true))
+            assertEquals(canvas.drawing.items[index].key, canvas.selected)
+            assertTrue("$point is in sight", canvas.contains(point))
+        }
+        canvas.select(null)
+        assertNull(canvas.bestPopupPosition)
+    }
 
     fun `test the arrow keys follow the path, there and back`() {
         draw()
@@ -244,6 +295,10 @@ class VerticalCanvasTest : BasePlatformTestCase() {
         assertEquals("function LibraryDao.insert", canvas.selected)
         search.findAndSelectElement("BookDto")
         assertEquals("data BookDto", canvas.selected)
+
+        draw { if (it.name == "BookRepository") it.copy(interfaces = listOf("app.Shelves")) else it }
+        SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("Shelves")
+        assertEquals("an interface isn't always named like its implementation", "interface BookRepository", canvas.selected)
 
         val asked = ArrayList<MapSpot>()
         draw((1..9).joinToString("\n") { "ui Screen$it : show$it\nScreen$it.show$it > Dao" } + "\nend* Dao : ${(10..30).joinToString { "get$it" }}")
@@ -332,18 +387,102 @@ class VerticalCanvasTest : BasePlatformTestCase() {
             assertEquals("not shrunk until nobody can read it", scale, canvas.view.scale)
             val screens = canvas.drawing.boxes.filter { it.part == Part.UI }.map { canvas.view.toScreen(it.bounds) }
             assertEquals(40, screens.size)
-            assertTrue("one of them is at $before", screens.any { kotlin.math.abs(it.x - before.x) < 1 && kotlin.math.abs(it.y - before.y) < 1 })
+            assertTrue("one of them is at $before", screens.any { abs(it.x - before.x) < 1 && abs(it.y - before.y) < 1 })
         }
     }
 
     fun `test the headings stay in sight`() {
         draw(size = Dimension(900, 200))
-        canvas.moveTo(nz.adjmunro.toolbelt.canvas.MapView(1.0, 0.0, 0.0))
         val lane = canvas.drawing.lanes.last().bounds
-        canvas.moveTo(nz.adjmunro.toolbelt.canvas.MapView(1.0, -lane.x + 20, -60.0))
+        fun strip(y: Double): List<Int> {
+            canvas.moveTo(MapView(1.0, -lane.x + 20, y))
+            val picture = paint()
+            return (0 until 29).flatMap { row -> (22 until lane.width.toInt()).map { picture.getRGB(it, row) } }
+        }
+        val written = strip(-60.0)
+        assertTrue("it has letters in it", written.distinct().size > 3)
+        assertEquals("the same wherever the map is", written, strip(-90.0))
+        val atHome = strip(0.0)
+        assertEquals("and the same as at the top of the map, below its round corners", atHome.drop(8 * (lane.width.toInt() - 22)), written.drop(8 * (lane.width.toInt() - 22)))
+    }
+
+    fun `test a heading that stays at the top hides what is under it, for clicks and for the arrow keys too`() {
+        draw(size = Dimension(1600, 200))
+        val row = item("function LibraryDao.insert")
+        canvas.moveTo(MapView(1.0, 0.0, -row.box.y + 5))
+        val point = Point(row.box.centerX.toInt(), 5 + row.box.height.toInt() / 2)
+        assertEquals("under the heading", -1, canvas.itemAt(point))
+        mouse(MouseEvent.MOUSE_PRESSED, point, MouseEvent.BUTTON1)
+        mouse(MouseEvent.MOUSE_RELEASED, point, MouseEvent.BUTTON1)
+        assertTrue(opened.isEmpty())
+        canvas.select(canvas.drawing.indexOf(row.key), isScrolling = true)
+        assertTrue("it comes out from under it", canvas.view.toScreen(row.box).y >= canvas.drawing.headingHeight)
+        val now = canvas.view.toScreen(row.box)
+        assertEquals(canvas.drawing.indexOf(row.key), canvas.itemAt(Point(now.centerX.toInt(), now.centerY.toInt())))
+    }
+
+    // Lines and outlines, to the pixel
+
+    private fun colorAt(picture: BufferedImage, x: Double, y: Double) = Color(picture.getRGB((canvas.view.x + x * canvas.view.scale).toInt(), (canvas.view.y + y * canvas.view.scale).toInt()))
+
+    private fun isNear(a: Color, b: Color) = abs(a.red - b.red) + abs(a.green - b.green) + abs(a.blue - b.blue) < 60
+
+    fun `test the start has an outline, and nothing else does`() {
+        draw("ui Screen\nvm* Model\nScreen > Model")
+        canvas.moveTo(MapView(1.0, 20.0, 0.0))
         val picture = paint()
-        val background = picture.getRGB(24, 4)
-        assertTrue("there is something written at the top", (30..140).any { x -> (8..26).any { y -> picture.getRGB(x, y) != background } })
+        val (screen, model) = listOf("Screen", "Model").map { name -> canvas.drawing.boxes.first { it.name == name }.bounds }
+        assertTrue(isNear(MapColors.text, colorAt(picture, model.centerX, model.y - 3)))
+        assertFalse(isNear(MapColors.text, colorAt(picture, screen.centerX, screen.y - 3)))
+    }
+
+    fun `test an arrow that ends at the start isn't covered by its outline`() {
+        draw("ui Screen\nvm* Model\nScreen > Model")
+        canvas.moveTo(MapView(1.0, 20.0, 0.0))
+        val end = canvas.drawing.arrows.single().route.last()
+        assertTrue(isNear(MapColors.arrow, colorAt(paint(), end.x2 - 3, end.y2)))
+        canvas.select(canvas.drawing.indexOf("box Screen"))
+        assertTrue("nor if it is lit", isNear(MapColors.accent, colorAt(paint(), end.x2 - 3, end.y2)))
+    }
+
+    fun `test the head of an arrow points where the arrow goes`() {
+        draw("ui* One\nui Two\nvm Model\nOne > Two\nOne > Model")
+        canvas.moveTo(MapView(1.0, 40.0, 0.0))
+        val picture = paint()
+        val (down, right) = canvas.drawing.arrows.map { it.route.last() }.partition { it.x1 == it.x2 }.let { (down, right) -> down.single() to right.single() }
+        fun isDrawn(x: Double, y: Double) = isNear(MapColors.arrow, colorAt(picture, x, y))
+        // Wide behind the point, and as thin as a line beside it.
+        val back = if (down.y2 > down.y1) -5 else 5
+        assertTrue(isDrawn(down.x2 - 2, down.y2 + back) && isDrawn(down.x2 + 1, down.y2 + back))
+        assertTrue(isDrawn(right.x2 - 6, right.y2 - 2) && isDrawn(right.x2 - 6, right.y2 + 1))
+        assertFalse(isDrawn(down.x2 - 5, down.y2 + back / 5) || isDrawn(right.x2 - 1, right.y2 - 4))
+    }
+
+    fun `test what is selected has a border`() {
+        draw()
+        canvas.moveTo(MapView(1.0, 20.0, 0.0))
+        for ((key, inset) in listOf("box BookRepository" to 0, "function BookRepository.sync" to 2, "data Loan" to 0)) {
+            val box = item(key).box
+            fun edge() = colorAt(paint(), box.centerX, box.y)
+            canvas.select(null)
+            assertFalse(key, isNear(MapColors.accent, edge()))
+            canvas.select(canvas.drawing.indexOf(key))
+            assertTrue("$key, ${edge()}", isNear(MapColors.accent, edge()))
+        }
+    }
+
+    fun `test a map that was fitted in doesn't shrink out of reach`() {
+        draw(size = Dimension(350, 200))
+        val before = MapView(1.0, 0.0, 0.0)
+        canvas.fit()
+        assertTrue(canvas.view.scale < 0.55)
+        canvas.keepReadable(before)
+        assertEquals(1.0, canvas.view.scale)
+        draw()
+        canvas.fit()
+        val fitted = canvas.view
+        canvas.keepReadable(before)
+        assertEquals("one that can be read stays as it is", fitted, canvas.view)
     }
 
     fun `test sixty boxes with three hundred functions stay smooth`() {

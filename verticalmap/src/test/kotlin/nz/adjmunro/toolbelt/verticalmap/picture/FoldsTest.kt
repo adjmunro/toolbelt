@@ -110,9 +110,66 @@ class FoldsTest : TestCase() {
     fun `test opening a box with a great many behind it brings the nearest`() {
         val map = madeUpMap("ui* Screen\nmiddle Hub\nScreen > Hub\n" + (1..5).joinToString("\n") { chain("Hub", "Chain$it-", 30) })
         val folds = Folds.of(map)
-        val opened = folds.behind.keys.fold(folds) { all, name -> all.open(name) }
-        assertTrue("some came", opened.shown(map).size > folds.shown(map).size)
-        assertTrue("and some are still behind", opened.behind.isNotEmpty())
+        for ((name, count) in folds.behind) {
+            val came = folds.open(name).shown(map) - folds.shown(map).toSet()
+            assertTrue("$count are behind $name, and ${came.size} came", came.size in 1..MANY_BOXES)
+            // The next ones in the same chain, without a gap.
+            val (chain, last) = name.split('-')
+            assertEquals((1..came.size).map { "$chain-${last.toInt() + it}" }, came)
+            assertEquals(count - came.size, folds.open(name).behind.values.sum() - (folds.behind - name).values.sum())
+        }
+    }
+
+    fun `test what is right behind a box comes even if that is a great many`() {
+        val map = madeUpMap("ui* Screen\nmiddle Hub\nScreen > Hub\n" + (1..40).joinToString("\n") { "middle Part$it\nHub > Part$it\nend Dao$it\nPart$it > Dao$it" })
+        val folds = Folds.of(map)
+        val came = folds.open("Hub").shown(map).toSet() - folds.shown(map).toSet()
+        assertTrue("$came", came.isNotEmpty() && came.all { it.startsWith("Part") })
+        assertTrue("every one of them", folds.open("Hub").shown(map).toSet().containsAll((1..40).map { "Part$it" }))
+    }
+
+    // Closing again
+
+    fun `test screens can fold again, by way of any of them`() {
+        val map = screens(9)
+        val folds = Folds.of(map)
+        assertNull("nothing is open", folds.lastOpeningOf("Screen3"))
+        val opened = folds.open(Folds.groupOf(Part.UI))
+        assertNull("that has nothing to do with it", opened.lastOpeningOf("Dao"))
+        val opening = opened.lastOpeningOf("Screen3")!!
+        assertEquals(Folds.Opening.OfPart(Part.UI, 9), opening)
+        assertEquals(folds.shown(map), opened.close(opening).shown(map))
+        assertNull(opened.close(opening).lastOpeningOf("Screen3"))
+    }
+
+    fun `test what was behind a box can close again, with whatever was opened inside it`() {
+        val map = madeUpMap("ui* Screen\n" + (1..3).joinToString("\n") { chain("Screen", "Chain$it-", 60) })
+        val folds = Folds.of(map)
+        val first = folds.behind.keys.first { it.startsWith("Chain1-") }
+        val once = folds.open(first)
+        val second = once.behind.keys.first { it.startsWith("Chain1-") }
+        val twice = once.open(second)
+        assertEquals("the last one first", second, twice.lastOpeningOf(second)!!.at)
+        assertEquals(once.shown(map), twice.close(twice.lastOpeningOf(second)!!).shown(map))
+        val both = twice.lastOpeningOf(first)!!
+        assertEquals(first, both.at)
+        assertEquals("nothing is left without the box it came from", folds.shown(map), twice.close(both).shown(map))
+    }
+
+    fun `test closing one leaves the others open`() {
+        val map = madeUpMap("ui* Screen\n" + chain("Screen", "Left", 20) + "\n" + chain("Screen", "Right", 20))
+        val opened = Folds.of(map).open("Left12").open("Right12")
+        val left = opened.close(opened.lastOpeningOf("Left12")!!)
+        assertFalse("Left20" in left.shown(map))
+        assertTrue("Right20" in left.shown(map))
+    }
+
+    fun `test a long list can be short again`() {
+        val map = madeUpMap("end* Dao : ${(10..40).joinToString { "f$it" }}")
+        val box = map.boxes.single()
+        val opened = Folds.of(map).listAll("Dao")
+        assertEquals(31, opened.listed(box).size)
+        assertEquals(Folds.LISTED, opened.close(opened.lastOpeningOf("Dao")!!).listed(box).size)
     }
 
     fun `test whatever is searched for comes into sight, wherever it is`() {

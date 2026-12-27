@@ -125,6 +125,12 @@ internal class MapPicture(
         return arrowsByEnds[ends]?.let(arrows::get)
     }
 
+    /** How high the strip is that a heading takes up. */
+    val headingHeight: Double = 30 * JBUIScale.scale(1f).toDouble()
+
+    /** The parts whose heading has to move down to [top], where the sight begins, as their own top is above that. */
+    fun lanesUnder(top: Double): List<PictureLane> = lanes.filter { it.bounds.y < top && it.bounds.bottom >= top + headingHeight }
+
     /** What stands out with [item]. */
     fun pathOf(item: PictureItem): Path? = if (item.kind == ItemKind.DATA) paths?.between(item.spots) else paths?.through(item.spots)
 
@@ -142,6 +148,7 @@ internal class MapPicture(
 
 internal fun keyOf(box: String) = "box $box"
 internal fun keyOf(box: String, function: String) = "function $box.$function"
+internal fun keyOfInterface(box: String) = "interface $box"
 internal fun keyOfRest(box: String) = "rest $box"
 internal fun keyOf(data: MapData) = "data ${data.name}"
 
@@ -156,8 +163,12 @@ internal val Part.heading: String
 internal fun shortName(name: String) = name.substringAfterLast('.')
 
 /** Where a definition is, as that says more than what it is called: `DataModule` for `app.di.DataModule.bindsBooks`. */
-private fun labelName(name: String): String =
-    name.split('.').filter { it != "Companion" }.let { parts -> parts.getOrNull(parts.size - 2)?.takeIf { it.first().isUpperCase() } ?: parts.last() }
+private fun labelName(name: String): String = classIn(name) ?: name.substringAfterLast('.')
+
+/** `MainActivity` for `app.MainActivity.onCreate`. Null for a function outside a class. */
+private fun classIn(name: String): String? = name.split('.').filter { it != "Companion" }.let { parts -> parts.getOrNull(parts.size - 2)?.takeIf { it.first().isUpperCase() } }
+
+internal fun countOf(part: Part, count: Int) = "$count ${if (part == Part.UI) "screens" else "ViewModels"}"
 
 /** What the picture of a map shows of the code beyond what the search says. */
 internal class AboutCode(
@@ -199,7 +210,8 @@ private class PictureMaker(
 
     /** One line of a box, before it has a place. */
     private inner class Line(val key: String, val text: String, val kind: ItemKind, val tip: String, val aim: Aim, val spots: Set<MapSpot>, val isFirstOfGroup: Boolean = false) {
-        val label = shorten(text, kind, WIDEST * scale)
+        // An interface is written as Kotlin does it.
+        val label = (if (kind == ItemKind.INTERFACE) ": " else "") + shorten(text, kind, WIDEST * scale)
         val width = widthOf(label, kind)
         val height = heights.getValue(kind)
     }
@@ -268,9 +280,8 @@ private class PictureMaker(
         val lines = ArrayList<Line>()
         lines += Line(keyOf(box.name), display(box.name, null), ItemKind.BOX, box.name, Aim.Code(links(box.name, box.code)), spots)
         if (box.interfaces.isNotEmpty()) {
-            // As Kotlin writes it.
-            val names = ": " + box.interfaces.joinToString { shortName(it) }
-            lines += Line("interface ${box.name}", names, ItemKind.INTERFACE, box.interfaces.joinToString("\n"), lines.first().aim, spots)
+            val names = box.interfaces.joinToString { shortName(it) }
+            lines += Line(keyOfInterface(box.name), names, ItemKind.INTERFACE, box.interfaces.joinToString("\n"), lines.first().aim, spots)
         }
         val listed = folds.listed(box)
         for (function in listed) {
@@ -285,7 +296,7 @@ private class PictureMaker(
         if (box.openedBy.size > MOST_OPENERS) {
             details += Line("opened by ${box.name}", "opened from ${box.openedBy.size} places", ItemKind.OPENED_BY, box.openedBy.joinToString("\n") { it.name }, Aim.Code(box.openedBy), spots)
         } else for (opener in box.openedBy) {
-            details += Line("opened by ${box.name} ${opener.name}", "opened by ${shortName(opener.name)}", ItemKind.OPENED_BY, opener.name, Aim.Code(listOf(opener)), spots)
+            details += Line("opened by ${box.name} ${opener.name}", "opened by ${listOfNotNull(classIn(opener.name), shortName(opener.name)).distinct().joinToString(".")}", ItemKind.OPENED_BY, opener.name, Aim.Code(listOf(opener)), spots)
         }
         for (label in box.labels) details += Line("label ${box.name} ${label.name}", "[${labelName(label.name)}]", ItemKind.LABEL, "Provided by ${label.name}", Aim.Code(listOf(label)), spots)
         for (note in box.notes) details += when (note) {
@@ -300,7 +311,7 @@ private class PictureMaker(
 
     private fun foldedDraft(name: String, boxes: List<MapBox>): Draft {
         val part = boxes.first().part
-        val text = "${boxes.size} ${if (part == Part.UI) "screens" else "ViewModels"}"
+        val text = countOf(part, boxes.size)
         val spots = boxes.flatMapTo(LinkedHashSet()) { box -> box.functions.map { MapSpot(box.name, it.name) } + MapSpot(box.name, null) }
         val names = boxes.map { shortName(it.name) }
         val tip = (names.take(LISTED) + if (names.size > LISTED) listOf("and ${names.size - LISTED} more") else emptyList()).joinToString("\n")

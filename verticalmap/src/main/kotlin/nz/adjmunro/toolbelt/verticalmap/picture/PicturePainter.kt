@@ -34,14 +34,13 @@ internal val Part.tint: MapColors.Tint
 /** Paints what is in [clip], which is on screen, with [g]. */
 internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val picture: MapPicture, view: MapView) : CanvasPainter(g, clip, view) {
     private val scale = JBUIScale.scale(1f).toDouble()
-
-    /** For whatever isn't a name in the code. The theme's own grey is hard to read on a tint. */
-    private val secondary: Color get() = ColorUtil.mix(MapColors.background, MapColors.text, 0.62)
-    private val link: Color get() = JBUI.CurrentTheme.Link.Foreground.ENABLED
+    private val ink = Ink()
 
     /** Everything, all of it [isFaded] if something is to stand out from it. If it has to be [isQuick], many lines get rough edges. */
     fun paintAll(isFaded: Boolean, isQuick: Boolean) {
         for (lane in picture.lanes) paintLane(lane)
+        // Before the arrows, or it would cover the heads of those that end there.
+        for (box in picture.boxes) if (box.isStart) paintStart(box, isFaded)
         paintArrows(picture.lines, shade(MapColors.arrow, isFaded), 1f, isQuick)
         for (box in picture.boxes) paintBox(box, isFaded)
         paintStrip(isFaded)
@@ -53,8 +52,9 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         val item = picture.items[focused]
         val path = picture.pathOf(item) ?: return
         val arrows = path.calls.mapNotNullTo(LinkedHashSet(), picture::arrowOf)
-        paintArrows(MapLines(arrows.map { it.style to it.route }), MapColors.accent, 1.6f)
         val boxes = (path.spots.mapNotNull { picture.numberOf(it.box) } + item.owner).filter { it >= 0 }.toSortedSet()
+        for (number in boxes) if (picture.boxes[number].isStart) paintStart(picture.boxes[number], isFaded = false)
+        paintArrows(MapLines(arrows.map { it.style to it.route }), MapColors.accent, 1.6f)
         for (number in boxes) paintBox(picture.boxes[number], isFaded = false, path.spots, focused)
         for (data in picture.items) if (data.kind == ItemKind.DATA && (data === item || item.kind != ItemKind.DATA && data.spots.any { it in path.spots })) paintData(data, isFaded = false)
         if (selected != null) paintSelection(picture.items[selected], isFaded = selected != focused)
@@ -76,7 +76,7 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         val font = picture.fonts.heading
         if (isTooSmall(font.size2D)) return
         g.font = font
-        g.color = secondary
+        g.color = ink.of(ItemKind.LABEL, laneColor(lane), isFaded = false)
         // Still in sight if only the left of a wide part isn't.
         val width = g.getFontMetrics(font).stringWidth(lane.part.heading) + 2 * LANE_INSET * scale
         val x = view.toMapX(0.0).coerceIn(lane.bounds.x, max(lane.bounds.x, lane.bounds.right - width))
@@ -85,11 +85,10 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
 
     /** Where the top of a part is out of sight, its heading moves down to where the sight begins. Last of all, as it is above the boxes. */
     fun paintHeadings(top: Double) {
-        for (lane in picture.lanes) {
-            val height = 30 * scale
-            if (lane.bounds.y >= top || lane.bounds.bottom < top + height || !isInSight(lane.bounds)) continue
+        for (lane in picture.lanesUnder(top)) {
+            if (!isInSight(lane.bounds)) continue
             g.color = laneColor(lane)
-            g.fill(Rectangle2D.Double(lane.bounds.x, top, lane.bounds.width, height))
+            g.fill(Rectangle2D.Double(lane.bounds.x, top, lane.bounds.width, picture.headingHeight))
             paintHeading(lane, top)
         }
     }
@@ -115,7 +114,6 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         g.color = shade(tint.border, isFaded)
         g.stroke = BasicStroke(lineWidth)
         g.draw(shape)
-        if (box.isStart) paintStart(box, isFaded)
         if (box.ruleY != null) {
             g.color = shade(ColorUtil.mix(tint.fill, tint.border, 0.5), isFaded)
             g.draw(Line2D.Double(box.bounds.x + 1, box.ruleY, box.bounds.right - 1, box.ruleY))
@@ -123,7 +121,7 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         for (number in box.lines) {
             val item = picture.items[number]
             val isOff = path != null && (item.kind == ItemKind.FUNCTION || item.aim is Aim.ListAll) && item.spots.none { it in path }
-            paintLine(item, isFaded || isOff)
+            paintLine(item, isFaded || isOff, on = shade(tint.fill, isFaded))
         }
     }
 
@@ -134,23 +132,14 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         g.draw(rounded(Bounds(box.bounds.x - around, box.bounds.y - around, box.bounds.width + 2 * around, box.bounds.height + 2 * around), 10 * scale))
     }
 
-    private fun paintLine(item: PictureItem, isFaded: Boolean) {
+    private fun paintLine(item: PictureItem, isFaded: Boolean, on: Color) {
         val font = picture.fonts.of(item.kind)
         if (isTooSmall(font.size2D)) return
         g.font = font
-        g.color = shade(
-            when (item.kind) {
-                ItemKind.BOX, ItemKind.FUNCTION, ItemKind.DATA -> MapColors.text
-                ItemKind.MORE -> link
-                ItemKind.NOTE -> if (item.aim is Aim.KeepLooking) link else secondary
-                else -> secondary
-            },
-            isFaded,
-        )
+        g.color = ink.of(item.kind, on, isFaded, isLink = item.kind == ItemKind.MORE || item.aim is Aim.KeepLooking)
         g.drawString(item.label, textX(item), textY(item))
         if (item.isStart) {
             // The outline shows the box, and this the line.
-            g.color = shade(MapColors.text, isFaded)
             g.fill(Ellipse2D.Double(item.box.x + 3.5 * scale, item.box.centerY - 1.5 * scale, 3.5 * scale, 3.5 * scale))
         }
     }
@@ -191,7 +180,7 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         val font = picture.fonts.heading
         if (isTooSmall(font.size2D)) return
         g.font = font
-        g.color = secondary
+        g.color = ink.of(ItemKind.LABEL, MapColors.background, isFaded = false)
         val metrics = g.getFontMetrics(font)
         picture.dataHeading?.let { (x, y) -> g.drawString(DATA_HEADING, (x + LANE_INSET * scale).toFloat(), (y + (metrics.ascent - metrics.descent) / 2.0).toFloat()) }
         g.color = shade(MapColors.arrow, isFaded)
@@ -212,7 +201,7 @@ internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val pictur
         g.color = shade(tint.border, isFaded)
         g.stroke = BasicStroke(lineWidth)
         g.draw(shape)
-        paintLine(item, isFaded)
+        paintLine(item, isFaded, on = shade(tint.fill, isFaded))
     }
 
     private fun rounded(bounds: Bounds, arc: Double = 8 * scale) = RoundRectangle2D.Double(bounds.x, bounds.y, bounds.width, bounds.height, arc, arc)

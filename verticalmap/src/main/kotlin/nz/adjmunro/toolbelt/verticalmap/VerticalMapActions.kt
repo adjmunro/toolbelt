@@ -10,6 +10,8 @@ import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.wm.ToolWindowManager
 import nz.adjmunro.toolbelt.verticalmap.picture.Aim
+import nz.adjmunro.toolbelt.verticalmap.picture.Folds
+import nz.adjmunro.toolbelt.verticalmap.picture.countOf
 
 /** The map the event came from. The buttons at the top of the tool window aren't in it, and neither is a shortcut elsewhere. */
 internal fun panel(e: AnActionEvent): VerticalMapPanel? = if (!VerticalMapFeature.isEnabled) null else e.getData(VerticalMapPanel.PANEL)
@@ -67,7 +69,26 @@ internal class FitVerticalMapAction : MapAction({ it.map != null }, { it.canvas.
 
 internal class OpenCodeAction : MapAction({ it.canvas.selectedItem()?.aim is Aim.Code }, { it.openSelected() })
 
-internal class OpenInterfaceAction : MapAction({ it.hasInterface }, { it.openInterface() })
+internal class OpenInterfaceAction : MapAction({ it.canOpenInterface }, { it.openInterface() }) {
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        // Grey during indexing, as it will be there again.
+        e.presentation.isVisible = panel(e)?.hasInterface == true || !e.isFromContextMenu
+    }
+}
+
+/** What a click has opened, the last of it first. */
+internal class CloseAgainAction : MapAction({ it.openingOfSelected != null }, { it.closeSelected() }) {
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.text = when (val opening = panel(e)?.openingOfSelected) {
+            is Folds.Opening.OfPart -> "Close ${countOf(opening.part, opening.count).replaceFirst(" s", " S")}"
+            is Folds.Opening.OfBoxes -> if (opening.boxes.size == 1) "Close 1 Box" else "Close ${opening.boxes.size} Boxes"
+            is Folds.Opening.OfList -> "Show Fewer Functions"
+            null -> templateText
+        }
+    }
+}
 
 /** With Hilt and Koin in one app, a class can have a definition in each. */
 internal class OpenDefinitionGroup : ActionGroup(), DumbAware {
