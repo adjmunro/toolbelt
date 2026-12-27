@@ -27,7 +27,9 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.ComponentUtil
 import com.intellij.ui.PopupHandler
+import com.intellij.ui.components.ZoomableViewport
 import com.intellij.ui.speedSearch.SpeedSearchSupply
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
 import nz.adjmunro.toolbelt.canvas.Bounds
@@ -48,6 +50,7 @@ import java.awt.image.BufferedImage
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -243,15 +246,14 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     }
 
     fun `test a pinch zooms from where it started`() {
+        // Not in the corner of what the IDE asks, so that the point has to become one of the canvas.
+        panel.border = JBUI.Borders.empty(30, 40, 0, 0)
+        panel.doLayout()
         val at = middleOf(":app")
-        canvas.magnificationStarted(at)
-        canvas.magnify(0.3)
-        canvas.magnify(1.0)
-        canvas.magnificationFinished(1.0)
+        pinch(at, 0.3, 1.0)
         assertEquals(2.0, canvas.view.scale, 0.001)
         assertTrue(middleOf(":app").distance(at) <= 1.0)
-        canvas.magnificationStarted(at)
-        canvas.magnify(-1.0)
+        pinch(at, -1.0)
         assertEquals("as far out as it was in", 1.0, canvas.view.scale, 0.001)
     }
 
@@ -464,6 +466,16 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
         entries.first { it.accessibleName == ":app" }.accessibleAction.doAccessibleAction(0)
         waitFor("the editor") { edited() == "app/build.gradle.kts" }
+    }
+
+    /** The IDE asks what each component at the pointer is inside, and never the component itself. */
+    private fun pinch(at: Point, vararg steps: Double) {
+        val viewport = checkNotNull(SwingUtilities.getAncestorOfClass(ZoomableViewport::class.java, canvas)) { "no pinch can reach the map" }
+        val zoomable = viewport as ZoomableViewport
+        assertNotNull(zoomable.magnificator)
+        zoomable.magnificationStarted(SwingUtilities.convertPoint(canvas, at, viewport))
+        steps.forEach(zoomable::magnify)
+        zoomable.magnificationFinished(steps.last())
     }
 
     private fun include(vararg paths: String) = save("settings.gradle.kts", paths.joinToString("\n") { "include(\"$it\")" })

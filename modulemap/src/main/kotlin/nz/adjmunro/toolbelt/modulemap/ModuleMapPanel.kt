@@ -20,6 +20,7 @@ import com.intellij.psi.PsiManager
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBPanel
+import com.intellij.ui.components.ZoomableViewport
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -36,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
 import nz.adjmunro.toolbelt.canvas.MapView
+import nz.adjmunro.toolbelt.canvas.PinchZoom
 import nz.adjmunro.toolbelt.gradlemodel.GradleChanges
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import java.awt.BorderLayout
@@ -43,7 +45,7 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** The tool window. It reads the modules while it is on screen, and does nothing while it is hidden. */
 internal class ModuleMapPanel(private val project: Project, val canvas: MapCanvas = MapCanvas()) :
-    JBPanel<ModuleMapPanel>(BorderLayout()), UiDataProvider, Disposable {
+    JBPanel<ModuleMapPanel>(BorderLayout()), UiDataProvider, Disposable, ZoomableViewport by PinchZoom(canvas) {
     /** The last one read. Being the same again doesn't count as a change. */
     private val map = MutableStateFlow<ModuleMap?>(null)
     private val options = MutableStateFlow(MapOptions(ModuleMapSettings.getInstance().showTests, null, UIUtil.getLabelFont()))

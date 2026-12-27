@@ -27,6 +27,7 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
+import com.intellij.ui.components.ZoomableViewport
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
@@ -42,6 +43,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.canvas.CanvasSpeedSearch
 import nz.adjmunro.toolbelt.canvas.MapView
+import nz.adjmunro.toolbelt.canvas.PinchZoom
 import nz.adjmunro.toolbelt.verticalmap.picture.AboutCode
 import nz.adjmunro.toolbelt.verticalmap.picture.Aim
 import nz.adjmunro.toolbelt.verticalmap.picture.Folds
@@ -64,7 +66,7 @@ internal class VerticalMapScope(val scope: CoroutineScope)
 
 /** The tool window: the map, what there is to say about it, and the maps before and after it. Belongs to the EDT. */
 internal class VerticalMapPanel(private val project: Project, val canvas: VerticalCanvas = VerticalCanvas()) :
-    JBPanel<VerticalMapPanel>(BorderLayout()), UiDataProvider, Disposable {
+    JBPanel<VerticalMapPanel>(BorderLayout()), UiDataProvider, Disposable, ZoomableViewport by PinchZoom(canvas) {
     private val scope = project.service<VerticalMapScope>().scope.let { CoroutineScope(it.coroutineContext + SupervisorJob(it.coroutineContext.job)) }
 
     /** A map with everything needed to show it again. */

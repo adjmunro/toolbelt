@@ -1,8 +1,6 @@
 package nz.adjmunro.toolbelt.canvas
 
 import com.intellij.openapi.util.SystemInfoRt
-import com.intellij.ui.components.Magnificator
-import com.intellij.ui.components.ZoomableViewport
 import com.intellij.ui.popup.PopupOwner
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.ComponentWithEmptyText
@@ -42,10 +40,10 @@ import kotlin.math.pow
 
 /**
  * Shows a [Drawing] and lets you move around in it. What the items look like and what they do is up to each map. [title] is
- * what a screen reader calls it.
+ * what a screen reader calls it. Pinches only reach it through a [PinchZoom].
  */
 abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String, empty: D) :
-    JComponent(), Accessible, ZoomableViewport, ComponentWithEmptyText, PopupOwner {
+    JComponent(), Accessible, ComponentWithEmptyText, PopupOwner {
     var drawing: D = empty
         private set
     var view = MapView()
@@ -221,26 +219,6 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
         val (dx, dy) = shift(box.x, box.right, width) to shift(box.y, box.bottom, height, margin + coveredAtTop)
         if (dx != 0.0 || dy != 0.0) moveTo(view.movedBy(dx, dy))
     }
-
-    // The trackpad. The IDE looks for a component with this interface under the pointer.
-
-    private var pinchedAt = Point()
-    private var pinchedFrom = MapView()
-
-    override fun getMagnificator(): Magnificator = Magnificator { _, at -> at }
-
-    override fun magnificationStarted(at: Point) {
-        pinchedAt = at
-        pinchedFrom = view
-    }
-
-    override fun magnify(magnification: Double) {
-        // Counted from the start of the gesture. As the IDE does it, so that in and out are the same distance.
-        val factor = if (magnification < 0) 1 / (1 - magnification) else 1 + magnification
-        zoom(pinchedFrom.scale * factor / view.scale, pinchedAt)
-    }
-
-    override fun magnificationFinished(magnification: Double) = Unit
 
     // The selection
 

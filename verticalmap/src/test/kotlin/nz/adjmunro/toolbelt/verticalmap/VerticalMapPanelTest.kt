@@ -34,7 +34,9 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
 import com.intellij.testFramework.replaceService
 import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl
+import com.intellij.ui.components.ZoomableViewport
 import com.intellij.ui.speedSearch.SpeedSearchSupply
+import com.intellij.util.ui.JBUI
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,11 +44,14 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.verticalmap.picture.ItemKind
+import nz.adjmunro.toolbelt.verticalmap.picture.PictureItem
 import java.awt.Dimension
 import java.awt.Point
 import java.awt.datatransfer.DataFlavor
 import java.awt.event.InputEvent
 import java.awt.event.MouseEvent
+import java.awt.geom.Point2D
+import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import kotlin.math.roundToInt
 import kotlin.time.Duration
@@ -792,7 +797,34 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         }
     }
 
+    // Zooming
+
+    fun `test a pinch zooms the map from where it started`() {
+        show("press()")
+        // Not in the corner of what the IDE asks, so that the point has to become one of the canvas.
+        panel.setSize(1600, 600)
+        panel.border = JBUI.Borders.empty(30, 40, 0, 0)
+        panel.doLayout()
+        val at = middleOf(boxOf("BookFragment"))
+        fun under() = canvas.view.run { Point2D.Double(toMapX(at.x.toDouble()), toMapY(at.y.toDouble())) }
+        val before = under()
+        val viewport = checkNotNull(SwingUtilities.getAncestorOfClass(ZoomableViewport::class.java, canvas)) { "no pinch can reach the map" }
+        val zoomable = viewport as ZoomableViewport
+        assertNotNull(zoomable.magnificator)
+        zoomable.magnificationStarted(SwingUtilities.convertPoint(canvas, at, viewport))
+        zoomable.magnify(1.0)
+        zoomable.magnificationFinished(1.0)
+        assertEquals(2.0, canvas.view.scale, 0.001)
+        assertTrue("$before was under the pointer, now ${under()}", under().distance(before) <= 1.0)
+    }
+
     // Helpers
+
+    /** The item for the title of a box, which is all of the box. */
+    private fun boxOf(name: String) = canvas.drawing.items.single { it.kind == ItemKind.BOX && it.text == name }
+
+    private fun middleOf(item: PictureItem) = canvas.view.toScreen(item.box).let { Point(it.centerX.roundToInt(), it.centerY.roundToInt()) }
+
 
     /** Performs it on what is selected, and says what the menu called it. Null if it wasn't there. */
     private fun closeAgain(): String? {
