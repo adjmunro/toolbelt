@@ -16,13 +16,13 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.ui.AnimatedIcon
+import com.intellij.ui.ColoredListCellRenderer
 import com.intellij.ui.PopupHandler
 import com.intellij.ui.SimpleTextAttributes
 import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
-import com.intellij.ui.dsl.listCellRenderer.listCellRenderer
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -50,6 +50,7 @@ import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.Point
 import java.util.concurrent.CancellationException
+import javax.swing.JList
 import kotlin.time.Duration
 
 /** The coroutines of the tool window end with the project, or with the plugin. */
@@ -399,9 +400,11 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
 
     private fun showChoice(title: String, places: List<CodePlace>, at: Point, onChosen: (CodePlace) -> Unit) {
         JBPopupFactory.getInstance().createPopupChooserBuilder(places).setTitle(title)
-            .setRenderer(listCellRenderer {
-                text(value.text)
-                text(value.location) { foreground = greyForeground }
+            .setRenderer(object : ColoredListCellRenderer<CodePlace>() {
+                override fun customizeCellRenderer(list: JList<out CodePlace>, value: CodePlace, index: Int, selected: Boolean, hasFocus: Boolean) {
+                    append(value.text)
+                    append("  ${value.location}", SimpleTextAttributes.GRAYED_ATTRIBUTES)
+                }
             })
             .setNamerForFiltering { it.text }
             .setItemChosenCallback { onChosen(it) }

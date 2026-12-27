@@ -1,6 +1,7 @@
 package nz.adjmunro.toolbelt.verticalmap.picture
 
 import com.intellij.ui.ColorUtil
+import com.intellij.ui.scale.JBUIScale
 import com.intellij.util.ui.JBUI
 import nz.adjmunro.toolbelt.canvas.Bounds
 import nz.adjmunro.toolbelt.canvas.CanvasPainter
@@ -32,7 +33,7 @@ internal val Part.tint: MapColors.Tint
 
 /** Paints what is in [clip], which is on screen, with [g]. */
 internal class PicturePainter(g: Graphics2D, clip: Rectangle, private val picture: MapPicture, view: MapView) : CanvasPainter(g, clip, view) {
-    private val scale = JBUI.scale(1f).toDouble()
+    private val scale = JBUIScale.scale(1f).toDouble()
 
     /** For whatever isn't a name in the code. The theme's own grey is hard to read on a tint. */
     private val secondary: Color get() = ColorUtil.mix(MapColors.background, MapColors.text, 0.62)
