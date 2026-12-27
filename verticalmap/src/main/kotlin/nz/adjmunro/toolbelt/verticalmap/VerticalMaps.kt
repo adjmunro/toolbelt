@@ -77,7 +77,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
             .filterKeys { (from, to) -> from in shown && to in shown }
             .map { (ends, isDashed) -> MapArrow(ends.first, ends.second, isDashed.all { it }) }
         val states = drawing.steps.filter { walk.part(it.place) == Part.VIEW_MODEL }.mapNotNullTo(HashSet()) { code.stateOf(it.member) }
-        val data = drawing.steps.filter { walk.part(it.place) >= Part.MIDDLE }.flatMap { code.data(it) }
+        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }.flatMap { code.data(it) }
             .filter { it.isCertain || it.link.name !in states }.map { it.link }.distinctBy { it.name }
         return VerticalMap(name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name })
     }
@@ -111,7 +111,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
             val byDi = provided.flatMap { it.second }.map { it.name }.toSet()
             MapBox(
                 name = name,
-                part = walk.part(box.first()),
+                part = steps.map { walk.part(it) }.minOrNull() ?: walk.part(box.first()),
                 interfaces = (interfaces.intersect(byDi).ifEmpty { byDi }.ifEmpty { interfaces } - name).sorted(),
                 functions = steps.filter { it.place.isClass && !it.member.isInit }.groupBy({ it.member.name!! }, { it.member.code })
                     .map { (function, code) -> MapFunction(function, code.distinct()) }.sortedBy { it.name },

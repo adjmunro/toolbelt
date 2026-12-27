@@ -569,7 +569,11 @@ class PathTest : VerticalMapTestCase() {
             suspend fun logIn() { tokens.save(api.logIn()); remember() }
             private fun remember() { preferences.edit().putString("name", "Emma") }
         }
-        class Greeting(private val preferences: SharedPreferences) { fun name() = preferences.getString("name", "") }
+        class Greeting(private val preferences: SharedPreferences, private val api: SessionApi) {
+            fun name() = read("name")
+            private fun read(key: String) = preferences.getString(key, "")
+            suspend fun renew() = api.logIn()
+        }
         class SessionViewModel(private val session: SessionRepository, private val greeting: Greeting) : ViewModel() {
             suspend fun <caret>logIn() { session.logIn(); greeting.name() }
         }

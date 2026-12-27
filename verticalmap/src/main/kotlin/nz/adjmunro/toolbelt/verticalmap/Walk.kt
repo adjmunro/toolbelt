@@ -68,7 +68,7 @@ internal class Walk(
         // Something private that leads nowhere itself, such as a cache, only helps the others.
         val helpers = if (isClass) start.filterTo(HashSet()) { step -> code.isPrivate(step.member) && step !in down.await().kept() } else emptySet()
         addKept(drawing, up.await(), isUp = true, up.await().kept(except = if (isClass) start.filterTo(HashSet()) { isStarted(it.place) } else emptySet()) - helpers)
-        addKept(drawing, down.await(), isUp = false, down.await().kept(except = if (isClass) start.filterTo(HashSet()) { part(it.place) == Part.END } else emptySet()))
+        addKept(drawing, down.await(), isUp = false, down.await().kept(except = if (isClass) start.filterTo(HashSet()) { part(it) == Part.END } else emptySet()))
         for ((step, links) in up.await()) if (step in start && links.openedBy.isNotEmpty()) drawing.openedBy[step.place] = links.openedBy
         // A class is there with whatever leads somewhere. A function is there because the user asked for it.
         if (!isClass) drawing.steps += start
@@ -142,15 +142,25 @@ internal class Walk(
         place.outer != null -> part(place.outer)
         isUi(place) -> Part.UI
         isViewModel(place) || isShared(place) -> Part.VIEW_MODEL
-        // A repository that keeps a token in its preferences is not at the bottom, if it also asks the network.
-        code.reach(place).let { it != null && (it != Reach.SETTINGS || !leadsElsewhere(place)) } -> Part.END
+        code.reach(place) != null -> Part.END
         else -> Part.MIDDLE
     }.also { parts[place] = it }
 
-    /** Whether any other class that [place] uses, near or far, is a possible end. This is for finding its part, so it can't ask for those. */
-    private suspend fun leadsElsewhere(place: Place): Boolean {
+    private val partsOfSteps = ConcurrentHashMap<Step, Part>()
+
+    /**
+     * The same for one of its functions. A repository that keeps a token in its preferences is not at the bottom of the map if
+     * it also asks the network, so with a key-value store it depends on what the function does.
+     */
+    suspend fun part(step: Step): Part = partsOfSteps[step] ?: part(step.place).let { part ->
+        if (part == Part.END && reach(step.place) == Reach.SETTINGS && leadsElsewhere(step)) Part.MIDDLE else part
+    }.also { partsOfSteps[step] = it }
+
+    /** Whether it uses any other class, near or far, that is a possible end. This is for finding the part, so it can't ask for those. */
+    private suspend fun leadsElsewhere(start: Step): Boolean {
+        val place = start.place
         val seen = HashSet<Step>()
-        var open: Collection<Step> = code.steps(place)
+        var open: Collection<Step> = listOf(start)
         while (open.isNotEmpty()) {
             seen += open
             val next = LinkedHashSet<Step>()
@@ -200,7 +210,7 @@ internal class Walk(
         }
     }
 
-    private suspend fun rank(place: Place): Int = part(place).ordinal
+    private suspend fun rank(step: Step): Int = part(step).ordinal
 
     private val standIns = ConcurrentHashMap<Place, Reach>()
 
@@ -217,7 +227,7 @@ internal class Walk(
 
     private suspend fun findBelow(step: Step): Links {
         // Rule 4: the first network or storage class is the end.
-        if (part(step.place) == Part.END) return Links(isEnd = true, reach = setOfNotNull(reach(step.place)))
+        if (part(step) == Part.END) return Links(isEnd = true, reach = setOfNotNull(reach(step.place)))
         val links = ArrayList<Link>()
         val reach = HashSet<Reach>()
         val unclear = HashMap<Place, List<Step>>()
@@ -237,7 +247,7 @@ internal class Walk(
                 // Rule 7: whoever writes state doesn't use what others write to it. `state.value = state.value.copy()` reads it too.
                 if (use.member in written || !isFollowed(step, use)) continue
                 val targets = targets(step, use)
-                links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && isBelow(it.step.place, step.place) }
+                links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && isBelow(it.step, step) }
                 if (targets.usedThrough != null) unclear[targets.usedThrough] = implementations(targets.usedThrough, use.member)
             }
         }
@@ -261,6 +271,7 @@ internal class Walk(
             if (explore(code.steps(place), ::below).kept().isNotEmpty()) continue
             standIns[place] = reach
             parts[place] = Part.END
+            partsOfSteps.keys.removeIf { it.place == place }
             below.keys.removeIf { it.place == place }
             down.keys.removeAll(inside.toSet())
             for (step in outside) down[step] = below(step)
@@ -298,8 +309,8 @@ internal class Walk(
     }
 
     /** Rule 3. A worker often has the function that enqueues it in its companion object, and that is a way down to it too. */
-    private suspend fun isBelow(place: Place, from: Place) =
-        rank(place) >= rank(from) || place.outer != null && code.started(place.outer) != null
+    private suspend fun isBelow(step: Step, from: Step) =
+        rank(step) >= rank(from) || step.place.outer != null && code.started(step.place.outer) != null
 
     /** Rule 9: a library that only a base class calls says nothing about this screen. */
     private suspend fun Step.isOwn() = member.writtenIn == place || member.writtenIn.name == place.name || part(place) != Part.UI && part(place) != Part.VIEW_MODEL
@@ -360,7 +371,7 @@ internal class Walk(
         } else if (link != null) {
             if (use.opening != null && step.member.isComposable) code.link(user)?.let { openedBy += it }
             // The block that navigation shows belongs to the screen in it, and not to the function with every screen of the app.
-            for (reader in use.screens.ifEmpty { listOf(from) }) if (rank(reader.place) <= rank(step.place)) links += Link(reader, link.through, via = link.via)
+            for (reader in use.screens.ifEmpty { listOf(from) }) if (rank(reader) <= rank(step)) links += Link(reader, link.through, via = link.via)
         } else if (targets.usedThrough != null && (code.member(step.place, use.member) as? Code.Found.Here)?.member == step.member) {
             // Rule 10: nothing shows whether this class is meant.
             if (targets.usedThrough in code.parents(step.place)) notes += MapNote.UsedThrough(targets.usedThrough.name)
@@ -573,7 +584,7 @@ internal class Walk(
         var isFound = false
         for (call in code.arguments(composable, parameters)) {
             val links = call.uses.filterIsInstance<OwnUse>().flatMap { use ->
-                targets(call.from, use).links.filter { rank(it.step.place) > Part.UI.ordinal }.map { link -> Triple(use.screens.filter { it.member == composable.member }.ifEmpty { listOf(call.from) }, link, use) }
+                targets(call.from, use).links.filter { part(it.step) != Part.UI }.map { link -> Triple(use.screens.filter { it.member == composable.member }.ifEmpty { listOf(call.from) }, link, use) }
             }
             val down = exploreDown(links.map { it.second.step })
             val kept = down.kept()
@@ -598,7 +609,7 @@ internal class Walk(
      * and down to the network, and both ways to what is on the map already, because leaving out that link would be odd.
      */
     private suspend fun fillTables(drawing: Drawing) {
-        val ends = drawing.steps.filter { part(it.place) == Part.END }
+        val ends = drawing.steps.filter { part(it) == Part.END }
         val reached = ends.mapNotNullTo(HashSet()) { reach(it.place) } + drawing.reach.values.flatten()
         if (Reach.NETWORK in reached) return
         val shown = drawing.steps.mapTo(HashSet()) { it.place.name }
@@ -612,7 +623,7 @@ internal class Walk(
                 val down = exploreDown(listOf(source))
                 addKept(drawing, down, isUp = false, down.kept { _, links -> Reach.NETWORK in links.reach })
                 val known = down.filterKeys { it.place.name in shown || it.place == source.place }
-                addKept(drawing, known, isUp = false, known.kept { step, _ -> parts[step.place] == Part.END })
+                addKept(drawing, known, isUp = false, known.kept { step, links -> links.isEnd && partsOfSteps[step] == Part.END })
                 val callers = explore(listOf(source)) { step ->
                     if (step.place.name in shown && step.place != source.place) Links(isEnd = true)
                     else solid(above(step)).let { Links(it.to, isEnd = it.isEnd && isWorker(step.place)) }
