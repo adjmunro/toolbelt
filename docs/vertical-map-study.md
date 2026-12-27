@@ -100,7 +100,7 @@ For whoever builds it. The design has the short version.
 
 1. From the start, go up to what uses it and down to what it uses. Never turn round, except for rules 6 and 8.
 2. Calls, property reads and writes, and function references count. Being mentioned in a constructor or a signature doesn't.
-3. Going down only moves towards the data, and going up only towards the UI. Moving within one part is fine. One exception: no path is cut into a class that seems to hold a ViewModel's state, whichever column it is in. That is a class with state, named by only one ViewModel, where all the state that ViewModel shows is handed on from it.
+3. Going down only moves towards the data, and going up only towards the UI. Moving within one part is fine. A path is never cut because a class ended up in the wrong part: a repository whose state a ViewModel only passes on still leads to its use cases.
 4. End at a screen, or at anything else that Android starts, at the top: a worker, service, receiver, home screen widget, content provider, or the Application class. End at the first network or storage class at the bottom. A class that uses DataStore or SharedPreferences besides other things only ends the path where the function leads nowhere else. An interface counts as network or storage if any of its implementations in main code is, because a debug variant may read a file instead. A screen is an Activity, a Fragment, or a composable that navigation or `setContent` opens. So is one with an annotation that generates its navigation. Its box lists what opens it, or whoever names its generated destination.
 5. Keep a box only if it leads to one of those ends. A library without a rule counts as a possible end: whoever calls it keeps its box, and the walk goes on from there. The exceptions are a short list of loggers, analytics, image loaders, and libraries that only read or write JSON and the like. A class of the project that hands over to one of those, such as its own crash reporter, is left out as well, unless it reaches a network or a table besides. Reading preferences doesn't save it. If only the start is left, show one step each way.
 6. If the map reaches storage but not the network, add whatever fills that table: functions of the same DAO that take the type being read, called by something that also uses the network or that a worker runs. Their calls to the DAO are ordinary solid arrows. Go on from there only to the network, to the worker, and to what is already on the map.
@@ -157,13 +157,13 @@ Measured on 2026-12-27 with the finished search, in the off-screen IDE on an App
 | | Listed by hand | Missing | Wrong |
 |---|---|---|---|
 | Eight maps that its builder worked with | 90 | 0 | 1 |
-| Six maps that its builder never saw | 54 | 3 | 7 |
+| Six maps that its builder never saw | 54 | 2 | 2 |
 | of those, Now in Android and the sample | 28 | 0 | 0 |
-| of those, AnkiDroid | 26 | 3 | 7 |
+| of those, AnkiDroid | 26 | 2 | 2 |
 
-Wrong and missing boxes together are 19% on the six unseen maps, and the limit was 20%. Six of the ten faults have one cause, AnkiDroid's own crash reporter and analytics.
+Wrong and missing boxes together are 7% on the six unseen maps, and the limit was 20%. The first time they were drawn it was 19%. Six of those ten faults were AnkiDroid's own crash reporter and analytics, which led to the last sentence of rule 5. Its builder was told about that cause, but not about the maps.
 
-The first map in a fresh IDE took up to 2.7 s, any other up to 1.8 s, and one drawn before at most 0.13 s. The limit was 10 s.
+The first map in a fresh IDE took up to 3.7 s, any other up to 3.4 s, and one drawn before at most 0.3 s, with other builds running. The limit was 10 s. A class that everything uses takes longer.
 
 So it is worth building. Expect clean maps in an app with layers, and some noise in one without.
 
