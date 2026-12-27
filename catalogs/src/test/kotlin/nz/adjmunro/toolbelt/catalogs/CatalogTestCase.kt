@@ -4,11 +4,26 @@ import com.intellij.codeInsight.hints.declarative.InlayActionData
 import com.intellij.codeInsight.hints.declarative.impl.inlayRenderer.DeclarativeInlayRendererBase
 import com.intellij.codeInsight.hints.declarative.impl.views.TextInlayPresentationEntry
 import com.intellij.codeInsight.daemon.ProblemHighlightFilter
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.editor.Inlay
 import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+
+/**
+ * The developer's own Gradle cache, init scripts and local repository, which no test may look at. They stay hidden after a
+ * test, as highlighting can go on while it is torn down.
+ */
+internal object OwnCaches {
+    fun hide() {
+        LocalArtifacts.getInstance().forget()
+        GradleHome.folder = FileUtil.createTempDirectory("gradle-home", null).toPath()
+        LocalMaven.home = FileUtil.createTempDirectory("m2", null).toPath()
+    }
+}
 
 /** A light project with a `gradle/libs.versions.toml`. */
 abstract class CatalogTestCase : BasePlatformTestCase() {
@@ -18,18 +33,13 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
         super.setUp()
         // Kotlin refuses to highlight a build script outside a real Gradle project.
         ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
-        // Never the developer's own cache, init scripts or local repository.
-        GradleHome.folder = FileUtil.createTempDirectory("gradle-home", null).toPath()
-        LocalMaven.home = FileUtil.createTempDirectory("m2", null).toPath()
+        OwnCaches.hide()
     }
 
     override fun tearDown() {
         try {
             settings.loadState(CatalogsSettings.Data())
             ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
-            LocalArtifacts.getInstance().forget()
-            GradleHome.folder = null
-            LocalMaven.home = null
             FakeSync.clear(project)
         } catch (e: Throwable) {
             addSuppressedException(e)
@@ -46,6 +56,16 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
 
     protected fun openScript(text: String, name: String = "app/build.gradle.kts") {
         myFixture.configureFromExistingVirtualFile(myFixture.addFileToProject(name, text.trimIndent()).virtualFile)
+    }
+
+    /** Asks an action whether it applies here without running it. */
+    protected fun isOffered(id: String): Boolean =
+        myFixture.testAction(Probe(ActionManager.getInstance().getAction(id))).isEnabledAndVisible
+
+    private class Probe(private val action: AnAction) : AnAction() {
+        override fun getActionUpdateThread() = action.actionUpdateThread
+        override fun update(e: AnActionEvent) = action.update(e)
+        override fun actionPerformed(e: AnActionEvent) = Unit
     }
 
     protected data class Hint(val offset: Int, val text: String, val tooltip: String?, val action: InlayActionData?)

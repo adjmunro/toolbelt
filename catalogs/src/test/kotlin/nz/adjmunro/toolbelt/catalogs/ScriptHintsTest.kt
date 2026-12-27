@@ -121,6 +121,25 @@ class ScriptHintsTest : CatalogTestCase() {
         assertEquals("okhttp-logging_interceptor", target.parentOfType<TomlKeyValue>()!!.key.text)
     }
 
+    fun `test a script in an included build uses the catalogues of that build`() {
+        val own = catalog("[libraries]\na = \"g:main:1\"").virtualFile
+        val root = own.parent.parent
+        val included = myFixture.addFileToProject("pier/planks/all.versions.toml", "[libraries]\na = \"g:pier:1\"").virtualFile
+        FakeSync.catalogs(project, mapOf(root to mapOf("libs" to own, "deps" to own), included.parent.parent to mapOf("libs" to included)))
+        val script = "dependencies { implementation(libs.a); implementation(deps.a) }"
+        openScript(script, "app/build.gradle.kts")
+        assertEquals(listOf("g:main:1", "g:main:1"), hints().map { it.text })
+        openScript(script, "pier/deck/build.gradle.kts")
+        assertEquals(listOf("g:pier:1"), hints().map { it.text })
+    }
+
+    fun `test a script outside the folder of every build can use any of them`() {
+        val file = myFixture.addFileToProject("main/planks/all.versions.toml", "[libraries]\na = \"g:a:1\"").virtualFile
+        FakeSync.catalogs(project, mapOf(file.parent.parent to mapOf("deps" to file)))
+        openScript("dependencies { implementation(deps.a) }", "elsewhere/build.gradle.kts")
+        assertEquals(listOf("g:a:1"), hints().map { it.text })
+    }
+
     fun `test follows an edit to the catalogue`() {
         val catalog = catalog("[libraries]\na = \"g:a:1\"")
         openScript("dependencies { implementation(libs.a) }")
