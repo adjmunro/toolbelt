@@ -295,10 +295,23 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     protected fun firstInSight(): Int? = drawing.items.indices.filter { isInSight(drawing.items[it].box) }.ifEmpty { drawing.items.indices.toList() }
         .minWithOrNull(compareBy({ drawing.items[it].box.x }, { drawing.items[it].box.y }))
 
-    /** Where a menu goes that is asked for with the keyboard. That is about the selected item, and not about what is in the middle. */
+    /**
+     * Where a menu goes that is asked for with the keyboard. That is about the selected item, and not about what is in the
+     * middle, which is where the IDE puts it if this is null.
+     */
     override fun getBestPopupPosition(): Point? {
         val index = drawing.indexOf(selected) ?: return null
-        if (!isInSight(drawing.items[index].box)) scrollTo(index)
+        pointOn(index)?.let { return it }
+        // It is barely in sight, or so small that what is inside it covers it. Moving the map only helps with the first.
+        val before = view.toScreen(drawing.items[index].box)
+        if (before.x < 0 || before.y < coveredAtTop || before.right > width || before.bottom > height) scrollTo(index)
+        // Failing that, any point of it will do, as the press that the IDE makes up doesn't select.
+        pointOn(index)?.let { return it }
+        val box = view.toScreen(drawing.items[index].box)
+        return Point(box.centerX.toInt().coerceIn(0, max(0, width - 1)), box.centerY.toInt().coerceIn(0, max(0, height - 1)))
+    }
+
+    private fun pointOn(index: Int): Point? {
         // An item can be partly out of sight, or under others that are inside it.
         val box = view.toScreen(drawing.items[index].box)
         val inside = JBUI.scale(INSIDE).toDouble()
@@ -323,8 +336,9 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
             pressedAt = if (isMenu || !SwingUtilities.isLeftMouseButton(e)) null else e.point
             viewAtPress = view
             isDragging = false
-            // The menu is about the item it opens on.
-            if (isMenu) select(itemAt(e.point).takeIf { it >= 0 })
+            // The menu is about the item it opens on. But for one asked for with the keyboard, the IDE makes up a press with no
+            // button held down, and that menu is about what is selected, whatever is at that place.
+            if (isMenu && e.modifiersEx != 0) select(itemAt(e.point).takeIf { it >= 0 })
         }
 
         override fun mouseDragged(e: MouseEvent) {
