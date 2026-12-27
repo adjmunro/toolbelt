@@ -268,7 +268,7 @@ Adam asked for this on 2026-12-25: the Gradle modules and how they depend on eac
 - Click a module to select it and open its build file. The map keeps the focus. Double click or Enter goes to the editor.
 - Pointing at a module, or selecting one, brings out its arrows and the modules at the other ends, and fades the rest.
 - "Show Only Connected" leaves the selected module, everything it depends on and everything that depends on it, near or far.
-- Drag the background or scroll to move around. ⌘ scroll or pinch to zoom where the pointer is. Buttons at the top zoom out and in, go to actual size and fit everything in, and ⌘+ and ⌘- zoom while the map has the focus. They keep the selected box where it is, so that nobody gets lost far out. **decided 2026-12-28**
+- Drag the background or scroll to move around. ⌘ scroll or pinch to zoom where the pointer is. Buttons at the top zoom out and in, go to actual size and fit everything in, and ⌘+ and ⌘- zoom while the map has the focus. They keep the selected box where it is while its centre is in sight, and otherwise the middle, so that nobody gets lost far out. **decided 2026-12-28**
 - Type to jump to a module. The arrow keys go from box to box.
 - Right-click has "Open Build File", "Copy Module Path" and "Show Only Connected".
 - It is right before the first sync too, from the scripts, and keeps up with edits, syncs and files that come and go. The zoom, the place and the selection survive an update.
@@ -345,7 +345,7 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - Where an interface shares a box, a click opens the implementation, and right-click has "Open Interface".
 - Point at a function or select it, and its path stands out from the screen to the table. The left and right arrow keys follow it.
 - "Start Here", on any function or class, draws the map from there. Back and Forward return to earlier maps.
-- Moving, zooming and typing to find something work as in the Module Map. With nothing selected, the zoom buttons keep the box the map starts at in place. **decided 2026-12-28**
+- Moving, zooming and typing to find something work as in the Module Map. Unless the centre of a selected box is in sight, the zoom buttons keep the box the map starts at in place, if its centre is in sight below the headings. **decided 2026-12-28**
 
 **Keeping up**
 - A map is a snapshot. Once any Kotlin file changes, it says "May be out of date", and a click draws it again. Drawing one means searching the project, which shouldn't happen while you type.

@@ -83,7 +83,7 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     /** How much at the top is under something that stays there. */
     protected open val coveredAtTop: Double get() = 0.0
 
-    /** The item that the zoom buttons keep where it is, if nothing selected is in sight. */
+    /** The item that the zoom buttons keep where it is, if the middle of nothing selected is in sight. */
     protected open val home: Int? get() = null
 
     abstract fun fillOf(item: I): Color
@@ -214,7 +214,9 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
 
     // The buttons
 
-    fun canZoom(step: Zoom): Boolean = drawing.items.isNotEmpty() && abs(scaleAfter(step) - view.scale) > ROUNDING * view.scale
+    fun canZoom(step: Zoom): Boolean =
+        // With no width or height there is nothing to see, and moving would stop a fitted map from fitting again.
+        drawing.items.isNotEmpty() && width > 0 && height > 0 && abs(scaleAfter(step) - view.scale) > ROUNDING * view.scale
 
     private fun scaleAfter(step: Zoom): Double {
         val wanted = when (step) {
@@ -227,17 +229,18 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     }
 
     /**
-     * Zooms about the selected item if that is in sight, or else about [home], or else about the middle. From far out the
-     * middle can be between the items, with nothing but background around it, so then it is about the nearest one.
+     * Zooms about the selected item if its middle is in sight, or else about [home], or else about the middle. Less than that
+     * would let a sliver at the edge take what you were looking at out of the window. From far out the middle can be between
+     * the items, with nothing but background around it, so then it is about the nearest one.
      */
     fun zoom(step: Zoom) {
         if (!canZoom(step)) return
         val scale = scaleAfter(step)
         val middle = Point2D.Double(width / 2.0, height / 2.0)
-        val staying = drawing.indexOf(selected)?.takeIf { seenPart(it) != null } ?: home?.takeIf { seenPart(it) != null }
+        val staying = drawing.indexOf(selected)?.takeIf(::isMiddleInSight) ?: home?.takeIf(::isMiddleInSight)
         if (staying != null) return zoomAbout(staying, scale, isJump = step == Zoom.ACTUAL_SIZE)
         val aboutMiddle = view.scaledTo(scale, middle)
-        if (step != Zoom.ACTUAL_SIZE && drawing.items.indices.any { seenPart(it, aboutMiddle) != null }) return moveTo(aboutMiddle)
+        if (step != Zoom.ACTUAL_SIZE && drawing.items.indices.any { isEnoughSeen(it, aboutMiddle) }) return moveTo(aboutMiddle)
         val nearest = drawing.items.indices.minBy { view.toScreen(drawing.items[it].box).let { box -> hypot(box.centerX - middle.x, box.centerY - middle.y) } }
         zoomAbout(nearest, scale, isJump = step == Zoom.ACTUAL_SIZE)
     }
@@ -253,7 +256,20 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
         // there is no telling where one was.
         val now = view.toScreen(box)
         val fits = now.width <= width && now.height <= height - coveredAtTop
-        if (seenPart(index) == null) scrollTo(index) else if (wasWhole && (fits || isJump)) scrollTo(index, margin = 0.0)
+        if (!isEnoughSeen(index)) scrollTo(index) else if (wasWhole && (fits || isJump)) scrollTo(index, margin = 0.0)
+    }
+
+    private fun isMiddleInSight(index: Int): Boolean {
+        val box = view.toScreen(drawing.items[index].box)
+        return box.centerX > 0 && box.centerX < width && box.centerY > coveredAtTop && box.centerY < height
+    }
+
+    /** Whether there is enough of the item at [index] in sight to notice, which is all of one that is smaller than that. */
+    private fun isEnoughSeen(index: Int, at: MapView = view): Boolean {
+        val box = at.toScreen(drawing.items[index].box)
+        val seen = seenPart(index, at) ?: return false
+        val least = JBUI.scale(GLIMPSE).toDouble()
+        return seen.width >= min(least, box.width - ROUNDING) && seen.height >= min(least, box.height - ROUNDING)
     }
 
     /** The part of the item at [index] that can be seen in [at], below whatever covers the top. Null if none of it can. */
@@ -558,6 +574,7 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     companion object {
         private const val MARGIN = 24
         private const val INSIDE = 6
+        private const val GLIMPSE = 6
         private const val DRAG_DISTANCE = 4
         private const val SCROLL_STEP = 16
         private const val ZOOM_STEP = 1.1

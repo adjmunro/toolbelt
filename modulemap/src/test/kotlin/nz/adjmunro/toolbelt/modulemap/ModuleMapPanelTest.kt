@@ -36,6 +36,7 @@ import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
 import nz.adjmunro.toolbelt.canvas.Bounds
 import nz.adjmunro.toolbelt.canvas.MapView
+import nz.adjmunro.toolbelt.canvas.Zoom
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
 import java.awt.Component
@@ -299,6 +300,48 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         }
     }
 
+    fun `test with only the edge of the selected module in sight Zoom In keeps the middle`() {
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        select(":app")
+        canvas.moveTo(canvas.view.movedBy(5 - onScreen(":app").right, 0.0))
+        val before = middle()
+        zoom("ZoomIn")
+        assertTrue("the middle moved from $before to ${middle()}", middle().distance(before) <= 1.0)
+    }
+
+    fun `test Zoom In never leaves less than a few pixels of a module to see`() {
+        resize(80, 40)
+        canvas.zoom(1 / canvas.view.scale, Point(40, 20))
+        // The app at the left edge and the gap after it filling the rest, so that zooming about the middle would leave half a pixel.
+        canvas.moveTo(canvas.view.movedBy(40 - 39.5 / sqrt(2.0) - onScreen(":app").right, 20 - onScreen(":app").centerY))
+        assertEquals(40 - 39.5 / sqrt(2.0), onScreen(":app").right, 0.5)
+        zoom("ZoomIn")
+        val seen = labels().maxOf { onScreen(it).run { minOf(minOf(right, 80.0) - maxOf(x, 0.0), minOf(bottom, 40.0) - maxOf(y, 0.0)) } }
+        assertTrue("$seen pixels to see", seen >= JBUI.scale(4))
+    }
+
+    fun `test zooming about the middle ends fitted, so a new size keeps the zoom`() {
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        perform(action("Fit"))
+        val before = middle()
+        zoom("ZoomIn")
+        assertTrue("about the middle", middle().distance(before) <= 1.0)
+        val scale = canvas.view.scale
+        resize(700, 300)
+        assertEquals(scale, canvas.view.scale)
+    }
+
+    fun `test with no width or height there is nothing to zoom, and a fitted map stays fitted`() {
+        for ((width, height) in listOf(0 to 400, 900 to 0)) {
+            resize(900, 400)
+            perform(action("Fit"))
+            resize(width, height)
+            for (button in ZOOM_BUTTONS) assertFalse("$button at $width by $height", isPossible(button))
+            Zoom.entries.forEach(canvas::zoom)
+            assertTrue("still fitted at $width by $height", canvas.isFitted)
+        }
+    }
+
     fun `test from a huge map that was fitted in, Actual Size shows the module nearest the middle`() {
         resize(400, 300)
         // Long names, so that a box is wider than what is left in sight of a map that is only just on screen.
@@ -307,8 +350,11 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         assertTrue("fitted at ${canvas.view.scale}", canvas.view.scale < MapView.SMALLEST / 1.5)
         assertFalse("further out than the buttons go", isPossible("ZoomOut"))
         val fitted = canvas.view.scale
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        val before = middle()
         zoom("ZoomIn")
         assertEquals(fitted * sqrt(2.0), canvas.view.scale, 0.0001)
+        assertTrue("boxes of less than a few pixels are still something to see", middle().distance(before) * canvas.view.scale <= 1.0)
         zoom("ZoomOut")
         assertEquals(fitted, canvas.view.scale, 0.0001)
 

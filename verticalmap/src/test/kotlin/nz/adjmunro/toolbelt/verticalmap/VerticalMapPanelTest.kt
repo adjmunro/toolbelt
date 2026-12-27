@@ -883,6 +883,45 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         }
     }
 
+    fun `test with only the edge of the box the map starts at in sight Zoom In keeps the middle`() {
+        show("press()")
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        canvas.moveTo(canvas.view.movedBy(5 - canvas.view.toScreen(boxOf("BookFragment").box).right, 0.0))
+        val before = middle()
+        perform(action("ZoomIn"))
+        assertTrue("the middle moved from $before to ${middle()}", middle().distance(before) <= 1.0)
+    }
+
+    fun `test a selected box with its middle behind the headings doesn't stay where it is`() {
+        show("press()")
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        val box = boxOf("BookDao")
+        select(box.key)
+        // Its lower part is below them.
+        canvas.moveTo(canvas.view.movedBy(0.0, canvas.drawing.headingHeight - 5 - canvas.view.toScreen(box.box).centerY))
+        val before = middle()
+        perform(action("ZoomIn"))
+        assertTrue("the middle moved from $before to ${middle()}", middle().distance(before) <= 1.0)
+    }
+
+    fun `test Zoom In never leaves a box only behind the headings, which grow with the zoom`() {
+        show("press()")
+        canvas.size = Dimension(400, 300)
+        canvas.zoom(1 / canvas.view.scale, Point(200, 150))
+        val heading = canvas.drawing.headingHeight
+        val lowest = canvas.drawing.items.filter { it.kind == ItemKind.BOX }.maxBy { it.box.bottom }
+        // Zoomed about the middle, its end would be below the headings as high as they are now, and behind them as high as they get.
+        val after = (heading + heading * sqrt(2.0)) / 2
+        val box = canvas.view.toScreen(lowest.box)
+        canvas.moveTo(canvas.view.movedBy(200 - box.centerX, 150 + (after - 150) / sqrt(2.0) - box.bottom))
+        assertEquals("everything else is higher up", 150 + (after - 150) / sqrt(2.0), canvas.view.toScreen(lowest.box).bottom, 0.5)
+        val start = canvas.view.toScreen(boxOf("BookFragment").box)
+        assertFalse("the start isn't what stays", start.centerX in 0.0..400.0 && start.centerY in heading..300.0)
+        perform(action("ZoomIn"))
+        val seen = canvas.drawing.items.maxOf { canvas.view.toScreen(it.box).run { if (right <= 0 || x >= 400) 0.0 else minOf(bottom, 300.0) - maxOf(y, heading * canvas.view.scale) } }
+        assertTrue("$seen pixels below the headings", seen >= JBUI.scale(4))
+    }
+
     fun `test the zoom buttons are grey with no map and at the limits, and work from the title bar`() {
         for (button in ZOOM_BUTTONS) assertFalse("$button without a map", isPossible(button))
         show("press()")
