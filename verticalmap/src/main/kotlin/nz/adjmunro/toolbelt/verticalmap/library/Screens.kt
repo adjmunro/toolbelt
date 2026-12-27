@@ -12,13 +12,17 @@ internal object ComposeScreens : LibraryRule {
         val name = call.name.substringAfterLast('.')
         return when {
             name in ENTRIES && call.packageName.startsWith("androidx.navigation") -> Opening.NAVIGATION
+            name == "bottomSheet" && call.packageName in SHEETS -> Opening.NAVIGATION
             name in CONTENT && call.packageName.startsWith("androidx.") -> Opening.CONTENT
             else -> null
         }
     }
 
     /** Not `NavHost`, whose block isn't a screen but has them in it. */
-    private val ENTRIES = setOf("composable", "dialog", "bottomSheet", "entry", "NavEntry")
+    private val ENTRIES = setOf("composable", "dialog", "entry", "NavEntry")
+
+    /** Where a sheet that navigation opens is from, now and before it moved to AndroidX. */
+    private val SHEETS = setOf("androidx.compose.material.navigation", "com.google.accompanist.navigation.material")
     private val CONTENT = setOf("setContent", "ComposeUIViewController", "ComposeViewport", "Window", "singleWindowApplication")
 }
 

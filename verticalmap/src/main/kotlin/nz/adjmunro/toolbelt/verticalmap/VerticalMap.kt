@@ -84,6 +84,6 @@ sealed interface MapNote {
     /** There are too many implementations of [type] to follow all of them, and the code doesn't show which one it is. */
     data class UsedThrough(val type: String) : MapNote
 
-    /** The search for what uses it ran out of time. */
+    /** The search from here ran out of time, so it may have more uses, or use more itself. */
     data object MoreUses : MapNote
 }

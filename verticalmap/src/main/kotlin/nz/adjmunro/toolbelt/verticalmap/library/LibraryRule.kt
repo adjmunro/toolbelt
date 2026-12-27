@@ -6,6 +6,7 @@ import nz.adjmunro.toolbelt.verticalmap.Opening
 import nz.adjmunro.toolbelt.verticalmap.Reach
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
@@ -17,7 +18,10 @@ internal interface LibraryRule {
     /** Whether a class is network or storage because of how it is annotated. */
     fun reach(declaration: KtClassOrObject): Reach? = null
 
-    /** Packages, one of which a file names if a call in it can be a [reach]. Saves looking at the calls of every class. */
+    /**
+     * Packages, one of which a file names if a call in it can be a [reach]. A rule that knows such calls has to have them, as
+     * nobody looks at the calls in any other file.
+     */
     val packages: List<String> get() = emptyList()
 
     /** Whether the class that makes this call is network or storage. */
@@ -30,12 +34,21 @@ internal interface LibraryRule {
     /** Words, one of which is in every file with a definition. */
     val definitionWords: Set<String> get() = emptySet()
 
-    /** Where [file] says how types are provided. */
+    /** Whatever in [file] may say how a type is provided. It has to name that type, and [definition] then takes a closer look. */
+    fun definitionsIn(file: KtFile): List<KtElement> = emptyList()
+
+    /** What [element] says, if it is one of [definitionsIn] and does say something. */
     context(_: KaSession)
-    fun definitions(file: KtFile): List<Definition> = emptyList()
+    fun definition(element: KtElement): Definition? = null
 
     /** The function of [superType], if that is a class whose subclasses the library starts by themselves. */
     fun started(superType: String): String? = null
+
+    /**
+     * The function of [superType] that the library calls on each object of it that it gets. As nobody else does, whoever makes
+     * the object counts as calling it.
+     */
+    fun handled(superType: String): String? = null
 
     /** Whether the library shows whatever is in the block of this call as a screen. */
     fun opening(call: LibraryCall): Opening? = null
@@ -46,7 +59,7 @@ internal interface LibraryRule {
 
 /** Every library with a rule. */
 internal val LIBRARIES: List<LibraryRule> = listOf(
-    Dagger, Koin, AnnotatedHttp, Retrofit, Ktor, Room, DataStore, SharedPreferences, WorkManager, ComposeScreens, GeneratedNavigation,
+    Dagger, Koin, AnnotatedHttp, Retrofit, Ktor, Room, DataStore, SharedPreferences, WorkManager, Paging, ComposeScreens, GeneratedNavigation,
 )
 
 /**
@@ -54,19 +67,24 @@ internal val LIBRARIES: List<LibraryRule> = listOf(
  * Compose libraries, and those for logging, analytics, images, and reading and writing JSON and the like.
  */
 internal fun isPlumbing(call: LibraryCall): Boolean =
-    !call.isFunction || call.isComposable || PLUMBING.any { call.packageName == it || call.packageName.startsWith("$it.") } ||
-        call.receiver?.startsWith("androidx.compose.") == true
+    !call.isFunction || call.isComposable || call.isIn(PLUMBING) || call.receiver?.startsWith("androidx.compose.") == true
 
-private val PLUMBING = listOf(
+internal fun LibraryCall.isIn(packages: List<String>): Boolean = packages.any { packageName == it || packageName.startsWith("$it.") }
+
+/** What an app reports crashes to, sends its statistics to, or loads images with. */
+internal val REPORTERS = listOf(
+    "io.sentry", "org.acra", "com.bugsnag", "com.datadog",
+    "com.google.firebase.analytics", "com.google.firebase.crashlytics", "com.google.firebase.perf", "com.mixpanel", "com.amplitude", "com.segment",
+    "coil", "coil3", "com.bumptech.glide", "com.squareup.picasso", "com.facebook.fresco", "com.airbnb.lottie",
+)
+
+internal val LOGGERS = listOf("timber", "co.touchlab.kermit", "io.github.aakira.napier", "org.slf4j")
+
+private val PLUMBING = REPORTERS + LOGGERS + listOf(
     // Kotlin, Java, Android and Compose
     "kotlin", "kotlinx", "java", "javax", "jakarta", "android", "androidx", "org.jetbrains", "com.google.android.material", "com.google.accompanist",
     // Dependency injection and navigation
     "dagger", "org.koin", "dev.zacsweers.metro", "me.tatarko.inject", "com.ramcosta.composedestinations", "cafe.adriaan.voyager",
-    // Logging, crash reports and analytics
-    "timber", "co.touchlab.kermit", "io.github.aakira.napier", "org.slf4j", "io.sentry", "org.acra", "com.bugsnag", "com.datadog",
-    "com.google.firebase.analytics", "com.google.firebase.crashlytics", "com.google.firebase.perf", "com.mixpanel", "com.amplitude", "com.segment",
-    // Images
-    "coil", "coil3", "com.bumptech.glide", "com.squareup.picasso", "com.facebook.fresco", "com.airbnb.lottie",
     // JSON and the like
     "com.google.gson", "com.squareup.moshi", "com.fasterxml.jackson", "com.google.protobuf", "com.squareup.wire", "com.google.flatbuffers", "org.json",
 )

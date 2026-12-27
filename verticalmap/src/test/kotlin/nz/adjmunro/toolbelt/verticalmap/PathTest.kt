@@ -215,6 +215,81 @@ class PathTest : VerticalMapTestCase() {
         """,
     )
 
+    private fun startedAlone(starter: String, name: String, function: String) = check(
+        """
+        // file: app/Flags.kt
+        interface FlagApi { @GET("flags") suspend fun flags(): Int }
+        class FlagRepository(private val api: FlagApi) { suspend fun <caret>refresh() = api.flags() }
+        $starter
+        """,
+        """
+        start: app.FlagRepository.refresh
+
+        boxes
+        ui      app.$name : $function
+        middle  app.FlagRepository : refresh
+        end     app.FlagApi : flags
+
+        arrows
+        app.FlagRepository -> app.FlagApi
+        app.$name -> app.FlagRepository
+        """,
+    )
+
+    fun `test rule 4 - ends at the Application`() = startedAlone(
+        """
+        class LibraryApp(private val scope: CoroutineScope) : Application() {
+            private val flags = FlagRepository(TODO())
+            override fun onCreate() { scope.launch { flags.refresh() } }
+        }
+        """,
+        "LibraryApp", "onCreate",
+    )
+
+    fun `test rule 4 - ends at a widget on the home screen`() = startedAlone(
+        """
+        class LoanWidget(private val flags: FlagRepository) : androidx.glance.appwidget.GlanceAppWidget() {
+            override suspend fun provideGlance(context: Context) { flags.refresh() }
+        }
+        """,
+        "LoanWidget", "provideGlance",
+    )
+
+    fun `test rule 4 - a sheet that navigation opens is a screen, whichever library it is from`() = check(
+        """
+        // file: app/Fines.kt
+        import com.google.accompanist.navigation.material.bottomSheet as oldSheet
+        import androidx.compose.material.navigation.bottomSheet
+
+        @Dao interface FineDao { @Query("SELECT 1") fun <caret>getAll(): Flow<Int> }
+        class FineViewModel(dao: FineDao) : ViewModel() { val fines = dao.getAll() }
+        @Composable fun FineSheet(viewModel: FineViewModel) { Text(viewModel.fines.toString()) }
+        @Composable fun OldSheet(viewModel: FineViewModel) { Text(viewModel.fines.toString()) }
+        fun NavGraphBuilder.sheets(viewModel: FineViewModel) {
+            bottomSheet("fines") { FineSheet(viewModel) }
+            oldSheet("old") { OldSheet(viewModel) }
+        }
+        """,
+        """
+        start: app.FineDao.getAll
+
+        boxes
+        ui      app.FineSheet
+        ui      app.OldSheet
+        vm      app.FineViewModel : fines
+        end     app.FineDao : getAll
+
+        arrows
+        app.FineSheet -> app.FineViewModel
+        app.FineViewModel -> app.FineDao
+        app.OldSheet -> app.FineViewModel
+
+        opened by
+        app.FineSheet : app.sheets
+        app.OldSheet : app.sheets
+        """,
+    )
+
     fun `test rule 4 - a composable is a screen if navigation or an Activity opens it`() = check(
         """
         // file: app/Fines.kt
@@ -498,6 +573,37 @@ class PathTest : VerticalMapTestCase() {
         data
         app.BookEntity
         app.BookWithLoans
+        """,
+    )
+
+    fun `test rule 6 - nothing else fills the table if the network is on the map already`() = check(
+        """
+        // file: app/Books.kt
+        @Entity class Book(val title: String)
+        @Dao interface BookDao { @Query("SELECT * FROM Book") suspend fun getAll(): List<Book>; @Insert suspend fun insertAll(books: List<Book>) }
+        interface BookApi { @GET("books") suspend fun getBooks(): List<Book>; @GET("books/new") suspend fun getNew(): List<Book> }
+        class BookRepository(private val dao: BookDao, private val api: BookApi) { suspend fun getBooks() = dao.getAll() + api.getBooks() }
+        class SyncWorker(private val dao: BookDao, private val api: BookApi) : CoroutineWorker() {
+            override suspend fun doWork(): Result { dao.insertAll(api.getNew()); return Result() }
+        }
+        class BookFragment(private val books: BookRepository) : Fragment() { suspend fun <caret>show() { println(books.getBooks()) } }
+        """,
+        """
+        start: app.BookFragment.show
+
+        boxes
+        ui      app.BookFragment : show
+        middle  app.BookRepository : getBooks
+        end     app.BookApi : getBooks
+        end     app.BookDao : getAll
+
+        arrows
+        app.BookFragment -> app.BookRepository
+        app.BookRepository -> app.BookApi
+        app.BookRepository -> app.BookDao
+
+        data
+        app.Book
         """,
     )
 

@@ -1,7 +1,5 @@
 package nz.adjmunro.toolbelt.verticalmap
 
-import com.intellij.psi.SmartPsiElementPointer
-import org.jetbrains.kotlin.psi.KtElement
 
 // What the walk knows of the code. None of it holds on to a syntax tree, so it outlives the read action it was made in.
 
@@ -17,6 +15,8 @@ internal class Place(
     val isClass: Boolean,
     /** An interface, or an abstract or `expect` class: an object of it is always one of another class. */
     val isAbstract: Boolean,
+    /** An ordinary class that others can extend, so that DI may give one of those for it. */
+    val isOpen: Boolean = false,
     /** For a companion object, the class it shares a box with. */
     val outer: Place? = null,
 ) {
@@ -68,6 +68,10 @@ internal class LibraryUse(
     val call: LibraryCall,
     /** Classes of the project that the call names between angle brackets or as `X::class`. */
     val named: List<Place>,
+    /** Whether what it is given comes from a parameter of the function it is in. */
+    val passesParameter: Boolean,
+    /** Whether it is a line of its own, so that nobody looks at what comes back. */
+    val isStatement: Boolean,
 ) : Use
 
 /** It uses a function, property or constructor of the project. */
@@ -77,6 +81,8 @@ internal class OwnUse(
     /** What it is called on. Null outside a class, and for the members of an object. */
     val receiver: Receiver?,
     val isWrite: Boolean,
+    /** As in [LibraryUse]. */
+    val isStatement: Boolean,
     /** Whether it has a block after its brackets. */
     val hasBlock: Boolean,
     /** Whether what it writes or passes on comes from a parameter of the function it is in. */
@@ -89,8 +95,22 @@ internal class OwnUse(
     val screens: List<Step>,
 ) : Use
 
+/** What the code says of an object, apart from its type, to tell which of several implementations it is. */
+internal data class Asked(
+    /** `Named(local)` for `@Named("local")`, and so on. DI has to provide it with the same. */
+    val qualifiers: Set<String> = emptySet(),
+    /** What the type has between its angle brackets. Null for what is open, as in `Repository<T>`. */
+    val arguments: List<String?> = emptyList(),
+    /** Whether it comes out of a set or a map, which DI puts together from several definitions. Null if that isn't clear. */
+    val isOneOfMany: Boolean? = null,
+    /** What its class calls the constructor parameter or property that it is in. */
+    val name: String? = null,
+)
+
 /** What a function is called on, or what is passed to one. */
 internal sealed interface Receiver {
+    val asked: Asked get() = Asked()
+
     /** Its own class, whichever subclass that is. */
     data object Self : Receiver
 
@@ -98,17 +118,13 @@ internal sealed interface Receiver {
     data object Super : Receiver
 
     /** The number of the parameter it comes in through. [EXTENSION] is what an extension function is called on. */
-    data class Parameter(val index: Int, val type: Place) : Receiver {
+    data class Parameter(val index: Int, val type: Place, override val asked: Asked = Asked()) : Receiver {
         companion object {
             const val EXTENSION = -1
         }
     }
 
-    data class Of(
-        val type: Place,
-        /** The annotations of the property it is kept in, which may say which of several the DI is to provide. */
-        val annotations: Set<String> = emptySet(),
-    ) : Receiver
+    data class Of(val type: Place, override val asked: Asked = Asked()) : Receiver
 
     /** Its static type, unless that is the class around it. */
     fun type(): Place? = when (this) {
@@ -155,13 +171,18 @@ internal class Definition(
     /** What each of [makes] gets around, from the outside in. */
     val wraps: List<Place>,
     val label: CodeLink,
-    val annotations: Set<String>,
+    /** As in [Asked]. */
+    val qualifiers: Set<String>,
+    /** What each of [provides] has between its angle brackets, as in [Asked]. */
+    val arguments: Map<Place, List<String?>>,
+    /** Whether it only adds to a set or a map. */
+    val isOneOfMany: Boolean,
+    /** The qualifiers of what it passes to a constructor, by the class and the name of the parameter. */
+    val asks: Map<Pair<Place, String>, Set<String>>,
     /** Whether it puts the object together itself. */
     val isMaker: Boolean,
     /** Whether it asks another container, which has a definition of its own. */
     val passesOn: Boolean,
-    /** Where it is, to find the one at the caret. */
-    val range: SmartPsiElementPointer<out KtElement>,
 )
 
 /** Code that may use what was searched for. */

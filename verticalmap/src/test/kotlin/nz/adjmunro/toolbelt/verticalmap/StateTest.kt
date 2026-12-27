@@ -132,6 +132,38 @@ class StateTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 7 - state that a block changes`() = check(
+        """
+        // file: app/Shelves.kt
+        @Dao interface FirstDao { @Query("SELECT 1") suspend fun count(): Int }
+        @Dao interface SecondDao { @Query("SELECT 1") suspend fun count(): Int }
+        @Dao interface OtherDao { @Query("SELECT 1") suspend fun count(): Int }
+        class ShelfViewModel(private val first: FirstDao, private val second: SecondDao, private val other: OtherDao) : ViewModel() {
+            private val _state = MutableStateFlow(0)
+            val state = _state.asStateFlow()
+            private val hidden = MutableStateFlow(0)
+            suspend fun loadFirst() { _state.apply { value = first.count() } }
+            suspend fun loadSecond() { with(_state) { update { second.count() } } }
+            suspend fun loadHidden() { _state.let { hidden.value = other.count() } }
+        }
+        class ShelfFragment(private val viewModel: ShelfViewModel) : Fragment() { fun <caret>show() { println(viewModel.state.value) } }
+        """,
+        """
+        start: app.ShelfFragment.show
+
+        boxes
+        ui      app.ShelfFragment : show
+        vm      app.ShelfViewModel : _state, loadFirst, loadSecond, state
+        end     app.FirstDao : count
+        end     app.SecondDao : count
+
+        arrows
+        app.ShelfFragment -> app.ShelfViewModel
+        app.ShelfViewModel -> app.FirstDao
+        app.ShelfViewModel -> app.SecondDao
+        """,
+    )
+
     fun `test rule 7 - whatever only changes the state leads nowhere`() = check(
         """
         // file: app/Shelves.kt
@@ -225,6 +257,41 @@ class StateTest : VerticalMapTestCase() {
 
         opened by
         app.LoanScreen : app.loans
+        """,
+    )
+
+    fun `test rule 8 - follows what is passed on, and not what else the screen gets`() = check(
+        """
+        // file: app/Members.kt
+        @Dao interface LoanDao { @Query("SELECT 1") fun count(): Flow<Int> }
+        @Dao interface NameDao { @Query("SELECT 1") fun name(): Flow<String> }
+        class MemberViewModel(private val loans: LoanDao, private val names: NameDao) : ViewModel() {
+            val count = loans.count().stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+            val name = names.name().stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        }
+        @Composable fun <caret>LoanCount(count: Int) { Text(count.toString()) }
+        @Composable fun MemberCard(name: String, count: Int) { Text(name); LoanCount(count) }
+        @Composable fun MemberScreen(viewModel: MemberViewModel) { MemberCard(viewModel.name.value, viewModel.count.value) }
+        fun NavGraphBuilder.member(viewModel: MemberViewModel) { composable("member") { MemberScreen(viewModel) } }
+        """,
+        """
+        start: app.LoanCount
+
+        boxes
+        ui      app.LoanCount
+        ui      app.MemberCard
+        ui      app.MemberScreen
+        vm      app.MemberViewModel : count
+        end     app.LoanDao : count
+
+        arrows
+        app.MemberCard -> app.LoanCount
+        app.MemberScreen -> app.MemberCard
+        app.MemberScreen -> app.MemberViewModel
+        app.MemberViewModel -> app.LoanDao
+
+        opened by
+        app.MemberScreen : app.member
         """,
     )
 

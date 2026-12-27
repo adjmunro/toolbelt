@@ -452,6 +452,163 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    private fun siblings(helper: String) = """
+        // file: app/Cards.kt
+        interface CardApi { @GET("a") suspend fun <caret>a(): Int; @GET("b") suspend fun b(): Int }
+        $helper
+        abstract class Viewer : ViewModel() {
+            abstract var current: Deferred<Int>
+            fun play() { launchSafely { println(current.await()) } }
+            fun runOnThis(block: suspend Viewer.() -> Unit) { viewModelScope.launch { block() } }
+        }
+        class PreviewViewModel(private val api: CardApi) : Viewer() { override var current: Deferred<Int> = viewModelScope.async { api.a() } }
+        class ReviewViewModel(private val api: CardApi) : Viewer() { override var current: Deferred<Int> = viewModelScope.async { api.b() } }
+        abstract class ViewerFragment : Fragment() { abstract val model: Viewer; fun click() { model.play() } }
+        class PreviewFragment(override val model: PreviewViewModel) : ViewerFragment()
+        class ReviewFragment(override val model: ReviewViewModel) : ViewerFragment()
+    """
+
+    private val sibling = """
+        start: app.CardApi.a
+
+        boxes
+        ui      app.PreviewFragment : click
+        vm      app.PreviewViewModel (app.Viewer) : current, play
+        end     app.CardApi : a
+
+        arrows
+        app.PreviewFragment -> app.PreviewViewModel
+        app.PreviewViewModel -> app.CardApi
+    """
+
+    fun `test rule 9 - in a block with the object as its receiver`() =
+        check(siblings("fun <T : ViewModel> T.launchSafely(block: suspend T.() -> Unit) { viewModelScope.launch { block() } }"), sibling)
+
+    fun `test rule 9 - in a block of a function for the base class, which runs it on itself`() =
+        check(siblings("fun Viewer.launchSafely(block: suspend Viewer.() -> Unit) { viewModelScope.launch { this@launchSafely.block() } }"), sibling)
+
+    fun `test rule 9 - in a block of a function in the base class, which runs it on itself`() =
+        check(siblings("").replace("launchSafely {", "runOnThis {"), sibling)
+
+    fun `test rule 9 - in a block of a function that runs it on another object, that is not this one`() = check(
+        siblings("fun Viewer.launchFor(other: Viewer, block: suspend Viewer.() -> Unit) { viewModelScope.launch { other.block() } }")
+            .replace("launchSafely {", "launchFor(TODO()) {"),
+        """
+        start: app.CardApi.a
+
+        boxes
+        ui      app.ReviewFragment : click
+        vm      app.PreviewViewModel (app.Viewer) : current
+        vm      app.ReviewViewModel (app.Viewer) : play
+        end     app.CardApi : a
+
+        arrows
+        app.PreviewViewModel -> app.CardApi
+        app.ReviewFragment -> app.ReviewViewModel
+        app.ReviewViewModel -> app.PreviewViewModel
+        """,
+    )
+
+    fun `test rule 9 - in a block that gets the object from with`() =
+        check(siblings("").replace("launchSafely { println(current.await()) }", "viewModelScope.launch { with(this@Viewer) { println(current.await()) } }"), sibling)
+
+    private val users = """
+        // file: app/Users.kt
+        interface UserApi { @GET("me") suspend fun <caret>me(): Int }
+        class UserRepository(private val api: UserApi) {
+            private val _user = MutableStateFlow(0)
+            val user: StateFlow<Int> = _user.asStateFlow()
+            suspend fun refresh() { _user.value = api.me() }
+        }
+        class UserViewModel(private val users: UserRepository) : ViewModel() { val state = users.user }
+    """
+
+    fun `test a repository with state is no ViewModel, though one only passes that on`() = check(
+        """
+        $users
+        class RefreshUser(private val users: UserRepository) { suspend operator fun invoke() = users.refresh() }
+        class SettingsViewModel(private val refreshUser: RefreshUser) : ViewModel() { suspend fun reload() { refreshUser() } }
+        class SettingsFragment(private val viewModel: SettingsViewModel) : Fragment() { suspend fun show() { viewModel.reload() } }
+        """,
+        """
+        start: app.UserApi.me
+
+        boxes
+        ui      app.SettingsFragment : show
+        vm      app.SettingsViewModel : reload
+        middle  app.RefreshUser : invoke
+        middle  app.UserRepository : refresh
+        end     app.UserApi : me
+
+        arrows
+        app.RefreshUser -> app.UserRepository
+        app.SettingsFragment -> app.SettingsViewModel
+        app.SettingsViewModel -> app.RefreshUser
+        app.UserRepository -> app.UserApi
+        """,
+    )
+
+    fun `test a repository whose state two ViewModels pass on is no ViewModel`() = check(
+        """
+        $users
+        class HomeViewModel(private val users: UserRepository) : ViewModel() { val state = users.user; suspend fun load() { users.refresh() } }
+        class HomeFragment(private val viewModel: HomeViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
+        """,
+        """
+        start: app.UserApi.me
+
+        boxes
+        ui      app.HomeFragment : show
+        vm      app.HomeViewModel : load
+        middle  app.UserRepository : refresh
+        end     app.UserApi : me
+
+        arrows
+        app.HomeFragment -> app.HomeViewModel
+        app.HomeViewModel -> app.UserRepository
+        app.UserRepository -> app.UserApi
+        """,
+    )
+
+    fun `test a shared ViewModel is still one if DI names it, or a screen what is in it`() = check(
+        """
+        // file: shared/Shared.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun <caret>getAll(): Flow<Int> }
+        class SharedBooks(private val dao: BookDao, private val scope: CoroutineScope) {
+            class State(val count: Int)
+            private val _state = MutableStateFlow(State(0))
+            val state: StateFlow<State> = _state
+            init { scope.launch { dao.getAll().collect { _state.value = State(it) } } }
+        }
+        @dagger.Module object SharedModule { @dagger.Provides fun books(dao: BookDao, scope: CoroutineScope) = SharedBooks(dao, scope) }
+        // file: app/Android.kt
+        import shared.*
+
+        class BooksViewModel(private val shared: SharedBooks) : ViewModel() { val state: StateFlow<SharedBooks.State> = shared.state }
+        class BooksFragment(private val viewModel: BooksViewModel) : Fragment() {
+            fun show() { draw(viewModel.state.value) }
+            private fun draw(state: SharedBooks.State) { println(state.count) }
+        }
+        """,
+        """
+        start: shared.BookDao.getAll
+
+        boxes
+        ui      app.BooksFragment : show
+        vm      app.BooksViewModel : state
+        vm      shared.SharedBooks : _state, state
+        end     shared.BookDao : getAll
+
+        arrows
+        app.BooksFragment -> app.BooksViewModel
+        app.BooksViewModel -> shared.SharedBooks
+        shared.SharedBooks -> shared.BookDao
+
+        labels
+        shared.SharedBooks : shared.SharedModule.books
+        """,
+    )
+
     fun `test a function that is handed on with by, called on the wrapper itself`() = check(
         """
         // file: app/Maps.kt
@@ -729,6 +886,40 @@ class ClassesTest : VerticalMapTestCase() {
         app.OfflineBooks : app.DataModule.books
         """,
     )
+
+    private val aliases = """
+        // file: app/Books.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun getAll(): Flow<Int> }
+        interface Store<T> { fun getBooks(): Flow<T> }
+        typealias BookStore = Store<Int>
+        typealias AnyStore = BookStore
+        class RoomStore(private val dao: BookDao) : AnyStore { override fun getBooks() = dao.getAll() }
+        class GetBooks(private val store: BookStore) { operator fun invoke() = store.getBooks() }
+        typealias BooksUseCase = GetBooks
+        class BooksViewModel(getBooks: BooksUseCase) : ViewModel() { val books = getBooks() }
+        class BooksFragment(private val viewModel: BooksViewModel) : Fragment() { fun show() { println(viewModel.books) } }
+    """
+
+    private val aliasMap = """
+        boxes
+        ui      app.BooksFragment : show
+        vm      app.BooksViewModel : books
+        middle  app.GetBooks : invoke
+        middle  app.RoomStore (app.Store) : getBooks
+        end     app.BookDao : getAll
+
+        arrows
+        app.BooksFragment -> app.BooksViewModel
+        app.BooksViewModel -> app.GetBooks
+        app.GetBooks -> app.RoomStore
+        app.RoomStore -> app.BookDao
+    """
+
+    fun `test classes that go by a type alias, down`() =
+        check(aliases.replace("fun show()", "fun <caret>show()"), "        start: app.BooksFragment.show\n$aliasMap")
+
+    fun `test classes that go by a type alias, up`() =
+        check(aliases.replace("fun getAll()", "fun <caret>getAll()"), "        start: app.BookDao.getAll\n$aliasMap")
 
     fun `test a function that is imported under another name`() = check(
         """

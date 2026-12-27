@@ -33,9 +33,9 @@ class LeftOutTest : VerticalMapTestCase() {
         """
         $books
         annotation class PhonePreviews
-        @PhonePreviews @Composable fun BookScreenPreview() { ExampleFragment(TODO()).show() }
         class ExampleFragment(private val books: BookRepository) : Fragment() {
             @Preview @Composable fun Example() { books.getBooks() }
+            @PhonePreviews @Composable fun OnPhones() { books.getBooks() }
             fun show() { }
         }
         """,
@@ -62,6 +62,128 @@ class LeftOutTest : VerticalMapTestCase() {
         myFixture.addFileToProject("generated/Books.kt", "package app\nclass GeneratedActivity(val books: BookRepository) : android.app.Activity() { fun show() { books.getBooks() } }")
         assertEquals(map.trimIndent().trim(), map(caret).trim())
     }
+
+    private fun reported(reporter: String, loan: String = "class LoanRepository(private val api: LoanApi, private val reports: Reports) { suspend fun <caret>renew() { reports.report(\"renew\"); api.renew() } }") = """
+        // file: app/Reports.kt
+        import io.sentry.Sentry
+        import timber.log.Timber
+
+        interface LoanApi { @POST("loans") suspend fun renew() }
+        @Dao interface UserDao { @Query("SELECT 1") suspend fun current(): String; @Insert suspend fun insert(user: String) }
+        interface Reports { suspend fun report(what: String) }
+        $reporter
+        $loan
+    """
+
+    private val withoutReporter = """
+        start: app.LoanRepository.renew
+
+        boxes
+        middle  app.LoanRepository : renew
+        end     app.LoanApi : renew
+
+        arrows
+        app.LoanRepository -> app.LoanApi
+    """
+
+    fun `test rule 5 - a crash reporter of the app's own is left out, whatever it reads`() = check(
+        reported(
+            """
+            class SentryReports(private val preferences: SharedPreferences, private val users: UserDao) : Reports {
+                override suspend fun report(what: String) {
+                    if (preferences.getString("consent", null) == null) return
+                    val user = users.current()
+                    Sentry.captureMessage("${'$'}what by ${'$'}user")
+                }
+                fun consent() = preferences.getString("consent", null)
+                fun setConsent(given: String) { preferences.edit().putString("consent", given).apply() }
+            }
+            """,
+        ),
+        withoutReporter,
+    )
+
+    fun `test rule 5 - and a logger that does nothing but log`() = check(
+        reported("class LogReports(private val preferences: SharedPreferences) : Reports { override suspend fun report(what: String) { if (preferences.getString(\"log\", null) != null) Timber.d(what) } }"),
+        withoutReporter,
+    )
+
+    fun `test rule 5 - up from what a crash reporter reads, it is left out as well`() = check(
+        reported(
+            """
+            class SentryReports(private val users: UserDao) : Reports { override suspend fun report(what: String) { Sentry.captureMessage(what + users.current()) } }
+            class UserFragment(private val users: UserDao) : Fragment() { suspend fun show() { println(users.current()) } }
+            """,
+        ).replace("<caret>", "").replace("fun current()", "fun <caret>current()"),
+        """
+        start: app.UserDao.current
+
+        boxes
+        ui      app.UserFragment : show
+        end     app.UserDao : current
+
+        arrows
+        app.UserFragment -> app.UserDao
+        """,
+    )
+
+    fun `test rule 5 - from the crash reporter itself, there is still what it reads`() = check(
+        reported(
+            """
+            class SentryReports(private val users: UserDao) : Reports { override suspend fun <caret>report(what: String) { Sentry.captureMessage(what + users.current()) } }
+            class LoanFragment(private val loans: LoanRepository) : Fragment() { suspend fun show() { loans.renew() } }
+            """,
+        )
+            .replace("suspend fun <caret>renew", "suspend fun renew"),
+        """
+        start: app.SentryReports.report
+
+        boxes
+        ui      app.LoanFragment : show
+        middle  app.LoanRepository : renew
+        middle  app.SentryReports (app.Reports) : report
+        end     app.UserDao : current
+
+        arrows
+        app.LoanFragment -> app.LoanRepository
+        app.LoanRepository -> app.SentryReports
+        app.SentryReports -> app.UserDao
+        """,
+    )
+
+    fun `test rule 5 - a repository that also reports is no crash reporter`() = check(
+        reported(
+            """
+            class UserRepository(private val users: UserDao) : Reports {
+                override suspend fun report(what: String) { Sentry.captureMessage(what) }
+                suspend fun current() = users.current()
+            }
+            class SignInUser(private val users: UserDao) { suspend operator fun invoke(user: String) { users.insert(user); Sentry.captureMessage(user) } }
+            class LoggedUsers(private val users: UserDao) {
+                suspend fun insert(user: String) { try { users.insert(user) } catch (e: Exception) { Sentry.captureException(e) } }
+            }
+            """,
+            "class UserFragment(private val users: UserRepository, private val signIn: SignInUser, private val logged: LoggedUsers) : Fragment() { suspend fun <caret>show() { signIn(users.current()); logged.insert(\"me\") } }",
+        ),
+        """
+        start: app.UserFragment.show
+
+        boxes
+        ui      app.UserFragment : show
+        middle  app.LoggedUsers : insert
+        middle  app.SignInUser : invoke
+        middle  app.UserRepository : current
+        end     app.UserDao : current, insert
+
+        arrows
+        app.LoggedUsers -> app.UserDao
+        app.SignInUser -> app.UserDao
+        app.UserFragment -> app.LoggedUsers
+        app.UserFragment -> app.SignInUser
+        app.UserFragment -> app.UserRepository
+        app.UserRepository -> app.UserDao
+        """,
+    )
 
     fun `test rule 11 - a function that only runs a block, but what is in the block counts`() = check(
         """

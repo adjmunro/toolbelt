@@ -4,6 +4,7 @@ import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.GeneratedSourcesFilter
@@ -15,10 +16,12 @@ import com.intellij.psi.PsiManager
 import com.intellij.psi.SmartPsiElementPointer
 import com.intellij.psi.impl.cache.CacheManager
 import com.intellij.psi.search.GlobalSearchScope
-import com.intellij.psi.search.LocalSearchScope
-import com.intellij.psi.search.SearchScope
 import com.intellij.psi.search.UsageSearchContext
 import com.intellij.util.text.StringSearcher
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,6 +29,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import nz.adjmunro.toolbelt.gradlemodel.moduleDependencies
 import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import nz.adjmunro.toolbelt.verticalmap.library.classes
@@ -50,15 +54,22 @@ import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.allSupertypes
 import org.jetbrains.kotlin.analysis.api.types.defaultType
+import org.jetbrains.kotlin.analysis.api.types.isUnitType
 import org.jetbrains.kotlin.analysis.api.types.type
 import org.jetbrains.kotlin.idea.KotlinFileType
+import org.jetbrains.kotlin.idea.base.facet.platform.platform
+import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.idea.stubindex.KotlinFullClassNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinSuperClassIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelPropertyFqnNameIndex
+import org.jetbrains.kotlin.idea.stubindex.KotlinTypeAliasByExpansionShortNameIndex
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.Name
+import org.jetbrains.kotlin.platform.has
+import org.jetbrains.kotlin.platform.isCommon
+import org.jetbrains.kotlin.platform.jvm.JvmPlatform
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -67,8 +78,10 @@ import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtFunction
@@ -80,6 +93,8 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtTypeAlias
+import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
@@ -87,8 +102,7 @@ import org.jetbrains.kotlin.psi.psiUtil.getParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isAncestor
 import org.jetbrains.kotlin.psi.psiUtil.parents
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
+import org.jetbrains.kotlin.types.Variance
 
 /**
  * Answers what the walk asks about the code, and remembers it for as long as one map takes. It knows no rules, only what
@@ -111,6 +125,22 @@ internal class Code(
     suspend fun <T> read(action: () -> T): T {
         onRead()
         return constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) { action() }
+    }
+
+    /** Null if [work] isn't done within [limit], not counting the time that the IDE spends on indexing. It is cancelled then. */
+    suspend fun <T : Any> within(limit: Duration?, work: suspend () -> T): T? {
+        if (limit == null) return work()
+        if (limit <= Duration.ZERO) return null
+        return coroutineScope {
+            val result = async { work() }
+            var left: Duration = limit
+            while (left > Duration.ZERO && !result.isCompleted) {
+                val part = minOf(left, 50.milliseconds)
+                withTimeoutOrNull(part) { result.join() }
+                if (!DumbService.isDumb(project)) left -= part
+            }
+            if (result.isCompleted) result.await() else null.also { result.cancel() }
+        }
     }
 
     // What is part of the app
@@ -181,6 +211,21 @@ internal class Code(
         }
     }
 
+    /** What code can call the class: its own name, and those of its type aliases. */
+    private suspend fun namesOf(place: Place): Set<String> = remember("namesOf", place) {
+        val names = linkedSetOf(place.shortName)
+        val open = ArrayDeque(names)
+        while (open.isNotEmpty()) {
+            val name = open.removeFirst()
+            val aliases = read { KotlinTypeAliasByExpansionShortNameIndex.Helper[name, project, searchScope].filter { isOurs(it) }.map { it.pointer() } }
+            for (alias in aliases) {
+                val another = ask(alias, null) { it.name.takeIf { _ -> it.getTypeReference()?.type?.sourceClass()?.toPlace() == place } }
+                if (another != null && names.add(another)) open += another
+            }
+        }
+        names
+    }
+
     context(_: KaSession)
     private fun KtClassOrObject.namedSymbol(): KaNamedClassSymbol? = classSymbol as? KaNamedClassSymbol
 
@@ -193,19 +238,32 @@ internal class Code(
     }
 
     /** What [place] fills in for the type parameters of the classes above it. */
-    private suspend fun typeArguments(place: Place): Map<Pair<Place, String>, Place> = remember("typeArguments", place) {
+    private suspend fun typeArguments(place: Place): Map<Pair<Place, String>, TypeArgument> = remember("typeArguments", place) {
         ask(place.code, emptyMap()) { declaration ->
             val type = (declaration as? KtClassOrObject)?.namedSymbol()?.defaultType ?: return@ask emptyMap()
-            val found = HashMap<Pair<Place, String>, Place>()
+            val found = HashMap<Pair<Place, String>, TypeArgument>()
             for (parent in type.allSupertypes.filterIsInstance<KaClassType>()) {
                 val symbol = parent.symbol as? KaNamedClassSymbol ?: continue
                 val source = symbol.source?.toPlace() ?: continue
                 symbol.typeParameters.zip(parent.typeArguments).forEach { (parameter, argument) ->
-                    argument.type?.sourceClass()?.let { found[source to parameter.name.asString()] = it.toPlace() }
+                    argument.type?.let { found[source to parameter.name.asString()] = TypeArgument(it.sourceClass()?.toPlace(), it.fullName()) }
                 }
             }
             found
         }
+    }
+
+    /** What [place] has between the angle brackets of [type], a class above it. Null for what it leaves open. */
+    suspend fun argumentsOf(place: Place, type: Place): List<String?> = remember("argumentsOf", place) {
+        ask(place.code, emptyMap()) { declaration ->
+            val own = (declaration as? KtClassOrObject)?.namedSymbol()?.defaultType ?: return@ask emptyMap()
+            own.allSupertypes.mapNotNull { parent -> parent.sourceClass()?.let { it.toPlace() to parent.argumentNames() } }.toMap()
+        }
+    }[type].orEmpty()
+
+    /** Whether it has an `out` or an `in`, so that a `Source<Book>` can be a `Source<Any>` as well. */
+    suspend fun isVariant(place: Place): Boolean = remember("isVariant", place) {
+        read { (place.code.element as? KtClass)?.typeParameters.orEmpty().any { it.variance != Variance.INVARIANT } }
     }
 
     /** Every class below it, also through others. */
@@ -214,7 +272,8 @@ internal class Code(
         val open = ArrayDeque(listOf(place))
         while (open.isNotEmpty()) {
             val parent = open.removeFirst()
-            val children = read { KotlinSuperClassIndex.Helper[parent.shortName, project, searchScope].filter { it !is KtEnumEntry && isOurs(it) }.map { it.pointer() } }
+            val names = namesOf(parent)
+            val children = read { names.flatMap { KotlinSuperClassIndex.Helper[it, project, searchScope] }.distinct().filter { it !is KtEnumEntry && isOurs(it) }.map { it.pointer() } }
             for (child in children) {
                 val heir = ask(child, null) { declaration ->
                     declaration.takeIf { it.superTypeListEntries.any { entry -> entry.typeReference?.type?.sourceClass()?.toPlace() == parent } }?.toPlace()
@@ -230,12 +289,15 @@ internal class Code(
         found.sortedBy { it.key }
     }
 
-    /** Whether the code of the class, without what it inherits, has this name in it. */
-    suspend fun names(place: Place, name: String): Boolean = remember("names", place) {
-        read { place.code.element?.collectDescendantsOfType<KtSimpleNameExpression>()?.mapTo(HashSet()) { it.getReferencedName() }.orEmpty() }
-    }.contains(name)
+    /** Whether the code of the class, without what it inherits, has the name of [type] in it. */
+    suspend fun names(place: Place, type: Place): Boolean {
+        val names = remember("names", place) {
+            read { place.code.element?.collectDescendantsOfType<KtSimpleNameExpression>()?.mapTo(HashSet()) { it.getReferencedName() }.orEmpty() }
+        }
+        return names.isNotEmpty() && namesOf(type).any { it in names }
+    }
 
-    /** Whether it gets an object of [type] when it is made, or hands on to one what it doesn't do itself. */
+    /** Whether its constructor takes an object of [type], as that of a wrapper does. */
     suspend fun wraps(place: Place, type: Place): Boolean = remember("wraps", place to type) {
         ask(place.code, false) { declaration ->
             val constructor = (declaration as? KtClassOrObject)?.primaryConstructorParameters.orEmpty()
@@ -262,15 +324,32 @@ internal class Code(
 
     private suspend fun Place.isInterface() = read { (code.element as? KtClass)?.isInterface() == true }
 
+    private fun KtFile.mentionsNetworkOrStorage(): Boolean = mentions(libraries.flatMap { it.packages })
+
     /** By its text, as nobody has to import what they write out in full. */
-    private fun KtFile.mentionsNetworkOrStorage(): Boolean =
-        viewProvider.contents.let { text -> libraries.any { library -> library.packages.any { text.contains("$it.") } } }
+    private fun KtFile.mentions(packages: List<String>): Boolean = viewProvider.contents.let { text -> packages.any { text.contains("$it.") } }
+
+    /** Whether a file with code of the class names one of [packages]. If not, no call in it can be to those. */
+    suspend fun mentions(place: Place, packages: List<String>): Boolean = remember("mentions", place to packages) {
+        val files = listOf(place) + parents(place)
+        read { files.any { it.code.element?.containingKtFile?.mentions(packages) == true } }
+    }
 
     /** The function of a worker that the library runs. */
     suspend fun started(place: Place): Step? {
         val name = superTypes(place).firstNotNullOfOrNull { type -> libraries.firstNotNullOfOrNull { it.started(type) } } ?: return null
         return steps(place).firstOrNull { it.member.name == name }
     }
+
+    /** The function of the class that a library runs on each object of it that it gets. */
+    suspend fun handled(place: Place): Step? {
+        if (!place.isClass) return null
+        val name = superTypes(place).firstNotNullOfOrNull { type -> libraries.firstNotNullOfOrNull { it.handled(type) } } ?: return null
+        return steps(place).firstOrNull { it.member.name == name }
+    }
+
+    /** The code that runs when an object of the class is made. */
+    suspend fun init(place: Place): Step? = steps(place).firstOrNull { it.member.isInit && it.member.writtenIn == place }
 
     // Members
 
@@ -303,7 +382,7 @@ internal class Code(
         class Here(val member: Member) : Found
 
         /** It is handed on to the object after `by`, which is of this type. */
-        class Delegated(val to: Place) : Found
+        class Delegated(val to: Place, val asked: Asked) : Found
 
         data object Nowhere : Found
     }
@@ -322,18 +401,20 @@ internal class Code(
                 // What is private to a class above it can only be meant itself.
                 if (declared.code.element?.hasModifier(KtTokens.PRIVATE_KEYWORD) == true) return@ask Found.Here(declared)
                 val match = symbol.memberScope.callables(Name.identifier(declared.name!!)).firstOrNull { it.declares(declared) } ?: return@ask Found.Nowhere
-                if (match.origin == KaSymbolOrigin.DELEGATED) return@ask declaration.delegate(match)?.let { Found.Delegated(it.toPlace()) } ?: Found.Nowhere
+                if (match.origin == KaSymbolOrigin.DELEGATED) return@ask declaration.delegate(match) ?: Found.Nowhere
                 match.source?.toMember()?.let(Found::Here) ?: Found.Nowhere
             }
         }
     }
 
     context(_: KaSession)
-    private fun KtClassOrObject.delegate(function: KaCallableSymbol): KtClassOrObject? {
+    private fun KtClassOrObject.delegate(function: KaCallableSymbol): Found.Delegated? {
         val owner = function.source?.ownerClass()?.classSymbol ?: return null
-        return superTypeListEntries.filterIsInstance<KtDelegatedSuperTypeEntry>()
+        val to = superTypeListEntries.filterIsInstance<KtDelegatedSuperTypeEntry>()
             .firstOrNull { entry -> entry.typeReference?.type?.sourceClass()?.classSymbol?.let { it == owner || it.isSubClassOf(owner) } == true }
-            ?.delegateExpression?.expressionType?.sourceClass()
+            ?.delegateExpression ?: return null
+        val type = to.expressionType ?: return null
+        return type.sourceClass()?.let { Found.Delegated(it.toPlace(), BodyReader(this, libraries, ::isOurs).asked(type, to)) }
     }
 
     private fun KtDeclaration.hasSameParametersAs(other: KtDeclaration?): Boolean {
@@ -344,6 +425,11 @@ internal class Code(
     context(_: KaSession)
     private fun KaCallableSymbol.declares(member: Member): Boolean =
         (sequenceOf(this) + allOverriddenSymbols).any { it.source?.toMember() == member }
+
+    /** Whether it returns nothing, so that others can only tell it something. */
+    suspend fun isOneWay(member: Member): Boolean = remember("isOneWay", member) {
+        ask(member.code, false) { declaration -> (declaration as? KtNamedFunction)?.symbol?.returnType?.isUnitType == true }
+    }
 
     suspend fun isPrivate(member: Member): Boolean = read { member.code.element?.hasModifier(KtTokens.PRIVATE_KEYWORD) == true }
 
@@ -409,8 +495,25 @@ internal class Code(
         return remember("uses", member to words) { readCode(member, words) }
     }
 
-    private suspend fun readCode(member: Member, words: Set<String>?): List<ReadUse> =
-        ask(member.code, emptyList()) { declaration -> BodyReader(declaration, libraries, ::isOurs).read(declaration.code(), words) }
+    /** With several reads for a long function, so that a keystroke elsewhere only costs the last of them. */
+    private suspend fun readCode(member: Member, words: Set<String>?): List<ReadUse> {
+        val uses = ArrayList<ReadUse>()
+        var version = -1L
+        var next: Int? = 0
+        while (next != null) {
+            val from = next
+            val (part, itsVersion) = ask(member.code, null) { declaration ->
+                val current = declaration.containingKtFile.modificationStamp
+                // Someone is typing in this very file, so the numbers may be wrong.
+                BodyReader(declaration, libraries, ::isOurs).readPart(declaration.code(), words, if (current == version) from else 0) to current
+            } ?: break
+            if (part.from == 0) uses.clear()
+            uses += part.uses
+            next = part.next
+            version = itsVersion
+        }
+        return uses
+    }
 
     /** The project's classes that it has an object of, as a parameter, a variable or a property. */
     suspend fun holds(step: Step): List<Place> = remember("holds", step.member) {
@@ -439,20 +542,20 @@ internal class Code(
         val name = member.name
         if (name == "invoke") {
             // `getBooks.value()` calls it too, if that is a `Lazy<GetBooks>`.
-            for (holder in holders(step)) sites(setOf(holder.name), holder.scope) { found(Site(it.place, it.member, words = null)) }
+            for (holder in holders(step)) sites(setOf(holder.name), holder.file) { found(Site(it.place, it.member, words = null)) }
         }
-        val word = name ?: step.place.shortName
-        if (word.isEmpty()) return
-        val (scope, usage) = read { useScope(member.code.element) to if (member.isInit || member.code.element is KtNamedFunction) Usage.CALL else Usage.PROPERTY }
+        val words = if (name != null) setOf(name) else namesOf(step.place)
+        if (words.any { it.isEmpty() }) return
+        val (file, usage) = read { onlyFile(member.code.element) to if (member.isInit || member.code.element is KtNamedFunction) Usage.CALL else Usage.PROPERTY }
         // A name like `state` is in half of all files. Those that also name the class come first, in case time runs out.
-        val near = if (step.place.isClass) (listOf(step.place) + parents(step.place) + heirs(step.place)).map { it.shortName } else emptyList()
-        sites(setOf(word), scope, usage, near, found)
+        val near = if (step.place.isClass) (listOf(step.place) + parents(step.place) + heirs(step.place)).flatMap { namesOf(it) } else emptyList()
+        sites(words, file, usage, near, found)
     }
 
     /** How something can be used, as far as that shows without types. Those take far longer. */
     private enum class Usage { CALL, PROPERTY, ANY }
 
-    private fun Usage.fits(element: KtSimpleNameExpression): Boolean {
+    private fun Usage.fits(element: KtSimpleNameExpression, variables: LocalVariables): Boolean {
         val parent = element.parent
         // `state = state` in a call: the first one is the name of a parameter.
         if (parent is KtValueArgumentName) return false
@@ -460,38 +563,75 @@ internal class Code(
         val isReference = (parent as? KtCallableReferenceExpression)?.callableReference == element
         return when (this) {
             Usage.CALL -> isCallee || isReference || element is KtOperationReferenceExpression || element.getParentOfType<KtSuperTypeCallEntry>(strict = true, KtClassOrObject::class.java) != null
-            Usage.PROPERTY -> !element.isLocalName()
+            Usage.PROPERTY -> !variables.hide(element)
             Usage.ANY -> true
         }
     }
 
-    /** Whether a parameter or variable of the same name hides everything else. */
-    private fun KtSimpleNameExpression.isLocalName(): Boolean {
-        if ((parent as? KtQualifiedExpression)?.selectorExpression == this || parent is KtCallableReferenceExpression) return false
-        val name = getReferencedName()
-        return parents.takeWhile { it !is KtClassOrObject && it !is KtFile }.any { around ->
-            when (around) {
-                is KtFunction -> around.valueParameters.any { it.name == name || it.destructuringDeclaration?.entries.orEmpty().any { entry -> entry.name == name } }
-                is KtBlockExpression -> around.statements.any { it is KtProperty && it.name == name && it.textRange.endOffset <= textRange.startOffset }
-                else -> false
+    /** The parameters and variables called [name] in one file. A long function has many uses, so it looks at each block once. */
+    private class LocalVariables(private val name: String) {
+        /** Where the first one in a block is declared. */
+        private val declared = HashMap<KtBlockExpression, Int>()
+
+        /** Whether one of them hides everything else called that. */
+        fun hide(element: KtSimpleNameExpression): Boolean {
+            if ((element.parent as? KtQualifiedExpression)?.selectorExpression == element || element.parent is KtCallableReferenceExpression) return false
+            return element.parents.takeWhile { it !is KtClassOrObject && it !is KtFile }.any { around ->
+                when (around) {
+                    is KtFunction -> around.valueParameters.any { it.name == name || it.destructuringDeclaration?.entries.orEmpty().any { entry -> entry.name == name } }
+                    is KtBlockExpression -> declared.getOrPut(around) { around.firstVariable() } <= element.textRange.startOffset
+                    else -> false
+                }
+            }
+        }
+
+        private fun KtBlockExpression.firstVariable(): Int = statements.firstOrNull { it is KtProperty && it.name == name }?.textRange?.endOffset ?: Int.MAX_VALUE
+    }
+
+    /** Where the class itself is named, in a type for instance. */
+    suspend fun sitesOfClass(place: Place, found: suspend (Site) -> Unit) = sites(namesOf(place), read { onlyFile(place.code.element) }, found = found)
+
+    /** Every class and top-level function of the app that names the class, apart from itself, DI, and code for other platforms. */
+    suspend fun namedBy(place: Place): Set<Place> = remember("namedBy", place) {
+        val found = ConcurrentHashMap.newKeySet<Place>()
+        sitesOfClass(place) { site ->
+            val user = site.place.outer ?: site.place
+            if (user != place && user !in found && isForAndroid(user) && !isDefinition(site.member) && isNamedIn(site.member, place)) found += user
+        }
+        found.toSet()
+    }
+
+    /** Whether [member] really means [type], and not another class of that name or one inside it, such as `Books.State`. */
+    private suspend fun isNamedIn(member: Member, type: Place): Boolean {
+        val names = namesOf(type)
+        return ask(member.code, false) { declaration ->
+            declaration.collectDescendantsOfType<KtSimpleNameExpression> { it.getReferencedName() in names }.any { name ->
+                val isOuter = name.parent.let { it is KtUserType && (it.parent as? KtUserType)?.qualifier == it }
+                val named = when (val target = if (isOuter) null else name.mainReference.resolve()) {
+                    is KtConstructor<*> -> target.getContainingClassOrObject()
+                    is KtTypeAlias -> target.getTypeReference()?.type?.sourceClass()
+                    else -> target as? KtClassOrObject
+                }
+                named != null && named.toPlace().let { it == type || it.outer == type }
             }
         }
     }
 
-    /** Where the class itself is named, in a type for instance. */
-    suspend fun sitesOfClass(place: Place, found: suspend (Site) -> Unit) = sites(setOf(place.shortName), read { useScope(place.code.element) }, found = found)
-
-    private fun useScope(declaration: KtDeclaration?): SearchScope {
-        if (declaration == null) return LocalSearchScope.EMPTY
-        // A call can go through the interface, which more modules know than the implementation.
-        val isLocal = declaration.hasModifier(KtTokens.PRIVATE_KEYWORD)
-        return if (isLocal) LocalSearchScope(declaration.containingFile) else searchScope
+    /** Code that is also for others counts, and only what is for iOS alone or the like does not. */
+    private suspend fun isForAndroid(place: Place): Boolean = read {
+        place.code.virtualFile?.let(index::getModuleForFile)?.platform?.let { it.isCommon() || it.has<JvmPlatform>() } != false
     }
 
-    private suspend fun sites(words: Set<String>, scope: SearchScope, usage: Usage = Usage.ANY, near: List<String> = emptyList(), found: suspend (Site) -> Unit) {
+    /** The file with every use of something private. Null if they can be anywhere. */
+    private fun onlyFile(declaration: KtDeclaration?): VirtualFile? =
+        declaration?.takeIf { it.hasModifier(KtTokens.PRIVATE_KEYWORD) }?.containingFile?.originalFile?.virtualFile
+
+    /** Only in [file], if there is one. */
+    private suspend fun sites(words: Set<String>, file: VirtualFile?, usage: Usage = Usage.ANY, near: List<String> = emptyList(), found: suspend (Site) -> Unit) {
         val (first, rest) = read {
-            val files = words.flatMapTo(LinkedHashSet()) { filesWithWord(it, scope) }
-            val close = near.flatMapTo(HashSet()) { filesWithWord(it, scope) }
+            if (file != null) return@read listOf(file).filter(::isOurs) to emptyList()
+            val files = words.flatMapTo(LinkedHashSet()) { filesWithWord(it) }
+            val close = near.flatMapTo(HashSet()) { filesWithWord(it) }
             files.partition { it in close }
         }
         for (files in listOf(first, rest)) coroutineScope {
@@ -499,24 +639,20 @@ internal class Code(
         }
     }
 
-    private fun filesWithWord(word: String, scope: SearchScope): List<VirtualFile> = when (scope) {
-        is LocalSearchScope -> scope.virtualFiles.toList()
-        is GlobalSearchScope -> CacheManager.getInstance(project).getVirtualFilesWithWord(word, UsageSearchContext.IN_CODE, scope, true).toList()
-        else -> emptyList()
-    }.filter(::isOurs).sortedBy { it.path }
+    private fun filesWithWord(word: String): List<VirtualFile> =
+        CacheManager.getInstance(project).getVirtualFilesWithWord(word, UsageSearchContext.IN_CODE, searchScope, true).filter(::isOurs).sortedBy { it.path }
 
     private fun sitesIn(file: VirtualFile, words: Set<String>, usage: Usage): List<Site> {
         val psi = ktFile(file) ?: return emptyList()
         // `import com.example.load as loadBooks`
         val aliases = psi.importDirectives.filter { it.importedFqName?.shortName()?.asString() in words }.mapNotNull { it.aliasName }
         val names = words + aliases
-        val members = LinkedHashSet<Member>()
-        for (name in names) for (element in psi.occurrences(name)) {
-            if (!usage.fits(element)) continue
-            val around = codeAround(element) ?: continue
-            if (!around.isPreview()) around.toMember()?.let(members::add)
+        val found = LinkedHashSet<KtDeclaration>()
+        for (name in names) {
+            val variables = LocalVariables(name)
+            for (element in psi.occurrences(name)) if (usage.fits(element, variables)) codeAround(element)?.let(found::add)
         }
-        return members.map { Site(it.writtenIn, it, names) }
+        return found.filterNot { it.isPreview() }.mapNotNull { it.toMember() }.map { Site(it.writtenIn, it, names) }
     }
 
     private fun ktFile(file: VirtualFile): KtFile? = if (file.isValid) PsiManager.getInstance(project).findFile(file) as? KtFile else null
@@ -528,7 +664,11 @@ internal class Code(
         }
     }
 
-    private class Holder(val name: String, val scope: SearchScope)
+    private data class Holder(
+        val name: String,
+        /** For something private, the only file it can be used in. */
+        val file: VirtualFile?,
+    )
 
     /**
      * What variables call an object with an `invoke`, as in `getBooks()`. The IDE can find these calls itself, but reads
@@ -536,18 +676,18 @@ internal class Code(
      */
     private suspend fun holders(step: Step): List<Holder> = remember("holders", step.place) {
         val types = listOf(step.place) + parents(step.place)
-        types.flatMap { type ->
-            read { filesWithWord(type.shortName, searchScope) }.flatMap { file ->
+        types.flatMap { namesOf(it) }.distinct().flatMap { typeName ->
+            read { filesWithWord(typeName) }.flatMap { file ->
                 read {
-                    ktFile(file)?.occurrences(type.shortName).orEmpty().mapNotNull { element ->
+                    ktFile(file)?.occurrences(typeName).orEmpty().mapNotNull { element ->
                         val variable = element.getParentOfType<KtCallableDeclaration>(strict = true, KtClassOrObject::class.java) ?: return@mapNotNull null
                         val name = variable.name?.takeIf { variable.isKept(element) } ?: return@mapNotNull null
                         val isGlobal = (variable is KtProperty && !variable.isLocal || variable is KtParameter && variable.hasValOrVar()) && !variable.hasModifier(KtTokens.PRIVATE_KEYWORD)
-                        Holder(name, if (isGlobal) searchScope else LocalSearchScope(variable.containingFile))
+                        Holder(name, file.takeUnless { isGlobal })
                     }
                 }
             }
-        }.distinctBy { holder -> holder.name to (holder.scope as? LocalSearchScope)?.scope?.toList() }
+        }.distinct()
     }
 
     /** Whether [type] says what is in the variable, and isn't only somewhere in its value. */
@@ -561,18 +701,35 @@ internal class Code(
 
     suspend fun definitions(place: Place): List<Definition> = remember("definitions", place) {
         val words = libraries.flatMap { it.definitionWords }.distinct()
+        val names = namesOf(place)
         val files = read {
-            val named = filesWithWord(place.shortName, searchScope).toSet()
-            words.flatMapTo(LinkedHashSet()) { word -> filesWithWord(word, searchScope).filter { it in named } }.toList()
+            val named = names.flatMapTo(HashSet()) { filesWithWord(it) }
+            words.flatMapTo(LinkedHashSet()) { word -> filesWithWord(word).filter { it in named } }.toList()
         }
-        coroutineScope { files.map { file -> async { definitionsIn(file) } }.awaitAll() }.flatten().filter { place in it.provides }
+        coroutineScope { files.map { file -> async { possibleDefinitions(file).filter { possible -> names.any { it in possible.names } }.mapNotNull { definition(it) } } }.awaitAll() }
+            .flatten().filter { place in it.provides }
     }
 
-    suspend fun definitionsIn(file: VirtualFile): List<Definition> = remember("definitionsIn", file) {
+    /** What looks like a definition. A module can have hundreds, and only those that name the class in question need a closer look. */
+    private class PossibleDefinition(val library: LibraryRule, val code: SmartPsiElementPointer<KtElement>, val names: Set<String>)
+
+    private suspend fun possibleDefinitions(file: VirtualFile): List<PossibleDefinition> = remember("possibleDefinitions", file) {
         read {
             val psi = ktFile(file)?.takeIf { isOurs(file) } ?: return@read emptyList()
-            analyze(psi) { libraries.flatMap { it.definitions(psi) } }
+            libraries.flatMap { library ->
+                library.definitionsIn(psi).map { element -> PossibleDefinition(library, element.pointer(), element.collectDescendantsOfType<KtSimpleNameExpression>().mapTo(HashSet()) { it.getReferencedName() }) }
+            }
         }
+    }
+
+    /** Whether [member] says how DI provides things. */
+    private suspend fun isDefinition(member: Member): Boolean {
+        val possible = possibleDefinitions(member.code.virtualFile ?: return false)
+        return read { possible.any { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
+    }
+
+    private suspend fun definition(possible: PossibleDefinition): Definition? = remember("definition", possible) {
+        ask(possible.code, null) { possible.library.definition(it) }
     }
 
     // Storage
@@ -602,7 +759,7 @@ internal class Code(
     }.filterNot { it.name.startsWith(place.name + ".") }
 
     private suspend fun namers(word: String, filter: (KtSimpleNameExpression) -> Boolean): List<CodeLink> =
-        read { filesWithWord(word, searchScope) }.flatMap { file ->
+        read { filesWithWord(word) }.flatMap { file ->
             read { ktFile(file)?.occurrences(word).orEmpty().filter(filter).mapNotNull { codeAround(it)?.takeUnless { around -> around.isPreview() }?.link() } }
         }.distinctBy { it.name }
 
@@ -617,9 +774,8 @@ internal class Code(
         val passes: Set<Int>,
     )
 
-    /** What each call of [step] passes for its parameters, or only for those in [parameters]. */
-    suspend fun arguments(step: Step, parameters: Set<Int>?): List<Call> {
-        val calls = ArrayList<Call>()
+    /** Adds to [calls] what each call of [step] passes for its parameters, or only for those in [parameters]. */
+    suspend fun arguments(step: Step, parameters: Set<Int>?, calls: MutableCollection<Call>) {
         val sites = ConcurrentLinkedQueue<Site>()
         sites(step) { sites += it }
         for (site in sites.sortedBy { it.member.key }) {
@@ -633,7 +789,6 @@ internal class Code(
                 }
             }
         }
-        return calls
     }
 
     // Data
@@ -672,7 +827,7 @@ internal class Code(
     /** Whether any function or property of the app says that it gives a [type], or is annotated as a DTO or an entity. */
     private suspend fun isReturned(type: Place): Boolean = remember("isReturned", type) {
         if (read { (type.code.element as? KtClassOrObject)?.hasAnnotation("Entity", "Serializable", "JsonClass") == true }) return@remember true
-        read { filesWithWord(type.shortName, searchScope) }.any { file ->
+        read { filesWithWord(type.shortName) }.any { file ->
             read {
                 ktFile(file)?.occurrences(type.shortName).orEmpty().any { element ->
                     val given = element.getParentOfType<KtCallableDeclaration>(strict = true, KtClassOrObject::class.java)
@@ -707,8 +862,11 @@ internal class Code(
 
     /** The definition at the caret, the innermost if there are several. */
     suspend fun definitionAt(start: Start): Definition? {
-        val definitions = definitionsIn(start.file)
-        return read { definitions.filter { it.range.range?.let { range -> start.offset in range.startOffset until range.endOffset } == true }.minByOrNull { it.range.range!!.endOffset - it.range.range!!.startOffset } }
+        val definitions = possibleDefinitions(start.file)
+        val around = read {
+            definitions.mapNotNull { possible -> possible.code.element?.textRange?.takeIf { it.contains(start.offset) }?.let { possible to it.length } }.sortedBy { it.second }.map { it.first }
+        }
+        return around.firstNotNullOfOrNull { definition(it) }
     }
 
     // Helpers
@@ -716,15 +874,15 @@ internal class Code(
     private fun KtDeclaration.link(): CodeLink? = ((this as? KtNamedDeclaration)?.fqName ?: containingClassOrObject?.fqName)?.let { CodeLink(it.asString(), pointer()) }
 
     /** Reads with types. Gives [otherwise] if somebody has deleted the code in the meantime. */
-    private suspend fun <E : KtDeclaration, T> ask(code: SmartPsiElementPointer<out E>, otherwise: T, answer: context(KaSession) (E) -> T): T = read {
+    private suspend fun <E : KtElement, T> ask(code: SmartPsiElementPointer<out E>, otherwise: T, answer: context(KaSession) (E) -> T): T = read {
         val element = code.element ?: return@read otherwise
         try {
             analyze(element) { answer(contextOf<KaSession>(), element) }
         } catch (e: Exception) {
             // These only mean that it has to stop, or to try again later.
             if (e is CancellationException || e is ControlFlowException || e is IndexNotReadyException) throw e
-            // The Kotlin plugin fails on some code. The map can do without one function.
-            LOG.error("Can't read ${element.containingKtFile.name}", e)
+            // The Kotlin plugin fails on some code. That is no fault of ours, and the map can do without one function.
+            LOG.warn("Can't read ${element.containingKtFile.name}", e)
             otherwise
         }
     }

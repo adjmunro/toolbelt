@@ -79,6 +79,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-27 | agent: review 10 | The catalogue additions, with test-quality. Probes on `review-catalogs-later`. 4 must-fix, all in the fixes for scripts. Being fixed | done |
 | 2026-12-27 | agent: hand lists | Six more, which the search's builder doesn't see, in `vertical/holdout`. They decide whether the map gets built. Draw and compare with `vertical/unseen.sh <name>` | done |
 | 2026-12-27 | main | Usage limit at about 12:40, reset at 15:10. All three agents resumed | done |
+| 2026-12-27 | agent: review 11 | The vertical map's search, with test-quality. Findings in `vertical/review-search.md`, probes on `review-vertical-search` | in progress |
+| 2026-12-27 | agent: vertical map | The picture, getting around, and closing boxes, on top of the search's branch. Shares a new module `canvas` with the module map. Branch `worktree-agent-a59c4b1b01b868d34` | in progress |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 

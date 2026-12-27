@@ -289,7 +289,7 @@ private class PictureMaker(
         }
         for (label in box.labels) details += Line("label ${box.name} ${label.name}", "[${labelName(label.name)}]", ItemKind.LABEL, "Provided by ${label.name}", Aim.Code(listOf(label)), spots)
         for (note in box.notes) details += when (note) {
-            MapNote.MoreUses -> Line("note ${box.name}", "More uses. Keep looking?", ItemKind.NOTE, "The search for what uses it ran out of time", Aim.KeepLooking, spots)
+            MapNote.MoreUses -> Line("note ${box.name}", "More uses. Keep looking?", ItemKind.NOTE, "The search from here ran out of time. There may be more that uses it, or that it uses", Aim.KeepLooking, spots)
             is MapNote.UsedThrough -> Line("note ${box.name} ${note.type}", "Used through ${shortName(note.type)}", ItemKind.NOTE, "${note.type} has too many implementations to follow all of them", Aim.Nothing, spots)
         }
         if (behind != null) details += Line("more ${box.name}", if (behind == 1) "+1 box" else "+$behind boxes", ItemKind.MORE, "Show what else it is joined to, near or far", Aim.Open(box.name), spots)
