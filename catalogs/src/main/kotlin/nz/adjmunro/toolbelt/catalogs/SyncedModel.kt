@@ -12,7 +12,12 @@ import com.intellij.openapi.externalSystem.util.ExternalSystemApiUtil
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.backend.workspace.WorkspaceModel
+import com.intellij.platform.backend.workspace.virtualFile
+import com.intellij.psi.PsiFile
+import org.jetbrains.plugins.gradle.model.versionCatalogs.GradleVersionCatalogEntity
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.GradleModuleData
 import java.lang.ref.WeakReference
@@ -33,6 +38,31 @@ internal object SyncedModel {
     /** The last sync of the build in [root]. */
     fun info(project: Project, root: VirtualFile): ExternalProjectInfo? =
         ProjectDataManager.getInstance().getExternalProjectData(project, GradleConstants.SYSTEM_ID, root.path)
+
+    /** The catalogues that [script]'s build has, by the name its settings script gives them. */
+    fun catalogsFor(script: PsiFile): Map<String, VirtualFile> {
+        val file = script.originalFile.virtualFile ?: return emptyMap()
+        val catalogs = catalogs(script.project)
+        // The innermost build. A module can also be outside the folder of its build, but then we can't tell which one it is.
+        val build = catalogs.map { it.build }.filter { VfsUtilCore.isAncestor(it, file, false) }.maxByOrNull { it.path.length }
+        return catalogs.filter { build == null || it.build == build }.associate { it.name to it.file }
+    }
+
+    /** The names that settings scripts give to [catalog], or none if no synced build uses it. */
+    fun namesOf(project: Project, catalog: VirtualFile): List<String> {
+        val uses = catalogs(project).filter { it.file.canonicalPath == catalog.canonicalPath }
+        // Another build can use the same file under another name.
+        val ownBuild = CatalogFiles.buildRoot(catalog)?.canonicalPath
+        return uses.filter { it.build.canonicalPath == ownBuild }.ifEmpty { uses }.map { it.name }
+    }
+
+    private class SyncedCatalog(val name: String, val file: VirtualFile, val build: VirtualFile)
+
+    /** Unlike the older `VersionCatalogsLocator`, this knows the catalogues of included builds. */
+    private fun catalogs(project: Project): List<SyncedCatalog> =
+        WorkspaceModel.getInstance(project).currentSnapshot.entities(GradleVersionCatalogEntity::class.java).mapNotNull {
+            SyncedCatalog(it.name, it.url.virtualFile ?: return@mapNotNull null, it.build.url.virtualFile ?: return@mapNotNull null)
+        }.toList()
 
     /**
      * What each artefact resolved to in the build that [catalog] belongs to. Empty if there was no sync, or the

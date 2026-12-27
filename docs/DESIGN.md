@@ -127,11 +127,12 @@ The rest was left for later and planned on 2026-12-27, when Adam asked for every
 **Sorting (4.3)**
 - "Sort Catalogue Entries", in the context menu of a catalogue. It sorts the entries by name, inside each section, in every table. With a selection, only in the tables it touches. One undo takes it back.
 - A blank line ends a section. Sections stay in the order they are in, and nothing moves from one to another.
-- A comment directly above an entry moves with it. A comment at the top of a section is its heading and stays there, unless other entries in that section have comments of their own.
+- A comment directly above an entry moves with it. A comment at the top of a section is its heading and stays there only if it is one line of at most five words, without a full stop at the end and without a link, and no other entry in that section has a comment. Otherwise it moves with its entry.
 - Every byte that isn't moved stays as it was: spacing, trailing comments, line endings. A file with a syntax error isn't touched.
 
 **Jumping between the catalogue and the scripts (5.1)**
 - First see what Android Studio does by itself in a synced project: ⌘-click on `libs.x` in a Kotlin and a Groovy script, and ⌘-click or Find Usages on an entry in the TOML. Build only what is missing.
+- It does nearly all of it, seen in a synced project on 2026-12-27. From a script to the catalogue nothing is missing. The other way, it finds a use in a Kotlin script only if the accessor is a whole argument, and never a version. So Toolbelt adds `libs.versions.x` and `libs.x.get()` to the search.
 
 **Findings of the Dependency Analysis Gradle Plugin (5.2)**
 - For projects that use that plugin already. Toolbelt doesn't add it, and does nothing without it.
