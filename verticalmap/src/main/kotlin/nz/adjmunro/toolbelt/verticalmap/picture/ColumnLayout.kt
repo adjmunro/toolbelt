@@ -153,9 +153,9 @@ private class Columns(private val boxes: List<LayoutBox>, private val links: Lis
     fun place(all: List<LayoutLink>): ColumnLayout {
         order()
         align()
-        repeat(4) {
+        repeat(4) { round ->
             straighten()
-            level()
+            level(isForward = round % 2 == 0)
         }
         val widths = columns.map { column -> column.maxOf { spot -> spot.box?.let { boxes[it].width } ?: 0.0 } }
         val left = DoubleArray(columns.size)
@@ -364,9 +364,9 @@ private class Columns(private val boxes: List<LayoutBox>, private val links: Lis
     }
 
     /** An arrow that is nearly level looks like a mistake. */
-    private fun level() {
-        for (column in columns.drop(1)) for (spot in column) {
-            val nearest = spot.before.minByOrNull { abs(it.y - spot.y) }?.takeIf { abs(it.y - spot.y) < gaps.nearlyLevel } ?: continue
+    private fun level(isForward: Boolean) {
+        for (column in if (isForward) columns else columns.asReversed()) for (spot in column) {
+            val nearest = (if (isForward) spot.before else spot.after).minByOrNull { abs(it.y - spot.y) }?.takeIf { abs(it.y - spot.y) < gaps.nearlyLevel } ?: continue
             val lowest = column.getOrNull(spot.position - 1)?.let { it.y + distance(it, spot) } ?: Double.NEGATIVE_INFINITY
             val highest = column.getOrNull(spot.position + 1)?.let { it.y - distance(spot, it) } ?: Double.POSITIVE_INFINITY
             if (nearest.y in lowest..highest) spot.y = nearest.y

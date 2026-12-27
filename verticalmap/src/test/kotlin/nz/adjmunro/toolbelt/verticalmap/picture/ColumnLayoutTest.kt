@@ -177,6 +177,15 @@ class ColumnLayoutTest : TestCase() {
         assertEquals(1, boxes.map { Math.round(it.y) }.distinct().size)
     }
 
+    fun `test an arrow is level or clearly isn't`() {
+        // The worker of the bakery: two columns of middle boxes, and two ends that are too close to be level with everything.
+        val parts = listOf(UI, MIDDLE, MIDDLE, MIDDLE, END, END)
+        val heights = listOf(76.0, 56.0, 92.0, 56.0, 76.0, 76.0)
+        val links = listOf(0 to 1, 1 to 2, 2 to 3, 3 to 4, 1 to 5).map { LayoutLink(it.first, it.second) }
+        val layout = layOutColumns(parts.zip(heights) { part, height -> box(part, height) }, links)
+        for (curve in layout.routes.flatten()) assertFalse("$curve", abs(curve.y1 - curve.y2) in 0.1..7.0)
+    }
+
     fun `test nothing at all, and a single box`() {
         assertTrue(layOutColumns(emptyList(), emptyList()).boxes.isEmpty())
         assertEquals(listOf(MIDDLE), layOut(listOf(MIDDLE)).lanes.map { it.part })

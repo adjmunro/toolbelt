@@ -301,7 +301,10 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         message.text = when {
             isSearching -> waiting
             trouble != null -> trouble
-            shown?.map?.leadsNowhere == true -> "Nothing here leads to network, storage or a screen. This is only what is next to it"
+            shown?.map?.leadsNowhere == true -> {
+                val isScreen = shown.map.boxes.any { it.openedBy.isNotEmpty() }
+                "Nothing here leads to ${if (isScreen) "network or storage" else "network, storage or a screen"}. This is only what is next to it"
+            }
             else -> ""
         }
         message.isVisible = !message.text.isNullOrEmpty()

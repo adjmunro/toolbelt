@@ -395,6 +395,18 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         show("greet() {}")
         assertEquals("Nothing here leads to network, storage or a screen. This is only what is next to it", said())
         assertEquals(setOf("Desk"), boxes())
+
+        // A screen of its own can't be told that there is none.
+        file(
+            "app/Many.kt",
+            """
+            @androidx.compose.runtime.Composable fun AboutScreen() { androidx.compose.material3.Text("About") }
+            class AboutActivity : androidx.activity.ComponentActivity() { fun open() { setContent { AboutScreen() } } }
+            """,
+            "import androidx.activity.compose.setContent",
+        )
+        show("AboutScreen() {")
+        assertEquals("Nothing here leads to network or storage. This is only what is next to it", said())
     }
 
     fun `test a search that ran out of time goes on when asked`() {
