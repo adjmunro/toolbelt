@@ -526,6 +526,35 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test an enum with an interface is one implementation, and its entries are values`() = check(
+        """
+        // file: app/Genres.kt
+        interface GenreApi { @GET("books") fun books(): Int; @GET("title") fun title(): Int }
+        lateinit var genres: GenreApi
+        fun title() = genres.title()
+        interface Filter { fun count(): Int }
+        enum class Genre(val title: Int) : Filter {
+            CRIME(title()) { override fun count() = genres.books() },
+            POETRY(title()) { override fun count() = genres.books() },
+            HISTORY(title()) { override fun count() = genres.books() },
+            TRAVEL(title()) { override fun count() = genres.books() }
+        }
+        class Counter { fun <caret>count(filter: Filter?) = (filter ?: Genre.CRIME).count() }
+        """,
+        """
+        start: app.Counter.count
+
+        boxes
+        middle  app.Counter : count
+        middle  app.Genre (app.Filter) : count
+        end     app.GenreApi : books
+
+        arrows
+        app.Counter -> app.Genre
+        app.Genre -> app.GenreApi
+        """,
+    )
+
     fun `test a property with a function in it`() = check(
         """
         // file: app/Accept.kt

@@ -44,6 +44,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionType
@@ -255,6 +256,8 @@ internal class BodyReader(
         val declaration = when (this) {
             is KtConstructor<*> -> getContainingClassOrObject()
             is KtParameter -> takeIf { it.hasValOrVar() }
+            // `Genre.CRIME` only names a value.
+            is KtEnumEntry -> null
             else -> this
         }
         return declaration?.takeIf { !it.isInsideCode() && isOurs(it) }
