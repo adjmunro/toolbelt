@@ -37,7 +37,7 @@ val SEARCH_LIMIT: Duration = 5.seconds
  * - a definition in Koin or Dagger that doesn't name the type it provides
  * - what a ViewModel sends as an event, through a `Channel` or a `SharedFlow`
  *
- * It doesn't close or fold boxes when there are many, and can't start from a DTO.
+ * It gives every box, however many there are. Whoever shows them can close some. It can't start from a DTO.
  */
 suspend fun verticalMap(project: Project, file: VirtualFile, offset: Int, limit: Duration? = SEARCH_LIMIT): VerticalMap? =
     verticalMap(project, file, offset, limit, onRead = {})

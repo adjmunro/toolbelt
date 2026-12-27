@@ -12,7 +12,7 @@ Shows everything that a function or class connects to, from network and storage 
 - **`[DataModule]`** is where Hilt, Dagger or Koin provides the class.
 - **An arrow** goes from what calls to what is called. A dashed one means that a rule joined the two, such as a worker and what enqueues it.
 - **The strip along the bottom** has the DTOs, entities and models, from the network to the UI. `>` means that one is made from the other, or is named like it.
-- **Notes** say why the map ends somewhere. "More uses" means that a search ran out of time after five seconds, and a click goes on looking. "Used through" an interface means that it has more than three implementations, and the code doesn't show which one it is.
+- **Notes** say why the map ends somewhere. "More uses" means that the search from there ran out of time after five seconds, in either direction, and a click goes on looking. "Used through" an interface means that it has more than three implementations, and the code doesn't show which one it is.
 
 Point at a function or select it, and its path stands out from the screen to the table. Point at a data class, and you see who uses it.
 
@@ -88,7 +88,7 @@ The first word of a box is its part: `middle` is domain and data, and `end` is n
 
 [`Code`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/Code.kt) asks the IDE, in many short read actions, and remembers the answers for one map. To find what uses a function, it looks its name up in the word index and then resolves only the functions that have it. [`BodyReader`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/BodyReader.kt) reads what one function does.
 
-[`library`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/library) has a small rule for each library: Hilt and Dagger, Koin, Retrofit and others with the same annotations, Ktor, Room, DataStore, SharedPreferences, WorkManager, Compose Navigation, and navigation generated from `@Destination`. To add one, implement [`LibraryRule`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/library/LibraryRule.kt) and put it in the list there.
+[`library`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/library) has a small rule for each library: Hilt and Dagger, Koin, Retrofit and others with the same annotations, Ktor, Room, DataStore, SharedPreferences, WorkManager, Paging, Compose Navigation, and navigation generated from `@Destination`. To add one, implement [`LibraryRule`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/library/LibraryRule.kt) and put it in the list there.
 
 It doesn't use the IDE's own search for usages. That reads every Kotlin file if it doesn't understand how an `invoke` is used, and finds calls through an interface only from the interface.
 
@@ -109,6 +109,8 @@ With 60 boxes and 300 functions, a frame takes about 5 ms, and the layout less t
 - What it can't see is in the comment on [`verticalMap`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/VerticalMaps.kt).
 - A class that calls Ktor or builds its own Retrofit is an end, so whatever else it uses isn't on the map. With DataStore or SharedPreferences it is only one if the function leads nowhere else.
 - From the function with the app's navigation in it, the screens it opens aren't followed. Start from a screen instead.
+- A class that only hands things on to a crash reporter, analytics, a logger or an image loader is left out, whatever it reads.
+- In a DI module with hundreds of definitions, or a function of thousands of lines, Kotlin itself works out the types in one go. That takes up to a fifth of a second, and starts again if you type a new declaration in the meantime.
 - A class that DI provides in place of a network or storage class counts as one, even if it only reads a file.
 - If two functions of a class have the same name, they share a line, and a click asks which one you mean.
 - "Screens" that fold also count the workers, dialogs and small composables in that part.
