@@ -24,7 +24,7 @@ internal class AccessibleItem(
     private val item: MapItem,
     private val index: Int,
     description: String?,
-    private val action: String,
+    private val action: String?,
     private val fill: () -> Color,
     private val open: () -> Unit,
 ) : AccessibleContext(), Accessible, AccessibleComponent, AccessibleAction {
@@ -52,9 +52,10 @@ internal class AccessibleItem(
         }
     }
 
-    override fun getAccessibleActionCount(): Int = 1
-    override fun getAccessibleActionDescription(i: Int): String = action
+    override fun getAccessibleActionCount(): Int = if (action == null) 0 else 1
+    override fun getAccessibleActionDescription(i: Int): String? = action
     override fun doAccessibleAction(i: Int): Boolean {
+        if (action == null) return false
         canvas.select(index, isScrolling = true)
         open()
         return true

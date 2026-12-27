@@ -147,6 +147,17 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         assertEquals(emptyList<Pair<String, Boolean>>(), asked)
     }
 
+    fun `test a menu from the keyboard is about the selected module, wherever that is`() {
+        select(":core:model")
+        zoomIn(times = 12, at = middleOf(":app"))
+        assertFalse(isInSight(":core:model"))
+        // The IDE's own action asks for the place, and then presses there.
+        val point = canvas.bestPopupPosition!!
+        mouse(point, MouseEvent.BUTTON3)
+        assertEquals(":core:model", selected())
+        assertTrue(canvas.contains(point))
+    }
+
     // Keys
 
     fun `test the arrow keys go from box to box, and Enter opens the file`() {
