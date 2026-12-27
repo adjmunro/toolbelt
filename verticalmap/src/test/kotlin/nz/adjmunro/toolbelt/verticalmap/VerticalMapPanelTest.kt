@@ -1,0 +1,589 @@
+package nz.adjmunro.toolbelt.verticalmap
+
+import com.intellij.ide.DataManager
+import com.intellij.ide.impl.HeadlessDataManager
+import com.intellij.ide.ui.LafManager
+import com.intellij.ide.ui.LafManagerListener
+import com.intellij.openapi.actionSystem.ActionGroup
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionPlaces
+import com.intellij.openapi.actionSystem.ActionUiKind
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.Separator
+import com.intellij.openapi.actionSystem.ex.ActionUtil
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runWriteActionAndWait
+import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.fileEditor.FileDocumentManager
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.FileNavigator
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowManager
+import com.intellij.testFramework.DumbModeTestUtils
+import com.intellij.testFramework.IndexingTestUtil
+import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
+import com.intellij.testFramework.replaceService
+import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl
+import com.intellij.ui.speedSearch.SpeedSearchSupply
+import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.verticalmap.picture.ItemKind
+import java.awt.Dimension
+import java.awt.Point
+import java.awt.datatransfer.DataFlavor
+import java.awt.event.InputEvent
+import java.awt.event.MouseEvent
+import javax.swing.UIManager
+import kotlin.math.roundToInt
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+
+/** The tool window with real code behind it: what it opens, how it keeps up, and what it says. */
+class VerticalMapPanelTest : BasePlatformTestCase() {
+    private lateinit var toolWindow: ToolWindow
+    private lateinit var panel: VerticalMapPanel
+    private val canvas get() = panel.canvas
+
+    /** What the IDE was asked to open, and whether to give its editor the focus. */
+    private val asked = ArrayList<Pair<String, Boolean>>()
+
+    override fun getProjectDescriptor(): DefaultLightProjectDescriptor = SampleProjectDescriptor
+
+    override fun setUp() {
+        super.setUp()
+        val real = FileNavigator.getInstance()
+        ApplicationManager.getApplication().replaceService(FileNavigator::class.java, object : FileNavigator by real {
+            override fun navigate(descriptor: OpenFileDescriptor, requestFocus: Boolean) {
+                val document = FileDocumentManager.getInstance().getDocument(descriptor.file)!!
+                val line = document.getLineNumber(descriptor.offset)
+                asked += document.text.lines()[line].trim() to requestFocus
+                real.navigate(descriptor, requestFocus)
+            }
+        }, testRootDisposable)
+        HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
+        toolWindow = (ToolWindowManager.getInstance(project) as ToolWindowHeadlessManagerImpl).doRegisterToolWindow(VerticalMapToolWindowFactory.ID)
+        VerticalMapToolWindowFactory().createToolWindowContent(project, toolWindow)
+        panel = VerticalMapToolWindowFactory.panelOf(project)!!
+        canvas.size = Dimension(1600, 500)
+
+        file(
+            "app/Data.kt",
+            """
+            @androidx.room.Entity data class BookEntity(val title: String)
+            data class Book(val title: String)
+            fun BookEntity.toBook() = Book(title)
+            @androidx.room.Dao interface BookDao {
+                @androidx.room.Query("SELECT 1") fun getAll(): List<BookEntity>
+                @androidx.room.Insert fun insert(book: BookEntity)
+            }
+            interface BookRepository {
+                fun getBooks(): List<Book>
+                fun addBook(title: String)
+            }
+            class OfflineBookRepository(private val dao: BookDao) : BookRepository {
+                override fun getBooks(): List<Book> = dao.getAll().map { it.toBook() }
+                override fun addBook(title: String) = dao.insert(BookEntity(title))
+            }
+            @dagger.Module interface DataModule {
+                @dagger.Binds fun bindsBooks(books: OfflineBookRepository): BookRepository
+            }
+            """,
+        )
+        file(
+            "app/Ui.kt",
+            """
+            class BookViewModel(private val repository: BookRepository) : androidx.lifecycle.ViewModel() {
+                fun books() = repository.getBooks()
+                fun add() = repository.addBook("New")
+            }
+            class BookFragment(private val viewModel: BookViewModel) : androidx.fragment.app.Fragment() {
+                fun show() { println(viewModel.books()) }
+                fun press() { viewModel.add() }
+            }
+            """,
+        )
+        IndexingTestUtil.waitUntilIndexesAreReady(project)
+    }
+
+    override fun tearDown() {
+        try {
+            toolWindow.contentManager.removeAllContents(true)
+            ToolbeltSettings.getInstance().loadState(ToolbeltSettings.Data())
+            FileEditorManager.getInstance(project).run { openFiles.forEach(::closeFile) }
+        } catch (e: Throwable) {
+            addSuppressedException(e)
+        } finally {
+            super.tearDown()
+        }
+    }
+
+    // Starting
+
+    fun `test Show Vertical Map draws the map of what the caret is in`() {
+        show("getBooks(): List<Book>\n")
+        assertEquals("app.BookRepository.getBooks", panel.map!!.start)
+        assertEquals(setOf("BookDao", "OfflineBookRepository", "BookViewModel", "BookFragment"), boxes())
+        assertTrue(lines().containsAll(listOf("getAll()", "getBooks()", "books()", "show()", "[DataModule]", ": BookRepository", "BookEntity", "Book")))
+        assertEquals("nothing to say", "", said())
+    }
+
+    fun `test it is only there for Kotlin files, and while the feature is on`() {
+        myFixture.configureByText("notes.txt", "Book")
+        assertFalse(update(action("Show"), myFixture.editor.contentComponent).presentation.isVisible)
+        open("getBooks")
+        assertTrue(update(action("Show"), myFixture.editor.contentComponent).presentation.isEnabledAndVisible)
+        ToolbeltSettings.getInstance().setEnabled(VerticalMapFeature.id, false)
+        assertFalse(update(action("Show"), myFixture.editor.contentComponent).presentation.isVisible)
+    }
+
+    fun `test with the caret in nothing the map stays as it is`() {
+        show("getBooks(): List<Book>\n")
+        val before = panel.map
+        open("package app")
+        perform(action("Show"), myFixture.editor.contentComponent)
+        waitFor("the end of the search") { !panel.cancel.isVisible }
+        assertSame(before, panel.map)
+    }
+
+    fun `test Start Here goes on from another function, and Back and Forward return`() {
+        show("getBooks(): List<Book>\n")
+        assertFalse(update(action("Back")).presentation.isEnabled)
+        select("function app.OfflineBookRepository.getBooks")
+        zoomIn()
+        val view = canvas.view
+
+        select("function app.BookViewModel.books")
+        perform(action("StartHere"))
+        waitFor("the other map") { panel.map!!.start == "app.BookViewModel.books" }
+        assertTrue(update(action("Back")).presentation.isEnabled)
+        assertFalse(update(action("Forward")).presentation.isEnabled)
+
+        perform(action("Back"))
+        waitFor("the first map") { canvas.drawing.map?.start == "app.BookRepository.getBooks" }
+        assertEquals("where it was", view, canvas.view)
+        assertEquals("with what was selected", "function app.BookViewModel.books", canvas.selected)
+        perform(action("Forward"))
+        waitFor("the second map") { canvas.drawing.map?.start == "app.BookViewModel.books" }
+
+        perform(action("Back"))
+        waitFor("the first map") { canvas.drawing.map?.start == "app.BookRepository.getBooks" }
+        select("box app.BookDao")
+        perform(action("StartHere"))
+        waitFor("a class") { panel.map!!.start == "app.BookDao" }
+        assertFalse("a new map ends what was ahead", update(action("Forward")).presentation.isEnabled)
+    }
+
+    fun `test from a data class it asks which of the functions that use it is meant`() {
+        var offered = emptyList<String>()
+        panel.choose = { _, places, _, onChosen -> offered = places.map { it.text }; onChosen(places.first { it.text.startsWith("BookDao") }) }
+        start("BookEntity(val title")
+        waitFor("the map") { panel.map != null && canvas.drawing.map === panel.map }
+        assertEquals(listOf("BookDao.getAll()", "BookDao.insert(BookEntity)"), offered)
+        assertEquals("app.BookDao.getAll", panel.map!!.start)
+
+        select("data app.Book")
+        panel.choose = { _, places, _, onChosen -> onChosen(places.first { it.text.startsWith("OfflineBookRepository") }) }
+        perform(action("StartHere"))
+        waitFor("the other map") { panel.map!!.start == "app.OfflineBookRepository.getBooks" }
+    }
+
+    // Opening
+
+    fun `test a click opens the exact line and leaves the focus, and a double click goes there`() {
+        show("getBooks(): List<Book>\n")
+        click("function app.BookViewModel.books")
+        waitFor("the editor") { asked.isNotEmpty() }
+        assertEquals("fun books() = repository.getBooks()" to false, asked.single())
+        click("function app.BookDao.getAll", clicks = 2)
+        waitFor("the focus") { asked.last().second }
+        assertEquals("@androidx.room.Query(\"SELECT 1\") fun getAll(): List<BookEntity>" to true, asked.last())
+    }
+
+    fun `test it opens the implementation, and Open Interface what callers see`() {
+        show("getBooks(): List<Book>\n")
+        click("function app.OfflineBookRepository.getBooks")
+        waitFor("the editor") { asked.isNotEmpty() }
+        assertEquals("override fun getBooks(): List<Book> = dao.getAll().map { it.toBook() }", asked.single().first)
+        perform(action("OpenInterface"))
+        waitFor("the interface") { asked.size == 2 }
+        assertEquals("fun getBooks(): List<Book>" to true, asked.last())
+        select("box app.OfflineBookRepository")
+        perform(action("OpenInterface"))
+        waitFor("the interface itself") { asked.size == 3 }
+        assertEquals("interface BookRepository {", asked.last().first)
+    }
+
+    fun `test labels, what opens a screen and data classes open what they name`() {
+        file(
+            "app/Navigation.kt",
+            """
+            @androidx.compose.runtime.Composable fun BookScreen(viewModel: BookViewModel) { androidx.compose.material3.Text(viewModel.books().toString()) }
+            class MainActivity : androidx.activity.ComponentActivity() { fun open(viewModel: BookViewModel) { setContent { BookScreen(viewModel) } } }
+            """,
+            "import androidx.activity.compose.setContent",
+        )
+        show("getBooks(): List<Book>\n")
+        fun opens(kind: ItemKind, text: String): String {
+            val before = asked.size
+            click(canvas.drawing.items.first { it.kind == kind && it.text == text }.key)
+            waitFor("$text to open") { asked.size > before }
+            return asked.last().first
+        }
+        assertEquals("@dagger.Binds fun bindsBooks(books: OfflineBookRepository): BookRepository", opens(ItemKind.LABEL, "[DataModule]"))
+        assertEquals("data class Book(val title: String)", opens(ItemKind.DATA, "Book"))
+        assertTrue(opens(ItemKind.OPENED_BY, "opened by open").startsWith("class MainActivity"))
+    }
+
+    fun `test functions of the same name ask which one`() {
+        file(
+            "app/Loans.kt",
+            """
+            @androidx.room.Dao interface LoanDao {
+                @androidx.room.Query("SELECT 1") fun find(id: Int): Int
+                @androidx.room.Query("SELECT 2") fun find(title: String): Int
+            }
+            class LoanFinder(private val dao: LoanDao) { fun search() = dao.find(1) + dao.find("title") }
+            """,
+        )
+        show("search()")
+        var offered = emptyList<String>()
+        panel.choose = { _, places, _, onChosen -> offered = places.map { it.text }; onChosen(places[1]) }
+        click("function app.LoanDao.find")
+        waitFor("the editor") { asked.isNotEmpty() }
+        assertEquals(listOf("LoanDao.find(Int)", "LoanDao.find(String)"), offered)
+        assertEquals("@androidx.room.Query(\"SELECT 2\") fun find(title: String): Int" to false, asked.single())
+    }
+
+    fun `test the menu of a function, of a class without an interface, and of nothing`() {
+        show("getBooks(): List<Book>\n")
+        val menu = action("Popup") as DefaultActionGroup
+        fun shown() = menu.getChildren(ActionManager.getInstance()).filterNot { it is Separator }.filter { update(it, place = ActionPlaces.getPopupPlace("map")).presentation.isVisible }.map { it.templatePresentation.text }
+        assertEquals(emptyList<String>(), shown())
+        select("function app.OfflineBookRepository.getBooks")
+        assertEquals(listOf("Open Code", "Open Interface", "Start Here"), shown())
+        select("box app.BookViewModel")
+        assertEquals(listOf("Open Code", "Start Here"), shown())
+        select("data app.Book")
+        assertEquals("from a class like this it asks further", listOf("Open Code", "Start Here"), shown())
+    }
+
+    fun `test a class with more than one definition has them all in its menu`() {
+        file(
+            "app/Koin.kt",
+            """
+            class Clock(private val dao: BookDao) { fun tick() = dao.getAll() }
+            val clockModule = module { single { Clock(get()) } }
+            @dagger.Module object BridgeModule {
+                @dagger.Provides fun providesClock(): Clock = org.koin.java.KoinJavaComponent.get(Clock::class.java)
+            }
+            """,
+            "import org.koin.dsl.module",
+        )
+        show("tick()")
+        select("box app.Clock")
+        val group = action("OpenDefinition") as ActionGroup
+        val event = update(group, place = ActionPlaces.getPopupPlace("map"))
+        assertTrue("${panel.map!!.boxes.first { it.name == "app.Clock" }}", event.presentation.isEnabledAndVisible)
+        assertEquals(listOf("app.clockModule", "BridgeModule.providesClock"), group.getChildren(event).map { it.templatePresentation.text })
+        perform(group.getChildren(event)[1])
+        waitFor("the editor") { asked.isNotEmpty() }
+        assertTrue("${asked.single()}", "providesClock" in asked.single().first)
+        select("box app.BookDao")
+        assertFalse(update(group, place = ActionPlaces.getPopupPlace("map")).presentation.isVisible)
+    }
+
+    // Keeping up
+
+    fun `test after an edit it still opens the right line, says it may be out of date, and draws again on a click`() {
+        show("getBooks(): List<Book>\n")
+        assertFalse(panel.outOfDate.isVisible)
+        select("function app.BookViewModel.books")
+        zoomIn()
+        val view = canvas.view
+        edit("app/Ui.kt") { "// One\n// Two\n$it".replace("fun press()", "fun again() { viewModel.books() }\n    fun press()") }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        click("function app.BookViewModel.books")
+        waitFor("the editor") { asked.isNotEmpty() }
+        assertEquals("fun books() = repository.getBooks()", asked.single().first)
+
+        panel.outOfDate.doClick()
+        waitFor("the new function") { "again()" in lines() }
+        assertFalse(panel.outOfDate.isVisible)
+        assertEquals("the zoom stays", view.scale, canvas.view.scale)
+        assertEquals("function app.BookViewModel.books", canvas.selected)
+        assertFalse("it took the place of the old one", panel.canGoBack)
+    }
+
+    fun `test the start is found again however far it has moved`() {
+        show("getBooks(): List<Book>\n")
+        edit("app/Data.kt") { it.replace("interface BookRepository {", "// Moved\n".repeat(20) + "interface BookRepository {\n    fun other(): Int = 1") }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        val before = panel.map
+        panel.outOfDate.doClick()
+        waitFor("a new map") { panel.map !== before }
+        assertEquals("app.BookRepository.getBooks", panel.map!!.start)
+    }
+
+    fun `test saving an edit doesn't count as another one, and neither does any other kind of file`() {
+        val notes = myFixture.addFileToProject("notes.txt", "one").virtualFile
+        edit("app/Ui.kt") { "// One\n$it" }
+        show("getBooks(): List<Book>\n")
+        FileDocumentManager.getInstance().saveAllDocuments()
+        runWriteActionAndWait { notes.setBinaryContent("two".toByteArray()) }
+        settle()
+        assertFalse(panel.outOfDate.isVisible)
+        myFixture.addFileToProject("app/New.kt", "package app")
+        waitFor("the new file to count") { panel.outOfDate.isVisible }
+    }
+
+    fun `test a file that is deleted under the map`() {
+        show("getBooks(): List<Book>\n")
+        val before = boxes()
+        runWriteActionAndWait { find("app/Ui.kt").delete(this) }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        click("function app.BookViewModel.books")
+        waitFor("it to say so") { said() == "books() is gone" }
+        assertEquals(emptyList<Pair<String, Boolean>>(), asked)
+        assertEquals("the map stays", before, boxes())
+
+        panel.outOfDate.doClick()
+        waitFor("the rest of the map") { boxes() == setOf("BookDao", "OfflineBookRepository") }
+        runWriteActionAndWait { find("app/Data.kt").delete(this) }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        panel.outOfDate.doClick()
+        waitFor("it to say so") { said() == "The code that this map starts from is gone" }
+        assertEquals(setOf("BookDao", "OfflineBookRepository"), boxes())
+    }
+
+    fun `test bigger letters need bigger boxes`() {
+        show("getBooks(): List<Book>\n")
+        fun width() = canvas.drawing.boxes.first().bounds.width
+        val before = width()
+        val font = UIManager.getFont("Label.font")
+        try {
+            UIManager.put("Label.font", font.deriveFont(font.size2D * 2))
+            ApplicationManager.getApplication().messageBus.syncPublisher(LafManagerListener.TOPIC).lookAndFeelChanged(LafManager.getInstance())
+            waitFor("the boxes") { width() > before * 1.3 }
+        } finally {
+            UIManager.put("Label.font", font)
+        }
+    }
+
+    // What it says
+
+    fun `test it waits for indexing and says so, and a search that is cancelled brings nothing`() = whileIndexing { finish ->
+        assertTrue(canvas.emptyText.text, "Right-click a function or a class" in canvas.emptyText.text)
+        start("getBooks(): List<Book>\n")
+        waitFor("it to say so") { panel.message.text == "Waiting for indexing to finish" }
+        panel.cancelSearch()
+        assertFalse(panel.cancel.isVisible)
+        finish()
+        settle()
+        assertNull(panel.map)
+        assertFalse(update(action("Fit")).presentation.isEnabled)
+    }
+
+    fun `test of two searches only the last one counts`() = whileIndexing { finish ->
+        start("getBooks(): List<Book>\n")
+        waitFor("the first") { panel.cancel.isVisible }
+        start("fun add()")
+        settle()
+        finish()
+        waitFor("the second") { panel.map != null }
+        settle()
+        assertEquals("app.BookViewModel.add", panel.map!!.start)
+        assertFalse("the first left nothing", panel.canGoBack)
+    }
+
+    fun `test a cancelled search leaves the map that was there`() {
+        show("getBooks(): List<Book>\n")
+        val before = panel.map
+        whileIndexing { finish ->
+            start("fun add()")
+            waitFor("the search") { panel.cancel.isVisible }
+            panel.cancel.doClick()
+            finish()
+            settle()
+        }
+        assertSame(before, panel.map)
+        assertEquals("", said())
+    }
+
+    fun `test it says when nothing leads to network, storage or a screen`() {
+        file("app/Desk.kt", "class Desk { fun open() = greet(); fun greet() {} }")
+        show("greet() {}")
+        assertEquals("Nothing here leads to network, storage or a screen. This is only what is next to it", said())
+        assertEquals(setOf("Desk"), boxes())
+
+        // A screen of its own can't be told that there is none.
+        file(
+            "app/Many.kt",
+            """
+            @androidx.compose.runtime.Composable fun AboutScreen() { androidx.compose.material3.Text("About") }
+            class AboutActivity : androidx.activity.ComponentActivity() { fun open() { setContent { AboutScreen() } } }
+            """,
+            "import androidx.activity.compose.setContent",
+        )
+        show("AboutScreen() {")
+        assertEquals("Nothing here leads to network or storage. This is only what is next to it", said())
+    }
+
+    fun `test a search that ran out of time goes on when asked`() {
+        panel.limit = Duration.ZERO
+        show("getBooks(): List<Book>\n")
+        assertFalse("BookFragment" in boxes())
+        click(canvas.drawing.items.first { it.text == "More uses. Keep looking?" }.key)
+        waitFor("the rest") { "BookFragment" in boxes() }
+        assertFalse("More uses. Keep looking?" in lines())
+    }
+
+    fun `test Copy Vertical Map as Text copies the map that is there`() {
+        val copy = action("CopyAsText")
+        assertFalse(update(copy).presentation.isEnabled)
+        show("getBooks(): List<Book>\n")
+        perform(copy)
+        assertEquals(panel.map!!.asText(), CopyPasteManager.getInstance().getContents(DataFlavor.stringFlavor))
+    }
+
+    // Too much
+
+    fun `test screens fold, and a click or typing opens them`() {
+        file("app/Many.kt", (1..9).joinToString("\n") { "class Other${it}Fragment(private val dao: BookDao) : androidx.fragment.app.Fragment() { fun list$it() { dao.getAll() } }" })
+        show("getAll()")
+        assertTrue("${boxes()}", "10 screens" in lines())
+        click(canvas.drawing.items.first { it.text == "10 screens" }.key)
+        waitFor("the screens") { "Other3Fragment" in boxes() }
+        assertTrue("nothing was opened in an editor", asked.isEmpty())
+
+        edit("app/Many.kt") { "// One\n$it" }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        panel.outOfDate.doClick()
+        waitFor("a new map") { !panel.outOfDate.isVisible && !panel.cancel.isVisible }
+        assertTrue("they stay open when the map is drawn again", "Other3Fragment" in boxes())
+
+        show("getAll()")
+        waitFor("a new map") { "10 screens" in lines() }
+        SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("list7")
+        waitFor("the one that was typed") { canvas.selected == "function app.Other7Fragment.list7" }
+    }
+
+    // The switch
+
+    fun `test switched off it forgets everything, and works again when switched on`() {
+        val factory = VerticalMapToolWindowFactory()
+        assertTrue(factory.shouldBeAvailable(project))
+        show("getBooks(): List<Book>\n")
+        ToolbeltSettings.getInstance().setEnabled(VerticalMapFeature.id, false)
+        waitFor("it to go") { panel.map == null }
+        assertFalse(factory.shouldBeAvailable(project))
+        assertTrue(canvas.drawing.items.isEmpty())
+        assertFalse(update(action("Fit")).presentation.isEnabled)
+
+        ToolbeltSettings.getInstance().setEnabled(VerticalMapFeature.id, true)
+        assertTrue(factory.shouldBeAvailable(project))
+        show("getBooks(): List<Book>\n")
+        assertEquals(4, boxes().size)
+        edit("app/Ui.kt") { "// One\n$it" }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        assertFalse(panel.canGoBack)
+    }
+
+    // Helpers
+
+    private fun file(path: String, code: String, imports: String = "") {
+        myFixture.addFileToProject(path, "package ${path.substringBeforeLast('/').replace('/', '.')}\n$imports\n${code.trimIndent()}\n")
+        IndexingTestUtil.waitUntilIndexesAreReady(project)
+    }
+
+    private fun find(path: String): VirtualFile = myFixture.findFileInTempDir(path)
+
+    private fun edit(path: String, change: (String) -> String) {
+        val document = FileDocumentManager.getInstance().getDocument(find(path))!!
+        WriteCommandAction.runWriteCommandAction(project) { document.setText(change(document.text)) }
+    }
+
+    /** With the caret at the first [text] in any of the files. */
+    private fun open(text: String) {
+        val file = listOf("Data", "Ui", "Loans", "Desk", "Many", "Koin").mapNotNull { myFixture.tempDirFixture.getFile("app/$it.kt") }.first { text in FileDocumentManager.getInstance().getDocument(it)!!.text }
+        myFixture.openFileInEditor(file)
+        myFixture.editor.caretModel.moveToOffset(myFixture.editor.document.text.indexOf(text))
+    }
+
+    private fun start(text: String) {
+        open(text)
+        perform(action("Show"), myFixture.editor.contentComponent)
+    }
+
+    private fun show(text: String) {
+        val before = panel.map
+        start(text)
+        waitFor("the map") { panel.map !== before && panel.map != null && canvas.drawing.map === panel.map && !panel.cancel.isVisible }
+        asked.clear()
+    }
+
+    private fun whileIndexing(action: (finish: () -> Unit) -> Unit) {
+        val indexing = DumbModeTestUtils.startEternalDumbModeTask(project)
+        var isIndexing = true
+        val finish = {
+            if (isIndexing) DumbModeTestUtils.endEternalDumbModeTaskAndWaitForSmartMode(project, indexing)
+            isIndexing = false
+        }
+        try {
+            action(finish)
+        } finally {
+            finish()
+        }
+    }
+
+    private fun boxes(): Set<String> = canvas.drawing.boxes.flatMap { it.boxes }.filter { box -> canvas.drawing.folds!!.placeOf(box.name) == box.name }.map { it.name.substringAfterLast('.') }.toSet()
+
+    private fun lines(): List<String> = canvas.drawing.items.map { it.text }
+
+    private fun said(): String = panel.message.text.orEmpty()
+
+    private fun select(key: String) = canvas.select(checkNotNull(canvas.drawing.indexOf(key)) { "no $key in ${canvas.drawing.items.map { it.key }}" })
+
+    private fun zoomIn() = canvas.zoom(1.3, Point(400, 200))
+
+    private fun click(key: String, clicks: Int = 1) {
+        val item = canvas.drawing.items[checkNotNull(canvas.drawing.indexOf(key)) { "no $key in ${canvas.drawing.items.map { it.key }}" }]
+        canvas.scrollTo(canvas.drawing.indexOf(key)!!)
+        val box = canvas.view.toScreen(item.box)
+        val point = Point((box.x + 15).roundToInt(), if (item.kind == ItemKind.BOX) (box.y + 10).roundToInt() else box.centerY.roundToInt())
+        for (count in 1..clicks) for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) {
+            val modifiers = if (id == MouseEvent.MOUSE_PRESSED) InputEvent.BUTTON1_DOWN_MASK else 0
+            canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, point.x, point.y, count, false, MouseEvent.BUTTON1))
+        }
+    }
+
+    private fun action(name: String): AnAction = ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.verticalmap.$name")
+
+    private fun update(action: AnAction, component: java.awt.Component = canvas, place: String = ActionPlaces.TOOLWINDOW_TITLE): AnActionEvent {
+        val kind = if (ActionPlaces.isPopupPlace(place)) ActionUiKind.POPUP else ActionUiKind.TOOLBAR
+        val context = DataManager.getInstance().getDataContext(component)
+        if (component !== canvas) assertNotNull(CommonDataKeys.EDITOR.getData(context))
+        return AnActionEvent.createEvent(action, context, null, place, kind, null).also { ActionUtil.updateAction(action, it) }
+    }
+
+    private fun perform(action: AnAction, component: java.awt.Component = canvas) {
+        val event = update(action, component)
+        assertTrue("${action.templatePresentation.text} is possible", event.presentation.isEnabled)
+        ActionUtil.performAction(action, event)
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
+    }
+
+    private fun waitFor(what: String, condition: () -> Boolean) = PlatformTestUtil.waitWithEventsDispatching({ "Waited for $what, had ${lines()}, said ${said()}" }, condition, 20)
+
+    /** Long enough for something that shouldn't happen. */
+    private fun settle() {
+        val end = System.nanoTime() + 500.milliseconds.inWholeNanoseconds
+        PlatformTestUtil.waitWithEventsDispatching("", { System.nanoTime() > end }, 10)
+    }
+}

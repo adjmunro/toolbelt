@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmDefaultMode
+
 plugins {
     id("toolbelt.feature")
 }
@@ -17,6 +19,7 @@ val kotlinLibraries = files(
 )
 
 dependencies {
+    implementation(project(":canvas"))
     implementation(project(":gradlemodel"))
     testImplementation(testFixtures(project(":gradlemodel")))
     "standInsCompileOnly"(kotlinLibraries)
@@ -32,6 +35,13 @@ dependencies {
 
 tasks.named<WriteTestPluginXml>("writeTestPluginXml") {
     includes.add("gradlemodel")
+}
+
+kotlin {
+    compilerOptions {
+        // Without this the tool window factory gets a bridge to every method of its interface, deprecated ones too.
+        jvmDefault = JvmDefaultMode.NO_COMPATIBILITY
+    }
 }
 
 tasks.test {

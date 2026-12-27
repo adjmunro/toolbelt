@@ -29,6 +29,7 @@ import com.intellij.ui.ComponentUtil
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
+import nz.adjmunro.toolbelt.canvas.Bounds
 import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager

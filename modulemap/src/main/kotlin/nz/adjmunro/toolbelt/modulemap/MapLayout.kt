@@ -1,5 +1,11 @@
 package nz.adjmunro.toolbelt.modulemap
 
+import nz.adjmunro.toolbelt.canvas.Bounds
+import nz.adjmunro.toolbelt.canvas.Curve
+import nz.adjmunro.toolbelt.canvas.Curve.Companion.across
+import nz.adjmunro.toolbelt.canvas.Route
+import nz.adjmunro.toolbelt.canvas.crossings
+import nz.adjmunro.toolbelt.canvas.settle
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -15,36 +21,6 @@ internal data class Link(
     /** Lines of the same kind to the same box share the last part of the way. */
     val kind: Int = 0,
 )
-
-internal data class Bounds(val x: Double, val y: Double, val width: Double, val height: Double) {
-    val right: Double get() = x + width
-    val bottom: Double get() = y + height
-    val centerX: Double get() = x + width / 2
-    val centerY: Double get() = y + height / 2
-
-    fun contains(px: Double, py: Double): Boolean = px >= x && px < right && py >= y && py < bottom
-
-    fun union(other: Bounds): Bounds {
-        val (left, top) = min(x, other.x) to min(y, other.y)
-        return Bounds(left, top, max(right, other.right) - left, max(bottom, other.bottom) - top)
-    }
-}
-
-/** A cubic curve, or a straight line if it stays at one height. */
-internal data class Curve(
-    val x1: Double, val y1: Double, val cx1: Double, val cy1: Double, val cx2: Double, val cy2: Double, val x2: Double, val y2: Double,
-) {
-    val bounds: Bounds
-        get() {
-            val (left, top) = minOf(minOf(x1, cx1), minOf(cx2, x2)) to min(y1, y2)
-            return Bounds(left, top, maxOf(maxOf(x1, cx1), maxOf(cx2, x2)) - left, max(y1, y2) - top)
-        }
-
-    fun reversed() = Curve(x2, y2, cx2, cy2, cx1, cy1, x1, y1)
-}
-
-/** The way an arrow takes, from its start to its tip. */
-internal typealias Route = List<Curve>
 
 internal class MapLayout(val boxes: List<Bounds>, val routes: List<Route>) {
     val bounds: Bounds? = boxes.reduceOrNull(Bounds::union)
@@ -135,13 +111,6 @@ internal fun directRoute(from: Bounds, to: Bounds): Route = listOf(
         }
     },
 )
-
-private fun across(x1: Double, y1: Double, x2: Double, y2: Double): Curve {
-    val middle = (x1 + x2) / 2
-    return Curve(x1, y1, middle, y1, middle, y2, x2, y2)
-}
-
-private fun Curve.movedBy(x: Double, y: Double) = Curve(x1 + x, y1 + y, cx1 + x, cy1 + y, cx2 + x, cy2 + y, x2 + x, y2 + y)
 
 /** Boxes that hang together, the biggest group first. */
 private fun connectedParts(size: Int, links: List<Link>): List<List<Int>> {
@@ -326,28 +295,7 @@ private class LayeredPart(
     }
 
     /** How often the lines from [column] to the next one cross each other. */
-    private fun crossingsAfter(column: List<Spot>): Long {
-        val ends = column.flatMap { spot -> spot.after.map { it.position }.sorted() }
-        if (ends.isEmpty()) return 0
-        // Counts for each line those before it that end further down.
-        val tree = IntArray(ends.max() + 2)
-        var crossings = 0L
-        ends.forEachIndexed { index, end ->
-            var node = end + 1
-            var upTo = 0
-            while (node > 0) {
-                upTo += tree[node]
-                node -= node and -node
-            }
-            crossings += index - upTo
-            node = end + 1
-            while (node < tree.size) {
-                tree[node]++
-                node += node and -node
-            }
-        }
-        return crossings
-    }
+    private fun crossingsAfter(column: List<Spot>): Long = crossings(column.map { spot -> spot.after.map { it.position } })
 
     /** Moves everything as near to what it is joined to as the order allows. */
     private fun align(columns: List<List<Spot>>) {
@@ -387,24 +335,11 @@ private class LayeredPart(
 
     /** The nearest places to those that are wanted, with everything in order and at its distance. */
     private fun settle(column: List<Spot>) {
-        // Without the distances the rest is to find the nearest numbers that never go down. Neighbours that want to pass
-        // each other end up together, at what is best for all of them.
-        class Group(var sum: Double, var weight: Double, var count: Int) {
-            val y get() = sum / weight
-        }
-        val offsets = DoubleArray(column.size)
-        val groups = ArrayList<Group>()
-        column.forEachIndexed { index, spot ->
-            if (index > 0) offsets[index] = offsets[index - 1] + distance(column[index - 1], spot)
-            groups += Group((spot.wanted - offsets[index]) * spot.weight, spot.weight, 1)
-            while (groups.size > 1 && groups[groups.size - 2].y > groups.last().y) {
-                val last = groups.removeLast()
-                groups.last().apply { sum += last.sum; weight += last.weight; count += last.count }
-            }
-        }
-        var index = 0
-        for (group in groups) repeat(group.count) { column[index].y = group.y + offsets[index]; index++ }
+        val places = settle(column.doubles { it.wanted }, column.doubles { it.weight }, column.zipWithNext(::distance).toDoubleArray())
+        column.forEachIndexed { index, spot -> spot.y = places[index] }
     }
+
+    private inline fun List<Spot>.doubles(value: (Spot) -> Double) = DoubleArray(size) { value(this[it]) }
 
     private fun distance(above: Spot, below: Spot): Double =
         (above.height + below.height) / 2 + if (above.box != null && below.box != null) spacing.betweenBoxes else spacing.betweenLines

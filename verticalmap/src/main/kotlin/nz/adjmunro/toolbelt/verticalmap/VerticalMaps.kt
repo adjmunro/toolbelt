@@ -37,7 +37,7 @@ val SEARCH_LIMIT: Duration = 5.seconds
  * - a definition in Koin or Dagger that doesn't name the type it provides
  * - what a ViewModel sends as an event, through a `Channel` or a `SharedFlow`
  *
- * It doesn't close or fold boxes when there are many, and can't start from a DTO.
+ * It gives every box, however many there are. Whoever shows them can close some. It can't start from a DTO.
  */
 suspend fun verticalMap(project: Project, file: VirtualFile, offset: Int, limit: Duration? = SEARCH_LIMIT): VerticalMap? =
     verticalMap(project, file, offset, limit, onRead = {})
@@ -80,10 +80,31 @@ private class MapMaker(private val code: Code, private val walk: Walk, private v
             .filterKeys { (from, to) -> from in shown && to in shown }
             .map { (ends, isDashed) -> MapArrow(ends.first, ends.second, isDashed.all { it }) }
         val states = drawing.steps.filter { walk.part(it.place) == Part.VIEW_MODEL }.mapNotNullTo(HashSet()) { code.stateOf(it.member) }
-        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }.flatMap { step -> code.within(limit) { code.data(step) }.orEmpty() }
-            .filter { it.isCertain || it.link.name !in states }.map { it.link }.distinctBy { it.name }
-        return VerticalMap(name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name })
+        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }
+            .flatMap { step -> code.within(limit) { code.data(step) }.orEmpty().map { it to step.spot() } }
+            .filter { (passed, _) -> passed.isCertain || passed.link.name !in states }.groupBy({ it.first.link.name }, { it.first.link to it.second })
+            .map { (type, uses) -> MapData(type, uses.first().first.code, uses.map { it.second }.distinct().sortedWith(SPOTS)) }
+        return VerticalMap(
+            name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name },
+            calls = calls(drawing, shown),
+            startsAt = steps.map { step -> if (definition != null || start.member.isInit) MapSpot(step.place.name, null) else step.spot() }.distinct(),
+            leadsNowhere = drawing.leadsNowhere,
+        )
     }
+
+    private suspend fun calls(drawing: Walk.Drawing, shown: Set<String>): List<MapCall> {
+        val calls = drawing.calls.mapTo(LinkedHashSet()) { (from, to) -> MapCall(from.spot(), to.spot()) }
+        // What fills a table only looks for the way to a box that is there already, and not for who calls its function there.
+        val called = calls.mapTo(HashSet()) { it.to }
+        val steps = drawing.steps.groupBy { it.place.name }
+        val callers = drawing.arrows.keys.groupBy({ it.second.name }, { it.first.name }).mapValues { it.value.distinct() }
+        for (step in drawing.steps) if (step.spot() !in called && walk.part(step) != Part.UI) {
+            for (from in callers[step.place.name].orEmpty().flatMap { steps[it].orEmpty() }) if (walk.isCalledBy(step, from)) calls += MapCall(from.spot(), step.spot())
+        }
+        return calls.filter { it.from != it.to && it.from.box in shown && it.to.box in shown }.sortedWith(compareBy<MapCall, MapSpot>(SPOTS) { it.from }.thenBy(SPOTS) { it.to })
+    }
+
+    private fun Step.spot() = MapSpot(place.name, member.name?.takeIf { place.isClass })
 
     /** A class starts from everything it has. An interface stands for whatever implements it. */
     private suspend fun startSteps(member: Member): Set<Step> {
@@ -107,18 +128,23 @@ private class MapMaker(private val code: Code, private val walk: Walk, private v
         val places = drawing.steps.groupBy { it.place.name }.toSortedMap()
         // A class that leads nowhere is still what the user asked for.
         for (step in start) places.putIfAbsent(step.place.name, emptyList())
+        val hasMany = places.size > MANY_BOXES
         return places.map { (name, steps) ->
             val box = steps.map { it.place }.ifEmpty { start.map { it.place }.filter { it.name == name } }.distinct()
             val provided = box.filter { it.isClass }.flatMap { place -> code.within(limit) { providers(place) }.orEmpty() }
             val interfaces = box.flatMap { place -> drawing.interfaces[place].orEmpty().filter { it in code.parents(place) } }.map { it.name }.toSet()
             val byDi = provided.flatMap { it.second }.map { it.name }.toSet()
+            val part = steps.map { walk.part(it) }.minOrNull() ?: walk.part(box.first())
             MapBox(
                 name = name,
-                part = steps.map { walk.part(it) }.minOrNull() ?: walk.part(box.first()),
+                part = part,
+                isNetwork = box.any { walk.reach(it) == Reach.NETWORK },
+                isAskedByViewModels = hasMany && part == Part.MIDDLE && box.any { walk.isAskedByViewModels(it) },
                 interfaces = (interfaces.intersect(byDi).ifEmpty { byDi }.ifEmpty { interfaces } - name).sorted(),
                 functions = steps.filter { it.place.isClass && !it.member.isInit }.groupBy({ it.member.name!! }, { it.member.code })
                     .map { (function, code) -> MapFunction(function, code.distinct()) }.sortedBy { it.name },
                 labels = labels(provided.map { it.first }),
+                passedOnBy = provided.map { it.first }.filter { it.passesOn }.map { it.label }.distinctBy { it.name }.sortedBy { it.name } - labels(provided.map { it.first }).toSet(),
                 openedBy = box.flatMap { drawing.openedBy[it].orEmpty() }.distinctBy { it.name }.sortedBy { it.name },
                 notes = box.flatMapTo(LinkedHashSet()) { drawing.notes[it].orEmpty() }.toList(),
                 code = box.map { it.code },
@@ -135,5 +161,9 @@ private class MapMaker(private val code: Code, private val walk: Walk, private v
     private fun labels(definitions: List<Definition>): List<CodeLink> {
         val known = definitions.filterNot { it.passesOn }.ifEmpty { definitions }
         return known.filter { it.isMaker }.ifEmpty { known }.map { it.label }.distinctBy { it.name }.sortedBy { it.name }
+    }
+
+    private companion object {
+        val SPOTS = compareBy<MapSpot>({ it.box }, { it.function.orEmpty() })
     }
 }
