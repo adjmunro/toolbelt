@@ -60,7 +60,7 @@ Each feature is a module with a page of its own, which has pictures, settings, l
 | [Rainbow brackets and indent guides](brackets/README.md) | Colours brackets, tags and indent guides by depth. Can fade everything outside the caret's scope | Colours: Editor, Color Scheme |
 | [Git blame](blame/README.md) | Author, date and message at the end of the caret's line and in the status bar | Right-click the text |
 | [Diff base](diffbase/README.md) | Marks the files and lines you changed since the last commit, or since a commit, a branch or the parent branch in a stack. Off until you pick one | "Diff: off" in the status bar, or right-click a commit in the Git log |
-| [Version catalogues](catalogs/README.md) | Shows what `libs.x` stands for, completes TOML entries, offers newer versions, copies declarations, and runs "Why This Version?" | Gutter icons in the TOML, ⌘-click, context menu |
+| [Version catalogues](catalogs/README.md) | Shows what `libs.x` stands for, completes and sorts TOML entries, offers newer versions, copies declarations, runs "Why This Version?", and shows what the Dependency Analysis plugin found in build scripts | Gutter icons in the TOML, ⌘-click, context menu |
 | [Gradle project paths](projectpaths/README.md) | Completes, checks and links `project(":x")` | As you type, and ⌘-click |
 | [Expect and actual](expectactual/README.md) | Lists `expect` declarations and their missing actuals, writes stubs, and copies the list as Markdown | Tool window and gutter icons |
 | [Type mismatch hints](mismatch/README.md) | Shows only the part of a Kotlin type that differs, at the end of the line | Hover for the full types |
@@ -83,7 +83,7 @@ Only version catalogues. When a catalogue is open in an editor, it asks the Mave
 Three things only happen when you click:
 
 - **Release notes** may first read the library's POM from the repository its versions came from. The address of a POM has the version in it too.
-- **"Why This Version?"** runs Gradle, which uses the network as it always does.
+- **"Why This Version?" and "Check Dependencies"** run Gradle, which uses the network as it always does.
 - **"Sync to see what plugins add"** in the module map starts the IDE's own Gradle sync, which does too.
 
 ## Work on it
