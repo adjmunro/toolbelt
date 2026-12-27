@@ -4,6 +4,8 @@ import nz.adjmunro.toolbelt.canvas.Bounds
 import nz.adjmunro.toolbelt.canvas.Curve
 import nz.adjmunro.toolbelt.canvas.Curve.Companion.across
 import nz.adjmunro.toolbelt.canvas.Route
+import nz.adjmunro.toolbelt.canvas.crossings
+import nz.adjmunro.toolbelt.canvas.settle
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -293,28 +295,7 @@ private class LayeredPart(
     }
 
     /** How often the lines from [column] to the next one cross each other. */
-    private fun crossingsAfter(column: List<Spot>): Long {
-        val ends = column.flatMap { spot -> spot.after.map { it.position }.sorted() }
-        if (ends.isEmpty()) return 0
-        // Counts for each line those before it that end further down.
-        val tree = IntArray(ends.max() + 2)
-        var crossings = 0L
-        ends.forEachIndexed { index, end ->
-            var node = end + 1
-            var upTo = 0
-            while (node > 0) {
-                upTo += tree[node]
-                node -= node and -node
-            }
-            crossings += index - upTo
-            node = end + 1
-            while (node < tree.size) {
-                tree[node]++
-                node += node and -node
-            }
-        }
-        return crossings
-    }
+    private fun crossingsAfter(column: List<Spot>): Long = crossings(column.map { spot -> spot.after.map { it.position } })
 
     /** Moves everything as near to what it is joined to as the order allows. */
     private fun align(columns: List<List<Spot>>) {
@@ -354,24 +335,11 @@ private class LayeredPart(
 
     /** The nearest places to those that are wanted, with everything in order and at its distance. */
     private fun settle(column: List<Spot>) {
-        // Without the distances the rest is to find the nearest numbers that never go down. Neighbours that want to pass
-        // each other end up together, at what is best for all of them.
-        class Group(var sum: Double, var weight: Double, var count: Int) {
-            val y get() = sum / weight
-        }
-        val offsets = DoubleArray(column.size)
-        val groups = ArrayList<Group>()
-        column.forEachIndexed { index, spot ->
-            if (index > 0) offsets[index] = offsets[index - 1] + distance(column[index - 1], spot)
-            groups += Group((spot.wanted - offsets[index]) * spot.weight, spot.weight, 1)
-            while (groups.size > 1 && groups[groups.size - 2].y > groups.last().y) {
-                val last = groups.removeLast()
-                groups.last().apply { sum += last.sum; weight += last.weight; count += last.count }
-            }
-        }
-        var index = 0
-        for (group in groups) repeat(group.count) { column[index].y = group.y + offsets[index]; index++ }
+        val places = settle(column.doubles { it.wanted }, column.doubles { it.weight }, column.zipWithNext(::distance).toDoubleArray())
+        column.forEachIndexed { index, spot -> spot.y = places[index] }
     }
+
+    private inline fun List<Spot>.doubles(value: (Spot) -> Double) = DoubleArray(size) { value(this[it]) }
 
     private fun distance(above: Spot, below: Spot): Double =
         (above.height + below.height) / 2 + if (above.box != null && below.box != null) spacing.betweenBoxes else spacing.betweenLines
