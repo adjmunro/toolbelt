@@ -31,7 +31,7 @@ Open it with View, Tool Windows, Module Map, or its button at the bottom left. I
 |---|---|
 | Open a build file | Click the module. Double click or Enter goes to the editor as well |
 | Move around | Drag, or scroll. With ⇧ you scroll sideways |
-| Zoom | ⌘ scroll or pinch. The button at the top fits everything in |
+| Zoom | ⌘ scroll, pinch, ⌘+ and ⌘-, or the buttons at the top: out, in, actual size and fit everything in. The buttons and keys keep the selected box in place, and otherwise the middle. "Actual Size" then goes to the box nearest the middle |
 | Find a module | Type any part of its path, or use the arrow keys |
 | Do more with one | Right-click for "Open Build File", "Copy Module Path" and "Show Only Connected" |
 

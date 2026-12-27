@@ -40,7 +40,7 @@ Put the caret in a function, a property or a class of a Kotlin file, right-click
 | Close what a click has opened | Right-click any box that came with it, "Close 25 Screens" |
 | Follow a path | The left and right arrow keys. Up and down go from line to line |
 | Move around | Drag, or scroll. With ⇧ you scroll sideways |
-| Zoom | ⌘ scroll or pinch. The button at the top fits everything in |
+| Zoom | ⌘ scroll, pinch, ⌘+ and ⌘-, or the buttons at the top: out, in, actual size and fit everything in. The buttons and keys keep the selected box in place, or else the box the map starts at, so "Actual Size" finds it again from far out |
 | Find something | Type any part of its name |
 | Keep it as text | "Copy Vertical Map as Text", in the menu of the tool window, or in the editor for a map you don't need to see |
 
