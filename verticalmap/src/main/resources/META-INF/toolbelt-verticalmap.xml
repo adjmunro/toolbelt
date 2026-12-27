@@ -41,6 +41,8 @@
         text="Open Interface" description="Go to the interface behind what is selected in the Vertical Map"/>
     <action id="nz.adjmunro.toolbelt.verticalmap.StartHere" class="nz.adjmunro.toolbelt.verticalmap.StartHereAction"
         text="Start Here" description="Draw the Vertical Map of what is selected in this one"/>
+    <action id="nz.adjmunro.toolbelt.verticalmap.CloseAgain" class="nz.adjmunro.toolbelt.verticalmap.CloseAgainAction"
+        text="Close What Was Opened" description="Close what a click has opened at the selected box in the Vertical Map"/>
     <group id="nz.adjmunro.toolbelt.verticalmap.Popup">
       <reference ref="nz.adjmunro.toolbelt.verticalmap.OpenCode"/>
       <reference ref="nz.adjmunro.toolbelt.verticalmap.OpenInterface"/>
@@ -48,6 +50,7 @@
           text="Open DI Definition" popup="true"/>
       <separator/>
       <reference ref="nz.adjmunro.toolbelt.verticalmap.StartHere"/>
+      <reference ref="nz.adjmunro.toolbelt.verticalmap.CloseAgain"/>
     </group>
   </actions>
 </idea-plugin>

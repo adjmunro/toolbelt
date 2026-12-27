@@ -45,6 +45,10 @@ internal class Gaps(private val scale: Double = 1.0) {
     val moreBulge get() = 3 * scale
     val inset get() = 22 * scale
     val nearlyLevel get() = 8 * scale
+
+    /** How far below the title an arrow meets a box if it leads back. All others begin or end at the title there. */
+    val belowTitle get() = 10 * scale
+    val aboveEdge get() = 5 * scale
 }
 
 /**
@@ -180,15 +184,17 @@ private class Columns(private val boxes: List<LayoutBox>, private val links: Lis
                 routes[link] = insideRoute(link, placed) { column -> brackets.merge(column, 1, Int::plus)!! - 1 }
                 continue
             }
+            val isBack = boxSpots[link.from].column > boxSpots[link.to].column
             val route = way.zipWithNext().flatMap { (from, to) ->
-                val (fromY, toY) = from.y - top to to.y - top
+                fun place(spot: Spot) = spot.y - top + if (isBack && spot.box != null) belowTitle(spot.box) else 0.0
+                val (fromY, toY) = place(from) to place(to)
                 listOfNotNull(
                     // Along the column first. Everything in it is above or below.
                     if (from.box == null) across(left[from.column], fromY, rightOf(from.column), fromY) else null,
                     across(rightOf(from.column), fromY, left[to.column], toY),
                 )
             }
-            routes[link] = if (boxSpots[link.from].column > boxSpots[link.to].column) route.asReversed().map { it.reversed() } else route
+            routes[link] = if (isBack) route.asReversed().map { it.reversed() } else route
         }
         val lanes = Part.entries.mapNotNull { part ->
             val own = boxSpots.filter { boxes[it.box!!].part == part }.map { it.column }
@@ -212,8 +218,10 @@ private class Columns(private val boxes: List<LayoutBox>, private val links: Lis
         val (start, end) = from.y + boxes[link.from].port to to.y + boxes[link.to].port
         val out = gaps.bulge + min(number(column), 2) * gaps.moreBulge
         return if (column == 0) listOf(Curve(from.x, start, from.x - out, start, to.x - out, end, to.x, end))
-        else listOf(Curve(from.right, start, from.right + out, start, to.right + out, end, to.right, end))
+        else (end + belowTitle(link.to)).let { below -> listOf(Curve(from.right, start, from.right + out, start, to.right + out, below, to.right, below)) }
     }
+
+    private fun belowTitle(box: Int): Double = min(gaps.belowTitle, boxes[box].height - boxes[box].port - gaps.aboveEdge)
 
     // The order
 

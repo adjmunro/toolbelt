@@ -11,6 +11,7 @@ import nz.adjmunro.toolbelt.verticalmap.MapSpot
 import java.awt.Color
 import java.awt.Graphics
 import java.awt.Graphics2D
+import java.awt.Point
 import java.awt.Rectangle
 import kotlin.math.abs
 import kotlin.math.max
@@ -37,7 +38,7 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
         return "${box.part.heading}, ${if (box.isStart) "the start, " else ""}uses ${arrows.first}, used by ${arrows.second}"
     }
 
-    override fun actionFor(item: PictureItem): String = if (item.aim is Aim.Open || item.aim is Aim.ListAll) "Show the rest" else if (item.aim is Aim.KeepLooking) "Keep looking" else "Open code"
+    override fun actionFor(item: PictureItem): String? = if (item.aim is Aim.Nothing) null else if (item.aim is Aim.Open || item.aim is Aim.ListAll) "Show the rest" else if (item.aim is Aim.KeepLooking) "Keep looking" else "Open code"
 
     override fun fillOf(item: PictureItem): Color = drawing.boxes.getOrNull(item.owner)?.part?.tint?.fill ?: MapColors.tint(null).fill
 
@@ -52,6 +53,15 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
         PicturePainter(own, g.clipBounds ?: Rectangle(size), drawing, view).paintHeadings(view.toMapY(0.0))
         own.dispose()
     }
+
+    /** A heading that stays at the top hides what is under it. */
+    override fun itemAt(point: Point): Int {
+        val (x, y) = view.toMapX(point.x.toDouble()) to view.toMapY(point.y.toDouble())
+        val top = view.toMapY(0.0)
+        return if (y < top + drawing.headingHeight && drawing.lanesUnder(top).any { x >= it.bounds.x && x < it.bounds.right }) -1 else super.itemAt(point)
+    }
+
+    override val coveredAtTop: Double get() = drawing.headingHeight * view.scale
 
     /**
      * How a new map comes up: all of it, or if that would be too small to read, the start with whatever is around it. The button
@@ -77,8 +87,8 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
     }
 
     /**
-     * Shows [opened], which has more on it than before because of a click on [clicked]. What came stays where that was. Anything
-     * else could leave it out of sight, as a map with thirty more boxes is a lot higher.
+     * Shows [opened], which has more on it than before because of a click on [clicked], or less. What came stays where that was.
+     * Anything else could leave it out of sight, as a map with thirty more boxes is a lot higher.
      */
     fun showOpened(opened: MapPicture, clicked: String) {
         val before = view
@@ -87,8 +97,8 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
         show(opened)
         if (from == null || wasFitted && view.scale >= READABLE) return
         val new = opened.boxes.filter { it.name !in known }.sortedBy { it.bounds.y }
-        // If it is no longer there, it was a folded part, and all of that is in one column.
-        val to = (opened.boxes.firstOrNull { it.name == clicked } ?: new.getOrNull(new.size / 2) ?: return).bounds
+        // If it is no longer there, it was a folded part, and all of that is in one column. Or it is in one now.
+        val to = (opened.numberOf(clicked)?.let(opened.boxes::get) ?: opened.boxes.firstOrNull { it.name == clicked } ?: new.getOrNull(new.size / 2) ?: return).bounds
         moveTo(MapView(before.scale, from.x - to.x * before.scale, from.y - to.y * before.scale))
     }
 
@@ -103,7 +113,7 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
 
     /** What is behind a closed box can be found too. The labels can't, as they say little about where one is. */
     override val searchable: List<Named>
-        get() = drawing.items.filter { it.kind == ItemKind.BOX || it.kind == ItemKind.FUNCTION || it.kind == ItemKind.DATA } + hidden
+        get() = drawing.items.filter { it.kind in FOUND } + hidden
 
     private var hiddenOf: MapPicture? = null
     private var hidden: List<Hidden> = emptyList()
@@ -112,7 +122,8 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
                 hiddenOf = drawing
                 field = drawing.map?.boxes.orEmpty().flatMap { box ->
                     val spots = listOf(MapSpot(box.name, null)) + box.functions.map { MapSpot(box.name, it.name) }
-                    spots.map { Hidden(it.function?.let { name -> keyOf(box.name, name) } ?: keyOf(box.name), it.function ?: shortName(box.name), it) }
+                    val interfaces = listOfNotNull(box.interfaces.takeIf { it.isNotEmpty() }?.let { names -> Hidden(keyOfInterface(box.name), names.joinToString { shortName(it) }, spots.first()) })
+                    interfaces + spots.map { Hidden(it.function?.let { name -> keyOf(box.name, name) } ?: keyOf(box.name), it.function ?: shortName(box.name), it) }
                 }.filter { drawing.indexOf(it.key) == null }
             }
             return field
@@ -182,5 +193,7 @@ internal class VerticalCanvas : ItemCanvas<PictureItem, MapPicture>("Vertical ma
         const val READABLE = 0.55
         const val COMFORTABLE = 0.8
         const val FIRST_MARGIN = 16
+
+        val FOUND = setOf(ItemKind.BOX, ItemKind.INTERFACE, ItemKind.FUNCTION, ItemKind.DATA)
     }
 }

@@ -6,12 +6,15 @@ import com.intellij.openapi.project.Project
 import com.intellij.openapi.util.TextRange
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.psi.PsiManager
+import com.intellij.psi.PsiWhiteSpace
 import com.intellij.psi.SmartPointerManager
 import com.intellij.psi.SmartPsiFileRange
-import com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtPrimaryConstructor
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 
 /** Where a map starts. It still finds the place after the file was edited. */
 internal class Start private constructor(private val project: Project, val name: String?, private val caret: SmartPsiFileRange?, val code: CodePointer?) {
@@ -31,14 +34,18 @@ internal class Start private constructor(private val project: Project, val name:
     }
 
     companion object {
-        /** At the caret. */
+        /**
+         * At the caret. If that is behind the end of something, as after a right-click beside a line, it is about what ends
+         * there. Inside the brackets of a constructor it is about the class.
+         */
         suspend fun at(project: Project, file: VirtualFile, offset: Int): Start? = committedReadAction(project) {
             val psi = file.takeIf { it.isValid }?.let(PsiManager.getInstance(project)::findFile) as? KtFile ?: return@committedReadAction null
-            val at = offset.coerceAtMost(psi.textLength)
-            val around = generateSequence(psi.findElementAt(at)) { it.parent }.filterIsInstance<KtNamedDeclaration>().filter { it !is KtParameter }.toList()
-            val pointers = SmartPointerManager.getInstance(project)
+            val isBehind = offset > 0 && psi.findElementAt(offset).let { it == null || it is PsiWhiteSpace } && psi.findElementAt(offset - 1).let { it != null && it !is PsiWhiteSpace }
+            val at = if (isBehind) offset - 1 else offset.coerceAtMost(psi.textLength)
+            val around = generateSequence(psi.findElementAt(at)) { it.parent }.filterIsInstance<KtNamedDeclaration>().filter { it !is KtParameter && it !is KtPrimaryConstructor }
             // A local variable isn't what the map is about.
-            val declaration = around.firstOrNull { PsiTreeUtil.getParentOfType(it, KtNamedDeclaration::class.java)?.let { outer -> outer is org.jetbrains.kotlin.psi.KtClassOrObject } != false }
+            val declaration = around.firstOrNull { it.getStrictParentOfType<KtNamedDeclaration>().let { outer -> outer == null || outer is KtClassOrObject } }
+            val pointers = SmartPointerManager.getInstance(project)
             Start(project, declaration?.name, pointers.createSmartPsiFileRangePointer(psi, TextRange(at, at)), declaration?.let(pointers::createSmartPsiElementPointer))
         }
     }

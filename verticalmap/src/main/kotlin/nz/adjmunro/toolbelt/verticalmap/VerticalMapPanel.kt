@@ -2,7 +2,10 @@ package nz.adjmunro.toolbelt.verticalmap
 
 import com.intellij.ide.ui.LafManagerListener
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.CommonShortcuts
 import com.intellij.openapi.actionSystem.DataKey
 import com.intellij.openapi.actionSystem.DataSink
 import com.intellij.openapi.actionSystem.UiDataProvider
@@ -11,6 +14,7 @@ import com.intellij.openapi.application.EDT
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.popup.JBPopupFactory
@@ -23,6 +27,7 @@ import com.intellij.ui.awt.RelativePoint
 import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBPanel
+import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.intellij.util.ui.JBFont
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -70,9 +75,8 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         var selected: String? = null
     }
 
-    private val history = ArrayList<Entry>()
-    private var place = -1
-    private val entry: Entry? get() = history.getOrNull(place)
+    private val history = MapHistory<Entry>(MOST_MAPS)
+    private val entry: Entry? get() = history.current
 
     /** The map in sight, as the search gave it. An action asks for it on any thread. */
     @Volatile
@@ -98,14 +102,33 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     /** How long one search for what uses something may take. */
     internal var limit: Duration? = SEARCH_LIMIT
 
+    /** The search itself. A test can let it fail. */
+    internal var find: suspend (VirtualFile, Int, Duration?) -> VerticalMap? = { file, offset, limit -> verticalMap(project, file, offset, limit) }
+
     /** Asks which of several places to open. A test answers by itself. */
     internal var choose: (String, List<CodePlace>, Point, (CodePlace) -> Unit) -> Unit = ::showChoice
+
+    /** Whether anyone can see the map, and a question on it. */
+    internal var isInSight: () -> Boolean = { canvas.isShowing }
+
+    private val cancelAction = object : DumbAwareAction() {
+        override fun getActionUpdateThread() = ActionUpdateThread.EDT
+
+        // While someone types to find something, this key ends that.
+        override fun update(e: AnActionEvent) {
+            e.presentation.isEnabled = search != null && SpeedSearchSupply.getSupply(canvas) == null
+        }
+
+        override fun actionPerformed(e: AnActionEvent) = cancelSearch()
+    }
 
     init {
         canvas.onOpen = ::open
         canvas.onReveal = ::reveal
         CanvasSpeedSearch.install(canvas)
         PopupHandler.installPopupMenu(canvas, "nz.adjmunro.toolbelt.verticalmap.Popup", "ToolbeltVerticalMapPopup")
+        // The nearest thing to the focus, so it comes before whatever else the IDE does at this key, but only during a search.
+        cancelAction.registerCustomShortcutSet(CommonShortcuts.ESCAPE, this, this)
         add(canvas, BorderLayout.CENTER)
         for (part in listOf(message, outOfDate, cancel)) {
             part.font = JBFont.small()
@@ -137,7 +160,9 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     }
 
     /** Draws a new map from a function or class of this one. */
-    fun startFrom(name: String, code: CodePointer) = search(name) { if (!askForUser(name, code)) drawFrom(Start(project, name, code)) }
+    fun startFrom(name: String, code: CodePointer) = search(name) {
+        if (!askForUser(name, code) && !drawFrom(Start(project, name, code))) withContext(Dispatchers.EDT) { trouble = "$name is gone" }
+    }
 
     /** A data class is on many paths, so this asks which of the functions that use it is meant. False if it is none. */
     private suspend fun askForUser(name: String, code: CodePointer): Boolean {
@@ -147,7 +172,8 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
             val start = { place: CodePlace -> startFrom(place.link.name.substringAfterLast('.'), place.link.code) }
             // Once this search has ended, or it would end the one that comes next.
             ApplicationManager.getApplication().invokeLater({
-                if (places.size == 1) start(places.single()) else choose("Start from what uses $name", places, Point(JBUI.scale(16), JBUI.scale(16)), start)
+                // Someone who has hidden the map meanwhile doesn't want to hear of it any more.
+                if (places.size == 1) start(places.single()) else if (isInSight()) choose("Start from what uses $name", places, Point(JBUI.scale(16), JBUI.scale(16)), start)
             }, { project.isDisposed })
         }
         return true
@@ -194,7 +220,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     private suspend fun drawFrom(start: Start, limit: Duration? = this.limit, old: Entry? = null): Boolean {
         val before = KotlinChanges.getInstance(project).count.value
         val found = start.find()
-        val map = found?.let { (file, offset) -> verticalMap(project, file, offset, limit) }
+        val map = found?.let { (file, offset) -> find(file, offset, limit) }
         if (map == null) {
             if (old != null) withContext(Dispatchers.EDT) { trouble = "The code that this map starts from is gone" }
             return false
@@ -203,14 +229,11 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         val new = Entry(start, map, about, before, Folds.of(map).let { if (old == null) it else it.openedLike(old.folds) })
         withContext(Dispatchers.EDT) {
             if (old != null && old === entry) {
-                history[place] = new
+                history.replaceCurrent(new)
                 paint(new, isNew = false)
             } else {
                 remember()
-                while (history.size > place + 1) history.removeLast()
-                history += new
-                if (history.size > MOST_MAPS) history.removeFirst()
-                place = history.lastIndex
+                history.add(new)
                 paint(new, isNew = true)
             }
         }
@@ -240,20 +263,21 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
 
     // Back and forward
 
-    val canGoBack: Boolean get() = place > 0
-    val canGoForward: Boolean get() = place < history.lastIndex
+    val canGoBack: Boolean get() = history.canGo(-1)
+    val canGoForward: Boolean get() = history.canGo(1)
 
     fun go(steps: Int) {
-        if (place + steps !in history.indices) return
+        if (!history.canGo(steps)) return
         cancelSearch()
         trouble = null
         remember()
-        place += steps
+        history.go(steps)
         paint(entry!!, isNew = true)
     }
 
     private fun remember() {
-        val leaving = entry ?: return
+        // After two steps at once, the map in between never got on screen, and still has what it had.
+        val leaving = entry?.takeIf { it.map === canvas.drawing.map } ?: return
         leaving.view = canvas.view.takeUnless { canvas.isFitted }
         leaving.isFitted = canvas.isFitted
         leaving.selected = canvas.selected
@@ -266,7 +290,6 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         listening?.cancel()
         listening = null
         history.clear()
-        place = -1
         trouble = null
         canvas.select(null)
         canvas.show(MapPicture.empty())
@@ -333,11 +356,10 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         opening = scope.launch {
             val places = find()
             withContext(Dispatchers.EDT) {
+                trouble = if (places.isEmpty()) "${item.text} is gone" else null
+                tell()
                 when (places.size) {
-                    0 -> {
-                        trouble = "${item.text} is gone"
-                        tell()
-                    }
+                    0 -> Unit
                     1 -> places.single().open(project, goThere)
                     else -> choose(item.text, places, below(item)) { it.open(project, goThere) }
                 }
@@ -348,9 +370,26 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
     private fun change(box: String, open: (Folds) -> Folds) {
         val shown = entry ?: return
         shown.folds = open(shown.folds)
+        trouble = null
         // The line that was clicked goes.
         canvas.select(canvas.drawing.indexOf(keyOf(box)))
-        paint(shown) { canvas.showOpened(it, box) }
+        paint(shown) { picture ->
+            canvas.showOpened(picture, box)
+            if (canvas.selectedItem() == null) canvas.select(picture.indexOf(keyOf(shown.folds.placeOf(box) ?: box)))
+        }
+    }
+
+    /** What was opened at the selected box, or with it, and can close again. */
+    val openingOfSelected: Folds.Opening? get() {
+        val item = canvas.selectedItem() ?: return null
+        return canvas.drawing.boxes.getOrNull(item.owner)?.let { canvas.drawing.folds?.lastOpeningOf(it.name) }
+    }
+
+    fun closeSelected() {
+        val opening = openingOfSelected ?: return
+        // A folded part takes the place of the box that was clicked.
+        val at = if (opening is Folds.Opening.OfPart) canvas.selectedItem()?.let { canvas.drawing.boxes[it.owner].name } else null
+        change(at ?: opening.at) { it.close(opening) }
     }
 
     private fun reveal(spot: MapSpot) {
@@ -387,7 +426,11 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         canvas.selectedItem()?.let { open(it, goThere = true) }
     }
 
+    /** While the IDE is indexing, nobody knows which one it is. */
+    val canOpenInterface: Boolean get() = hasInterface && !DumbService.isDumb(project)
+
     fun openInterface() {
+        if (!canOpenInterface) return
         val item = canvas.selectedItem() ?: return
         val box = selectedBox() ?: return
         openCode(item, goThere = true) { interfacesOf(project, box, if (item.kind == ItemKind.FUNCTION) item.spots.single().function else null) }

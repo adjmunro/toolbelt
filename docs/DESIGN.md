@@ -333,10 +333,11 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - Left out are tests, previews, generated code, modules that only tests use, and the Kotlin, Android and Compose libraries.
 
 **When there is too much**
-- Over 25 boxes, a repository that is only there because another repository asks it closes, if other ViewModels use it directly. It has a map of its own. Its box says "+12", and a click opens it.
+- Over 25 boxes, a repository that is only there because another repository asks it closes, if other ViewModels use it directly. It has a map of its own. Its box says "+12 boxes", and a click opens it.
 - More than 8 screens or ViewModels fold into one box, such as "25 screens".
 - If it still has more than 25 boxes, those furthest from the start close too.
 - A box with more than 12 functions lists the first 10, and "14 more functions". A click shows them all. **decided 2026-12-27**
+- Whatever was opened can close again from the right-click menu, the last of it first. **decided 2026-12-27**
 - A map that would be too small to read if all of it was fitted in comes up at its start instead. **decided 2026-12-27**
 
 **Getting around**

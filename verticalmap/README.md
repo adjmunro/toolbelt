@@ -18,7 +18,7 @@ Point at a function or select it, and its path stands out from the screen to the
 
 ![refresh() of OrdersViewModel is selected. Its path is blue, from OrdersScreen to OrdersApi and to upsertAll() of OrderDao, and the rest has faded](images/path.png)
 
-**When there is too much**, some of it closes. A click opens it, and so does typing the name of something inside.
+**When there is too much**, some of it closes. A click opens it, and so does typing the name of something inside. The right-click menu closes it again.
 
 - More than eight screens or ViewModels become one box, such as "25 screens".
 - With more than 25 boxes, a repository that is only there because another one asks for it closes, if ViewModels use it directly elsewhere. Then those furthest from the start do. "+12 boxes" says how many are behind one.
@@ -37,13 +37,14 @@ Put the caret in a function, a property or a class of a Kotlin file, right-click
 | Open the code | Click a function, a class, a label, a data class or "opened by". Double click or Enter goes to the editor as well |
 | Open what callers see | Right-click, "Open Interface" |
 | Draw the map from somewhere else | Right-click, "Start Here". Back and Forward at the top return to earlier maps |
+| Close what a click has opened | Right-click any box that came with it, "Close 25 Screens" |
 | Follow a path | The left and right arrow keys. Up and down go from line to line |
 | Move around | Drag, or scroll. With ⇧ you scroll sideways |
 | Zoom | ⌘ scroll or pinch. The button at the top fits everything in |
 | Find something | Type any part of its name |
 | Keep it as text | "Copy Vertical Map as Text", in the menu of the tool window, or in the editor for a map you don't need to see |
 
-A map is a snapshot. Once any Kotlin file changes, it says "May be out of date", and a click on that draws it again. What you click still opens the right line after an edit. During indexing it waits.
+A map is a snapshot. Once any Kotlin file changes, it says "May be out of date", and a click on that draws it again. What you click still opens the right line after an edit. During indexing it waits, and Esc cancels a search.
 
 There are no settings except the feature's switch.
 
@@ -114,7 +115,6 @@ With 60 boxes and 300 functions, a frame takes about 5 ms, and the layout less t
 - A class that DI provides in place of a network or storage class counts as one, even if it only reads a file.
 - If two functions of a class have the same name, they share a line, and a click asks which one you mean.
 - "Screens" that fold also count the workers, dialogs and small composables in that part.
-- What was opened can't be closed again, except by drawing the map from the editor once more.
 - One data class is only known to be made from another if there is a function for it, such as `fun OrderEntity.toOrder(): Order`. Otherwise it goes by their names.
 
 [Back to Toolbelt](../README.md)

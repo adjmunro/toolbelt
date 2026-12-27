@@ -3,6 +3,7 @@ package nz.adjmunro.toolbelt.canvas
 import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.ui.components.Magnificator
 import com.intellij.ui.components.ZoomableViewport
+import com.intellij.ui.popup.PopupOwner
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.ComponentWithEmptyText
 import com.intellij.util.ui.ImageUtil
@@ -44,7 +45,7 @@ import kotlin.math.pow
  * what a screen reader calls it.
  */
 abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String, empty: D) :
-    JComponent(), Accessible, ZoomableViewport, ComponentWithEmptyText {
+    JComponent(), Accessible, ZoomableViewport, ComponentWithEmptyText, PopupOwner {
     var drawing: D = empty
         private set
     var view = MapView()
@@ -76,8 +77,11 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     /** What a screen reader says after the name of the item at [index]. */
     abstract fun describe(index: Int): String?
 
-    /** What Enter does, for a screen reader. */
-    abstract fun actionFor(item: I): String
+    /** What Enter does, for a screen reader. Null if it does nothing. */
+    abstract fun actionFor(item: I): String?
+
+    /** How much at the top is under something that stays there. */
+    protected open val coveredAtTop: Double get() = 0.0
 
     abstract fun fillOf(item: I): Color
 
@@ -212,9 +216,9 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     fun scrollTo(index: Int) {
         val box = view.toScreen(drawing.items[index].box)
         val margin = JBUI.scale(MARGIN).toDouble()
-        fun shift(start: Double, end: Double, size: Int): Double =
-            if (start < margin) margin - start else if (end > size - margin) max(size - margin - end, margin - start) else 0.0
-        val (dx, dy) = shift(box.x, box.right, width) to shift(box.y, box.bottom, height)
+        fun shift(start: Double, end: Double, size: Int, first: Double = margin): Double =
+            if (start < first) first - start else if (end > size - margin) max(size - margin - end, first - start) else 0.0
+        val (dx, dy) = shift(box.x, box.right, width) to shift(box.y, box.bottom, height, margin + coveredAtTop)
         if (dx != 0.0 || dy != 0.0) moveTo(view.movedBy(dx, dy))
     }
 
@@ -241,7 +245,7 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     // The selection
 
     /** The item at [point], or -1. */
-    fun itemAt(point: Point): Int {
+    open fun itemAt(point: Point): Int {
         val (x, y) = view.toMapX(point.x.toDouble()) to view.toMapY(point.y.toDouble())
         return drawing.items.indexOfLast { it.box.contains(x, y) }
     }
@@ -291,10 +295,27 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     protected fun firstInSight(): Int? = drawing.items.indices.filter { isInSight(drawing.items[it].box) }.ifEmpty { drawing.items.indices.toList() }
         .minWithOrNull(compareBy({ drawing.items[it].box.x }, { drawing.items[it].box.y }))
 
+    /** Where a menu goes that is asked for with the keyboard. That is about the selected item, and not about what is in the middle. */
+    override fun getBestPopupPosition(): Point? {
+        val index = drawing.indexOf(selected) ?: return null
+        if (!isInSight(drawing.items[index].box)) scrollTo(index)
+        // An item can be partly out of sight, or under others that are inside it.
+        val box = view.toScreen(drawing.items[index].box)
+        val inside = JBUI.scale(INSIDE).toDouble()
+        for (y in listOf(min(box.centerY, box.y + inside), box.centerY, box.bottom - inside)) for (x in listOf(min(box.centerX, box.x + 2 * inside), box.centerX, box.right - inside)) {
+            val point = Point(x.toInt(), y.toInt())
+            if (contains(point) && itemAt(point) == index) return point
+        }
+        return null
+    }
+
     private inner class Mouse : MouseAdapter() {
         private var pressedAt: Point? = null
         private var viewAtPress = view
         private var isDragging = false
+
+        /** What the first of several quick clicks was on. It can open something that moves everything else. */
+        private var firstClicked: String? = null
 
         override fun mousePressed(e: MouseEvent) {
             requestFocusInWindow()
@@ -321,8 +342,12 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
             pressedAt = null
             if (wasPressed && !isDragging) {
                 val index = itemAt(e.point)
-                select(index.takeIf { it >= 0 })
-                if (index >= 0) open(drawing.items[index], e.clickCount > 1)
+                val key = drawing.items.getOrNull(index)?.key
+                if (e.clickCount <= 1) firstClicked = key
+                if (key == firstClicked) {
+                    select(index.takeIf { it >= 0 })
+                    if (index >= 0) open(drawing.items[index], e.clickCount > 1)
+                }
             }
             isDragging = false
             pointAt(e.point)
@@ -334,7 +359,7 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
 
         private fun pointAt(point: Point?) {
             val index = point?.let(::itemAt)?.takeIf { it >= 0 }
-            cursor = Cursor.getPredefinedCursor(if (index != null) Cursor.HAND_CURSOR else Cursor.DEFAULT_CURSOR)
+            cursor = Cursor.getPredefinedCursor(if (index != null && actionFor(drawing.items[index]) != null) Cursor.HAND_CURSOR else Cursor.DEFAULT_CURSOR)
             if (index == pointedAt) return
             pointedAt = index
             repaint()
@@ -472,6 +497,7 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
 
     companion object {
         private const val MARGIN = 24
+        private const val INSIDE = 6
         private const val DRAG_DISTANCE = 4
         private const val SCROLL_STEP = 16
         private const val ZOOM_STEP = 1.1
