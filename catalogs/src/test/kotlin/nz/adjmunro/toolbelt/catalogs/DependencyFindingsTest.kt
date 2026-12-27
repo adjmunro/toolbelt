@@ -423,6 +423,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
             subprojects { dependencies { implementation("a:b:1") } }
             project(":tools").dependencies { implementation("a:b:1") }
             rootProject.dependencies { implementation("a:b:1") }
+            test.dependencies { implementation("a:b:1") }
             project(":tools") { dependencies { implementation("a:b:1") } }
             dependencies {
                 constraints { implementation("a:b:1") }
@@ -432,7 +433,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
                 listOf("a:b:1").forEach { implementation(it) }
             }
             """,
-            "a:b:1 implementation -", ":tools implementation -",
+            "a:b:1 implementation -", ":tools implementation -", "a:b:1 testImplementation -",
         )
         assertEmpty(findings())
     }
