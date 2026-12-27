@@ -70,7 +70,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-26 | agents: two studies | One traced 19 starts through Now in Android, kotlinconf-app and AnkiDroid with a script and by hand. The other looked at what Android Studio can answer. Read only, nothing run in an IDE. Now in Android and kotlinconf-app were read from the web, not cloned | done |
 | 2026-12-26 | agent: review 9 | The vertical map design, with test-quality. First look: 7 must-fix, mostly rules that weren't the ones tested. Second look: 6 more, most of them from the rewrite. All taken into the design | done |
 | 2026-12-27 | main | Adam named the libraries for the vertical map. Its rules now cover shared ViewModels, state in base classes, decorators, and Hilt with Koin, and repositories close when a map gets too big. Tried on paper only. The exact rules moved to the study | waiting for Adam |
-| 2026-12-27 | main | Adam said to start step 1 of the vertical map, then to go on with everything on the list. After the map: 4.3, 5.1, 5.2 and 5.4, planned in `docs/DESIGN.md` | in progress |
+| 2026-12-27 | main | Adam said to start step 1 of the vertical map, then to go on with everything on the list. After the map: 4.3, 5.1, 5.2 and 5.4, planned in `docs/DESIGN.md` | done |
 | 2026-12-27 | agent: hand lists | What belongs on six maps, listed by hand, and a made-up multiplatform sample. In the scratchpad, `vertical/expected` and `vertical/sample`. It found four gaps in the rules | done |
 | 2026-12-27 | agent: timing | Now in Android, AnkiDroid and the sample in the off-screen IDE, and how long its searches take. Branch `worktree-agent-ad348f93b1143fe91`, results in `vertical/env/results.md`. Ten searches in a row in AnkiDroid: 0.4 s, and 2.7 s right after adding a function. No commits | done |
 | 2026-12-27 | agent: search | `verticalmap`, the search only. Branch `worktree-agent-aba46f2eebd95995c`. First run on real projects: under 3 s for each map, 16 of 90 boxes missing and 1 wrong. After fixing the causes 0 and 1, and on six maps it hadn't seen 3 and 7 of 54 | step 1 passed |
@@ -79,10 +79,13 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-27 | agent: review 10 | The catalogue additions, with test-quality. Probes on `review-catalogs-later`. 4 must-fix, all in the fixes for scripts. A second look found 5 more points | done |
 | 2026-12-27 | agent: hand lists | Six more, which the search's builder doesn't see, in `vertical/holdout`. They decide whether the map gets built. Draw and compare with `vertical/unseen.sh <name>` | done |
 | 2026-12-27 | main | Usage limit at about 12:40, reset at 15:10. All three agents resumed | done |
-| 2026-12-27 | agent: review 11 | The vertical map's search, with test-quality. Findings in `vertical/review-search.md`, probes on `review-vertical-search`. 3 must-fix, all wrong maps in ordinary code. 10 of 24 planted faults got past the tests. All worked on, second look on `review-vertical-search-2` | in progress |
-| 2026-12-27 | agent: vertical map | The picture, getting around, and closing boxes, on top of the search's branch. Shares a new module `canvas` with the module map. Branch `worktree-agent-a59c4b1b01b868d34`, search joined up to `38db431`. 60, 225 and 2 tests | built, not merged |
-| 2026-12-27 | agent: review 12 | The vertical map's drawing and `canvas`, with test-quality. Findings in `vertical/review-drawing.md`, probes on `review-vertical-drawing` | in progress |
+| 2026-12-27 | agent: review 11 | The vertical map's search, with test-quality. Findings in `vertical/review-search.md`, probes on `review-vertical-search`. 3 must-fix, all wrong maps in ordinary code. 10 of 24 planted faults got past the tests. All worked on. A second look on `review-vertical-search-2` found one more, a list's `single { }` taken for a Koin definition | done |
+| 2026-12-27 | agent: vertical map | The picture, getting around, and closing boxes, on top of the search's branch. Shares a new module `canvas` with the module map. Branch `worktree-agent-a59c4b1b01b868d34`, search joined up to `38db431`. 60, 225 and 2 tests | merged |
+| 2026-12-27 | agent: review 12 | The vertical map's drawing and `canvas`, with test-quality. Findings in `vertical/review-drawing.md`, probes on `review-vertical-drawing`. 18 points, all fixed | done |
 | 2026-12-27 | main | Usage limit at about 16:40, reset at 20:10. The hidden maps on the joined version: 2 missing and 7 wrong of 54. The six wrong ones that are crash reports and statistics show because the test copy of AnkiDroid lacks ACRA | done |
+| 2026-12-27 | main | Moved to a new conversation at about 21:45, which joined the search and the drawing on `vertical-map-final` | done |
+| 2026-12-27 | agent: review 13 | The joined vertical map, without test-quality, which Adam paused to save usage. Probes on `review-vertical-final`. 1 must-fix: the fix for `single { }` made real Koin definitions of a library's type count as uses. 3 smaller ones. All fixed on `vertical-map-fixes`. A second look, with 400 random maps, found one more small one, fixed too | done |
+| 2026-12-27 | agent: a look off screen | The vertical map on AnkiDroid, Now in Android and the sample, in light and dark. Found that the keyboard's menu lost the selection on a map zoomed far out. Fixed and seen again. No log entry has a stack with the plugin in it. New pictures for the README | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
@@ -101,6 +104,7 @@ Tests and the scripted sandbox runs can't press keys or click, so nobody has see
 - **Palettes:** everything with a real mouse. The tabs next to the red, yellow and green buttons, dragging by the strip, snapping a window the IDE floats by its own title bar, more than one screen, and any window tiling tool.
 - **Gradle files:** the icon at its real size, the right-click menu, and whether following the editor feels right.
 - **Module map:** scrolling, ⌘ scroll and pinching on a real trackpad, in the main window and in a palette. Whether the speeds feel right, the icon at its real size, the tooltips, and VoiceOver reading the boxes. And your own projects: does each dashed arrow have a reason?
+- **Vertical map:** your own apps first of all: is anything missing, or there for no reason? Then the same as for the module map: the trackpad, the icon, the tooltips and VoiceOver. The context menu from the keyboard, and whether the faded boxes of a selected path are still readable in the dark theme.
 - **The plugin:** installing and removing it without a restart.
 
 ## Order of work
