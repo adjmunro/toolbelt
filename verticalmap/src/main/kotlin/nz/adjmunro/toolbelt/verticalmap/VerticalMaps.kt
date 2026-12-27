@@ -10,6 +10,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import nz.adjmunro.toolbelt.verticalmap.library.LIBRARIES
+import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -23,8 +24,8 @@ val SEARCH_LIMIT: Duration = 5.seconds
  * Waits for indexing to finish and can be cancelled at any time. It reads the code in many short read actions, so typing
  * can go on, and a file that changes in the meantime counts as it is when it is read.
  *
- * [limit] is for one search for what uses a function. When it runs out, the box says that there may be more uses. Null lets
- * every search finish.
+ * [limit] is for what one function uses or is used by, and doesn't count the time that indexing takes. When it runs out, the
+ * map keeps what it has found, and the box says that there may be more. Null lets every search finish.
  *
  * It can't see:
  * - event buses, results of fragments, what fills a key-value store, and what a repository only keeps in memory
@@ -41,22 +42,24 @@ val SEARCH_LIMIT: Duration = 5.seconds
 suspend fun verticalMap(project: Project, file: VirtualFile, offset: Int, limit: Duration? = SEARCH_LIMIT): VerticalMap? =
     verticalMap(project, file, offset, limit, onRead = {})
 
-/** [onRead] is called before each read action, for tests that change the code in between. */
-internal suspend fun verticalMap(project: Project, file: VirtualFile, offset: Int, limit: Duration?, onRead: () -> Unit): VerticalMap? =
+/** [onRead] is called before each read action, for tests that change the code in between. They can add [libraries] too. */
+internal suspend fun verticalMap(
+    project: Project, file: VirtualFile, offset: Int, limit: Duration?, libraries: List<LibraryRule> = LIBRARIES, onRead: () -> Unit,
+): VerticalMap? =
     withContext(Dispatchers.Default) {
         // Answers are shared between paths. One path that runs out of time must not take them from the others.
         val scope = CoroutineScope(currentCoroutineContext() + SupervisorJob(currentCoroutineContext().job))
         try {
-            val code = Code(project, scope, LIBRARIES, onRead)
+            val code = Code(project, scope, libraries, onRead)
             code.findTestModules()
-            code.startAt(file, offset)?.let { MapMaker(code, Walk(code, limit)).make(it) }
+            code.startAt(file, offset)?.let { MapMaker(code, Walk(code, limit), limit).make(it) }
         } finally {
             scope.cancel()
         }
     }
 
 /** Finds out where to start, and puts what the walk brings back into boxes. */
-private class MapMaker(private val code: Code, private val walk: Walk) {
+private class MapMaker(private val code: Code, private val walk: Walk, private val limit: Duration?) {
     suspend fun make(start: Code.Start): VerticalMap {
         val definition = code.definitionAt(start)
         val steps: Set<Step>
@@ -77,7 +80,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
             .filterKeys { (from, to) -> from in shown && to in shown }
             .map { (ends, isDashed) -> MapArrow(ends.first, ends.second, isDashed.all { it }) }
         val states = drawing.steps.filter { walk.part(it.place) == Part.VIEW_MODEL }.mapNotNullTo(HashSet()) { code.stateOf(it.member) }
-        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }.flatMap { code.data(it) }
+        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }.flatMap { step -> code.within(limit) { code.data(step) }.orEmpty() }
             .filter { it.isCertain || it.link.name !in states }.map { it.link }.distinctBy { it.name }
         return VerticalMap(name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name })
     }
@@ -106,7 +109,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
         for (step in start) places.putIfAbsent(step.place.name, emptyList())
         return places.map { (name, steps) ->
             val box = steps.map { it.place }.ifEmpty { start.map { it.place }.filter { it.name == name } }.distinct()
-            val provided = box.filter { it.isClass }.flatMap { providers(it) }
+            val provided = box.filter { it.isClass }.flatMap { place -> code.within(limit) { providers(place) }.orEmpty() }
             val interfaces = box.flatMap { place -> drawing.interfaces[place].orEmpty().filter { it in code.parents(place) } }.map { it.name }.toSet()
             val byDi = provided.flatMap { it.second }.map { it.name }.toSet()
             MapBox(

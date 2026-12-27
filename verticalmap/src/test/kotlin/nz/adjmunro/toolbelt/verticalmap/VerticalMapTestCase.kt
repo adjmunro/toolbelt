@@ -19,6 +19,8 @@ import java.util.zip.CRC32
 import kotlin.time.Duration
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.core.testing.JvmProjectDescriptor
+import nz.adjmunro.toolbelt.verticalmap.library.LIBRARIES
+import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.components.KaDiagnosticCheckerFilter
@@ -81,7 +83,7 @@ abstract class VerticalMapTestCase : BasePlatformTestCase() {
         }
     }
 
-    protected class Caret(val file: VirtualFile, val offset: Int)
+    class Caret(val file: VirtualFile, val offset: Int)
 
     /**
      * Adds the files in [code], each after a line like `// file: data/Books.kt`, and gives back where `<caret>` was. The
@@ -111,8 +113,8 @@ abstract class VerticalMapTestCase : BasePlatformTestCase() {
         assertEmpty("${file.path} doesn't compile", errors)
     }
 
-    protected fun map(caret: Caret, limit: Duration? = null, onRead: () -> Unit = {}): String =
-        runBlockingMaybeCancellable { verticalMap(project, caret.file, caret.offset, limit, onRead) }?.asText() ?: "nothing"
+    internal fun map(caret: Caret, limit: Duration? = null, libraries: List<LibraryRule> = LIBRARIES, onRead: () -> Unit = {}): String =
+        runBlockingMaybeCancellable { verticalMap(project, caret.file, caret.offset, limit, libraries, onRead) }?.asText() ?: "nothing"
 
     protected fun check(code: String, expected: String) = assertEquals(expected.trimIndent().trim(), map(sample(code)).trim())
 

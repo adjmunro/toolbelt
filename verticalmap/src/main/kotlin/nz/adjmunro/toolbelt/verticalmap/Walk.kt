@@ -3,7 +3,6 @@ package nz.adjmunro.toolbelt.verticalmap
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.withTimeoutOrNull
 import nz.adjmunro.toolbelt.verticalmap.library.LOGGERS
 import nz.adjmunro.toolbelt.verticalmap.library.REPORTERS
 import nz.adjmunro.toolbelt.verticalmap.library.isIn
@@ -18,7 +17,10 @@ import kotlin.time.Duration
  */
 internal class Walk(
     private val code: Code,
-    /** How long one search for what uses something may take. Null for as long as it needs. */
+    /**
+     * How long the search from one step may take, in either direction, and any other question about one class. Null for as
+     * long as it needs. What it has found until then stays, and the box says that there may be more.
+     */
     private val limit: Duration?,
 ) {
     /** Where a step leads. */
@@ -32,7 +34,8 @@ internal class Walk(
         /** For each interface with too many implementations, what all of them have for the call. Rule 10 */
         val unclear: Map<Place, List<Step>> = emptyMap(),
     ) {
-        fun with(more: List<Link>) = Links(to + more, isEnd, reach, notes, openedBy, unclear)
+        fun with(more: List<Link>, isComplete: Boolean = true) =
+            if (isComplete) Links(to + more, isEnd, reach, notes, openedBy, unclear) else Links(to + more, isEnd = true, reach, notes + MapNote.MoreUses, openedBy, unclear)
     }
 
     private class Link(
@@ -156,7 +159,7 @@ internal class Walk(
      * it also asks the network, so with a key-value store it depends on what the function does.
      */
     suspend fun part(step: Step): Part = partsOfSteps[step] ?: part(step.place).let { part ->
-        if (part == Part.END && reach(step.place) == Reach.SETTINGS && leadsElsewhere(step)) Part.MIDDLE else part
+        if (part == Part.END && reach(step.place) == Reach.SETTINGS && code.within(limit) { leadsElsewhere(step) } == true) Part.MIDDLE else part
     }.also { partsOfSteps[step] = it }
 
     /** Whether it uses any other class, near or far, that is a possible end. This is for finding the part, so it can't ask for those. */
@@ -232,7 +235,7 @@ internal class Walk(
      */
     private suspend fun isShared(place: Place): Boolean = shared[place] ?: run {
         if (!place.isClass || place.isAbstract || !code.showsState(place)) return@run false
-        val user = code.namedBy(place).singleOrNull()
+        val user = code.within(limit) { code.namedBy(place) }?.singleOrNull()
         user != null && !user.isAbstract && isViewModel(user) && takesAllStateFrom(user, place)
     }.also { shared[place] = it }
 
@@ -261,31 +264,43 @@ internal class Walk(
     private suspend fun findBelow(step: Step): Links {
         // Rule 4: the first network or storage class is the end.
         if (part(step) == Part.END) return Links(isEnd = true, reach = setOfNotNull(reach(step.place)))
+        val found = Below()
+        val isComplete = code.within(limit) { findBelow(step, found) } != null
+        return Links(
+            found.links.distinctBy { it.step to it.isDashed }, found.isEnd || !isComplete, found.reach,
+            notes = if (isComplete) emptySet() else setOf(MapNote.MoreUses), unclear = found.unclear,
+        )
+    }
+
+    /** What has been found so far. */
+    private class Below {
         val links = ArrayList<Link>()
         val reach = HashSet<Reach>()
         val unclear = HashMap<Place, List<Step>>()
         var isEnd = false
+    }
+
+    private suspend fun findBelow(step: Step, found: Below) {
         val uses = code.uses(step)
         val written = uses.mapNotNullTo(HashSet()) { use -> (use as? OwnUse)?.takeIf { it.isWrite && isStateOf(step.place, it) }?.member }
         for (use in uses) when (use) {
             is LibraryUse -> {
                 val itsReach = code.libraries.firstNotNullOfOrNull { it.reach(use.call) }?.takeIf { step.isOwn() }
-                if (itsReach != null) reach += itsReach
+                if (itsReach != null) found.reach += itsReach
                 // Rule 5: a library without a rule may be the end, and the walk goes on from here.
-                if (itsReach != null || step.isOwn() && !isPlumbing(use.call)) isEnd = true
+                if (itsReach != null || step.isOwn() && !isPlumbing(use.call)) found.isEnd = true
                 // A worker is part of the UI, but this is the one way down to it.
-                for (named in use.named) code.started(named)?.let { links += Link(it, isDashed = true) }
+                for (named in use.named) code.started(named)?.let { found.links += Link(it, isDashed = true) }
             }
             is OwnUse -> {
                 // Rule 7: whoever writes state doesn't use what others write to it. `state.value = state.value.copy()` reads it too.
                 if (use.member in written || !isFollowed(step, use)) continue
                 val targets = targets(step, use)
-                links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && isBelow(it.step, step) }
-                if (targets.usedThrough != null) unclear[targets.usedThrough] = implementations(targets.usedThrough, use.member)
+                found.links += targets.links.filter { (it.step.member.hasCode || it.step.member.isAbstract || isKeptState(it.step)) && isBelow(it.step, step) }
+                if (targets.usedThrough != null) found.unclear[targets.usedThrough] = implementations(targets.usedThrough, use.member)
             }
         }
-        if (isKeptState(step)) links += writers(step)
-        return Links(links.distinctBy { it.step to it.isDashed }, isEnd, reach, unclear = unclear)
+        if (isKeptState(step)) found.links += writers(step)
     }
 
     /**
@@ -299,7 +314,7 @@ internal class Walk(
             // What others call. The rest is behind that, and nothing behind an end is on the map.
             val called = down.filterKeys { it.place != place }.values.flatMapTo(HashSet()) { links -> links.to.map { it.step } }
             val (outside, inside) = down.keys.filter { it.place == place }.partition { it in called || it in start }
-            val reach = insteadOf(place, outside) ?: continue
+            val reach = code.within(limit) { setOfNotNull(insteadOf(place, outside)) }?.singleOrNull() ?: continue
             // It may lead somewhere from its other functions, and then it only shares an interface.
             if (explore(code.steps(place), ::below).kept().isNotEmpty()) continue
             standIns[place] = reach
@@ -324,7 +339,8 @@ internal class Walk(
     /** Rule 10: a box says that it uses an interface with too many implementations, if any of those leads somewhere. */
     private suspend fun noteUnclear(down: MutableMap<Step, Links>) {
         for ((step, links) in down.toMap()) {
-            val types = links.unclear.filterValues { implementations -> exploreDown(implementations).kept().any { it in implementations } }.keys
+            // If that takes too long, they may well do.
+            val types = links.unclear.filterValues { implementations -> code.within(limit) { exploreDown(implementations).kept().any { it in implementations } } != false }.keys
             if (types.isNotEmpty()) down[step] = Links(links.to, isEnd = true, links.reach, links.notes + types.map { MapNote.UsedThrough(it.name) }, links.openedBy)
         }
     }
@@ -351,38 +367,49 @@ internal class Walk(
     // Up
 
     private suspend fun findAbove(step: Step): Links {
+        val found = Above()
+        val links = code.within(limit) { findAbove(step, found) }
+        if (links != null) return links
+        found.notes += MapNote.MoreUses
+        return linksTo(found)
+    }
+
+    /** What has been found so far. */
+    private class Above {
+        val links = ConcurrentLinkedQueue<Link>()
+        val notes: MutableSet<MapNote> = ConcurrentHashMap.newKeySet()
+        val openedBy = ConcurrentLinkedQueue<CodeLink>()
+    }
+
+    private suspend fun findAbove(step: Step, found: Above): Links {
         // Rule 4: Android starts these by itself. If what this function does is up to its caller, that one matters too.
         val entry = code.started(step.place)
         if (step.given.isEmpty() && isStarted(step.place) && (entry == null || entry == step)) return Links(isEnd = true, openedBy = if (isScreenClass(step.place)) code.whoOpens(step.place) else emptyList())
         // Rule 4: a worker starts with one function, so the path goes on to that inside the class.
         if (step.given.isEmpty() && entry != null) {
-            val inside = search(step).to.filter { it.step.place == step.place }
+            val inside = search(step, found).to.filter { it.step.place == step.place }
             return Links(inside, isEnd = inside.isEmpty())
         }
         code.destination(step)?.let { return Links(isEnd = true, openedBy = code.whoNames(it)) }
-        return search(step)
+        return search(step, found)
     }
 
-    private suspend fun search(step: Step): Links {
-
-        val links = ConcurrentLinkedQueue<Link>()
-        val notes = ConcurrentHashMap.newKeySet<MapNote>()
-        val openedBy = ConcurrentLinkedQueue<CodeLink>()
-        val search: suspend () -> Unit = {
-            for (used in listOfNotNull(step, code.init(step.place).takeIf { code.handled(step.place) == step })) code.sites(used) { site ->
-                for (user in users(site, step)) for (use in code.uses(user, site.words)) {
-                    if (use !is OwnUse || use.member.name != used.member.name) continue
-                    check(step, user, use, links, notes, openedBy)
-                }
+    private suspend fun search(step: Step, found: Above): Links {
+        for (used in listOfNotNull(step, code.init(step.place).takeIf { code.handled(step.place) == step })) code.sites(used) { site ->
+            for (user in users(site, step)) for (use in code.uses(user, site.words)) {
+                if (use !is OwnUse || use.member.name != used.member.name) continue
+                check(step, user, use, found.links, found.notes, found.openedBy)
             }
         }
-        val isComplete = if (limit == null) search().let { true } else withTimeoutOrNull(limit) { search() } != null
-        if (!isComplete) notes += MapNote.MoreUses
+        if (found.openedBy.isEmpty()) found.links += statesWritten(step)
+        return linksTo(found)
+    }
+
+    private fun linksTo(found: Above): Links {
         // Rule 4: a composable that navigation or an Activity opens is a screen, whoever else calls it.
-        if (openedBy.isNotEmpty()) return Links(isEnd = true, openedBy = openedBy.distinctBy { it.name })
-        links += statesWritten(step)
-        val sorted = links.sortedWith(compareBy({ it.step.place.key }, { it.step.member.key }))
-        return Links(sorted.distinctBy { it.step to it.isDashed }, isEnd = notes.isNotEmpty(), notes = notes)
+        if (found.openedBy.isNotEmpty()) return Links(isEnd = true, openedBy = found.openedBy.distinctBy { it.name })
+        val sorted = found.links.sortedWith(compareBy({ it.step.place.key }, { it.step.member.key }))
+        return Links(sorted.distinctBy { it.step to it.isDashed }, isEnd = found.notes.isNotEmpty(), notes = found.notes)
     }
 
     /** Adds [user] to what uses [step], if it does. It does if the way down from there leads here, so both ways agree. */
@@ -490,13 +517,15 @@ internal class Walk(
         for ((viewModel, steps) in lost) {
             if (kept.any { it.place == viewModel }) continue
             val holders = ConcurrentHashMap.newKeySet<Step>()
-            code.sitesOfClass(viewModel) { site ->
-                val step = Step(site.place, site.member)
-                // The property that holds it is no part of the path.
-                if (part(site.place) == Part.UI && viewModel in code.holds(step)) holders += code.steps(site.place).firstOrNull { it.member.isInit } ?: step
-            }
+            val isComplete = code.within(limit) {
+                code.sitesOfClass(viewModel) { site ->
+                    val step = Step(site.place, site.member)
+                    // The property that holds it is no part of the path.
+                    if (part(site.place) == Part.UI && viewModel in code.holds(step)) holders += code.steps(site.place).firstOrNull { it.member.isInit } ?: step
+                }
+            } != null
             val screens = holders.sortedBy { it.member.key }
-            for (step in steps) up[step] = up.getValue(step).with(screens.map { Link(it, isDashed = true) })
+            for (step in steps) up[step] = up.getValue(step).with(screens.map { Link(it, isDashed = true) }, isComplete)
             exploreInto(up, screens, ::above)
         }
     }
@@ -654,7 +683,9 @@ internal class Walk(
     private suspend fun followArguments(composable: Step, parameters: Set<Int>?, drawing: Drawing, seen: MutableSet<Pair<Step, Set<Int>?>>): Boolean {
         if (!seen.add(composable to parameters)) return false
         var isFound = false
-        for (call in code.arguments(composable, parameters)) {
+        val calls = ConcurrentLinkedQueue<Code.Call>()
+        if (code.within(limit) { code.arguments(composable, parameters, calls) } == null) drawing.notes.getOrPut(composable.place, ::HashSet) += MapNote.MoreUses
+        for (call in calls) {
             val links = call.uses.filterIsInstance<OwnUse>().flatMap { use ->
                 targets(call.from, use).links.filter { part(it.step) != Part.UI }.map { link -> Triple(use.screens.filter { it.member == composable.member }.ifEmpty { listOf(call.from) }, link, use) }
             }
@@ -732,7 +763,7 @@ internal class Walk(
     /** What an interface stands for: the class that callers get, and what that one wraps. */
     suspend fun startsFor(type: Place): List<Place> {
         val found = LinkedHashSet<Place>()
-        val open = ArrayDeque(classesBehind(type, type, asked = null) ?: listOf(type))
+        val open = ArrayDeque(code.within(limit) { classesBehind(type, type, asked = null).orEmpty() }.orEmpty().ifEmpty { listOf(type) })
         while (open.isNotEmpty()) {
             val next = open.removeFirst()
             if (found.add(next) && next != type && code.wraps(next, type)) open += classesBehind(type, next, asked = null).orEmpty()
@@ -742,7 +773,7 @@ internal class Walk(
 
     /** What callers of [declared], a function without a body, get to. */
     suspend fun startsFor(declared: Member): List<Step> =
-        classesBehind(declared.writtenIn, declared.writtenIn, asked = null).orEmpty().flatMap { find(it, declared) }.distinct().ifEmpty { listOf(Step(declared.writtenIn, declared)) }
+        code.within(limit) { classesBehind(declared.writtenIn, declared.writtenIn, asked = null).orEmpty() }.orEmpty().flatMap { find(it, declared) }.distinct().ifEmpty { listOf(Step(declared.writtenIn, declared)) }
 
     companion object {
         /** Rule 10: with more implementations than this, the code has to show which one is meant. */

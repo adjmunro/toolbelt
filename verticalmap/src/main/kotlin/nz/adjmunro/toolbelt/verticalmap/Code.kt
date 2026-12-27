@@ -4,6 +4,7 @@ import com.intellij.openapi.application.ReadConstraint
 import com.intellij.openapi.application.constrainedReadAction
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.diagnostic.logger
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.GeneratedSourcesFilter
@@ -19,6 +20,8 @@ import com.intellij.psi.search.UsageSearchContext
 import com.intellij.util.text.StringSearcher
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,6 +29,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import nz.adjmunro.toolbelt.gradlemodel.moduleDependencies
 import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import nz.adjmunro.toolbelt.verticalmap.library.classes
@@ -121,6 +125,22 @@ internal class Code(
     suspend fun <T> read(action: () -> T): T {
         onRead()
         return constrainedReadAction(ReadConstraint.inSmartMode(project), ReadConstraint.withDocumentsCommitted(project)) { action() }
+    }
+
+    /** Null if [work] isn't done within [limit], not counting the time that the IDE spends on indexing. It is cancelled then. */
+    suspend fun <T : Any> within(limit: Duration?, work: suspend () -> T): T? {
+        if (limit == null) return work()
+        if (limit <= Duration.ZERO) return null
+        return coroutineScope {
+            val result = async { work() }
+            var left: Duration = limit
+            while (left > Duration.ZERO && !result.isCompleted) {
+                val part = minOf(left, 50.milliseconds)
+                withTimeoutOrNull(part) { result.join() }
+                if (!DumbService.isDumb(project)) left -= part
+            }
+            if (result.isCompleted) result.await() else null.also { result.cancel() }
+        }
     }
 
     // What is part of the app
@@ -754,9 +774,8 @@ internal class Code(
         val passes: Set<Int>,
     )
 
-    /** What each call of [step] passes for its parameters, or only for those in [parameters]. */
-    suspend fun arguments(step: Step, parameters: Set<Int>?): List<Call> {
-        val calls = ArrayList<Call>()
+    /** Adds to [calls] what each call of [step] passes for its parameters, or only for those in [parameters]. */
+    suspend fun arguments(step: Step, parameters: Set<Int>?, calls: MutableCollection<Call>) {
         val sites = ConcurrentLinkedQueue<Site>()
         sites(step) { sites += it }
         for (site in sites.sortedBy { it.member.key }) {
@@ -770,7 +789,6 @@ internal class Code(
                 }
             }
         }
-        return calls
     }
 
     // Data
