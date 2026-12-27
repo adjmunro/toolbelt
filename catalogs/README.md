@@ -27,10 +27,12 @@ Helps with `libs.versions.toml` and the build scripts that use it.
 **Unused, missing and misplaced dependencies.** If your project uses the [Dependency Analysis Gradle Plugin](https://github.com/autonomousapps/dependency-analysis-gradle-plugin), Toolbelt shows its findings in the build scripts, Kotlin and Groovy. Without that plugin it shows nothing.
 
 - A dependency that isn't needed is grey. It may still be needed in another configuration that has it too.
-- One in the wrong configuration has its configuration underlined, such as `implementation` where it should be `api`.
-- If the code uses something that only another dependency brings in, `dependencies` is underlined.
+- One in the wrong configuration has a warning on it, such as on `implementation` where it should be `api`.
+- If the code uses something that only another dependency brings in, the warning is on `dependencies`.
 
 Each has a fix on ⌥⏎ that changes only that line. "Check Dependencies" in the context menu of a script has the plugin look again. In the script at the top it looks at every module.
+
+![The dependencies of a Gradle script. The word "dependencies" is underlined, because one is missing. The gson line is grey, because it isn't needed. The one for commons-lang has "implementation" underlined, and the first fix is "Change to 'api'"](images/dependency-findings.png)
 
 ## Using it
 
