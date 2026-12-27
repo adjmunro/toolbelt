@@ -749,8 +749,8 @@ internal class Code(
         val file = member.code.virtualFile?.takeIf { fileMentions(it, definitionWords) } ?: return@remember false
         val possible = possibleDefinitions(file)
         val around = read { possible.filter { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
-        // A list has a `single { }` too.
-        around.any { definition(it) != null }
+        // What it provides may be a library's, or not plain to see, and it is still how that is made.
+        around.any { possible -> ask(possible.code, false) { possible.library.isDefinition(it) } }
     }
 
     private val definitionWords = libraries.flatMap { it.definitionWords }.distinct()

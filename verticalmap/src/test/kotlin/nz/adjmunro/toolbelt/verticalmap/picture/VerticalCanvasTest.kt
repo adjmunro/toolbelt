@@ -85,6 +85,10 @@ class VerticalCanvasTest : BasePlatformTestCase() {
         canvas.dispatchEvent(MouseEvent(canvas, id, System.currentTimeMillis(), modifiers, point.x, point.y, count, false, button))
     }
 
+    /** As the IDE's own action presses, once it has a place: for a menu, and with no button held down. */
+    private fun pressForMenu(point: Point) =
+        canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0, 0, point.x, point.y, 1, true, MouseEvent.BUTTON3))
+
     private fun click(key: String, clicks: Int = 1, button: Int = MouseEvent.BUTTON1) = at(key).let { point ->
         for (count in 1..clicks) for (id in listOf(MouseEvent.MOUSE_PRESSED, MouseEvent.MOUSE_RELEASED, MouseEvent.MOUSE_CLICKED)) mouse(id, point, button, count)
     }
@@ -235,12 +239,50 @@ class VerticalCanvasTest : BasePlatformTestCase() {
             canvas.select(index)
             // As the IDE's own action does it.
             val point = checkNotNull(canvas.bestPopupPosition) { "nowhere for ${canvas.selected}" }
-            canvas.dispatchEvent(MouseEvent(canvas, MouseEvent.MOUSE_PRESSED, 0, 0, point.x, point.y, 1, true))
+            assertEquals("$point is on ${canvas.selected}", index, canvas.itemAt(point))
+            pressForMenu(point)
             assertEquals(canvas.drawing.items[index].key, canvas.selected)
             assertTrue("$point is in sight", canvas.contains(point))
         }
         canvas.select(null)
         assertNull(canvas.bestPopupPosition)
+    }
+
+    fun `test a menu from the keyboard stays on what is selected when that is only just in sight`() {
+        draw(size = Dimension(400, 400))
+        val row = item("function LibraryDao.insert").box
+        val box = item("box LibraryDao").box
+        for ((key, view) in listOf(
+            // The line is under the heading, the title is above the top, and only an edge is at the side.
+            "function LibraryDao.insert" to MapView(1.0, 200 - row.centerX, 5 - row.y),
+            "box LibraryDao" to MapView(1.0, 200 - box.centerX, 40 - row.y),
+            "box LibraryDao" to MapView(1.0, 395 - box.x, 0.0),
+        )) {
+            canvas.select(canvas.drawing.indexOf(key))
+            canvas.moveTo(view)
+            val point = checkNotNull(canvas.bestPopupPosition) { "nowhere for $key at $view, so the IDE would take the middle" }
+            assertEquals("$point is on $key", canvas.drawing.indexOf(key), canvas.itemAt(point))
+            assertTrue("$point is in sight", canvas.contains(point))
+        }
+    }
+
+    fun `test a menu from the keyboard keeps what is selected, however far out the map is`() {
+        draw(size = Dimension(700, 300))
+        // So far out that the lines of a box can cover all of it.
+        for (scale in listOf(0.116, 0.2)) for (index in canvas.drawing.items.indices) {
+            canvas.moveTo(MapView(scale, 300.0, 100.0))
+            val view = canvas.view
+            canvas.select(index)
+            val point = checkNotNull(canvas.bestPopupPosition) { "nowhere for ${canvas.selected}, so the IDE would take the middle" }
+            assertTrue("$point is in sight", canvas.contains(point))
+            pressForMenu(point)
+            assertEquals("at $scale", canvas.drawing.items[index].key, canvas.selected)
+            assertEquals("the map stays where it is", view, canvas.view)
+        }
+        // With the mouse it is still about what is there.
+        canvas.moveTo(MapView(1.0, 0.0, 0.0))
+        click("box HomeScreen", button = MouseEvent.BUTTON3)
+        assertEquals("box HomeScreen", canvas.selected)
     }
 
     fun `test the arrow keys follow the path, there and back`() {

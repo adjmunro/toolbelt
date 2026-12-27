@@ -270,6 +270,33 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertEquals("function app.BookViewModel.add", canvas.selected)
     }
 
+    fun `test a theme change right after Back or Forward leaves that map where it was`() {
+        show("getBooks(): List<Book>\n")
+        zoomIn()
+        select("function app.BookViewModel.books")
+        val first = canvas.view
+        show("fun add()")
+        zoomIn()
+        zoomIn()
+        select("function app.BookViewModel.add")
+        val second = canvas.view
+
+        // Before the map is on screen.
+        panel.go(-1)
+        changeTheme()
+        waitFor("the first") { canvas.drawing.map?.start == "app.BookRepository.getBooks" }
+        settle()
+        assertEquals(first, canvas.view)
+        assertEquals("function app.BookViewModel.books", canvas.selected)
+
+        panel.go(1)
+        changeTheme()
+        waitFor("the second") { canvas.drawing.map?.start == "app.BookViewModel.add" }
+        settle()
+        assertEquals(second, canvas.view)
+        assertEquals("function app.BookViewModel.add", canvas.selected)
+    }
+
     fun `test Back ends a search`() {
         show("getBooks(): List<Book>\n")
         show("fun add()")
@@ -662,6 +689,22 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
         assertNull(closeAgain())
     }
 
+    fun `test a list that got short offers nothing to close once the map is drawn again`() {
+        fun shelf(last: Int) = "@androidx.room.Dao interface ShelfDao {\n" + (11..40).joinToString("\n") { "@androidx.room.Query(\"SELECT $it\") fun f$it(): Int" } +
+            "\n}\nclass Shelf(private val dao: ShelfDao) { fun all() = " + (11..last).joinToString(" + ") { "dao.f$it()" } + " }"
+        file("app/Many.kt", shelf(40))
+        show("all()")
+        click(canvas.drawing.items.first { it.text == "20 more functions" }.key)
+        waitFor("the rest") { "f35()" in lines() }
+
+        edit("app/Many.kt") { it.substringBefore("@androidx") + shelf(15) }
+        waitFor("the notice") { panel.outOfDate.isVisible }
+        panel.outOfDate.doClick()
+        waitFor("a new map") { !panel.outOfDate.isVisible && !panel.cancel.isVisible && canvas.drawing.map === panel.map && "f35()" !in lines() }
+        select("box app.ShelfDao")
+        assertNull(closeAgain())
+    }
+
     fun `test screens that were opened fold again from the menu of any of them`() {
         file("app/Many.kt", (1..19).joinToString("\n") { "class Other${it}Fragment(private val dao: BookDao) : androidx.fragment.app.Fragment() { fun list$it() { dao.getAll() } }" })
         show("getAll()")
@@ -791,6 +834,8 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
     private fun select(key: String) = canvas.select(checkNotNull(canvas.drawing.indexOf(key)) { "no $key in ${canvas.drawing.items.map { it.key }}" })
 
     private fun zoomIn() = canvas.zoom(1.3, Point(400, 200))
+
+    private fun changeTheme() = ApplicationManager.getApplication().messageBus.syncPublisher(LafManagerListener.TOPIC).lookAndFeelChanged(LafManager.getInstance())
 
     private fun click(key: String, clicks: Int = 1) = pointOf(key).let { point -> for (count in 1..clicks) press(point, count) }
 

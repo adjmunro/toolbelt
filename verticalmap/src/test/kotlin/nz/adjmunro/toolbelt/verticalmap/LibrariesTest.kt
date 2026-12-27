@@ -398,6 +398,122 @@ class LibrariesTest : VerticalMapTestCase() {
         """,
     )
 
+    /** `createBooks` is for `singleOf`, and none of these says in a way that can be read what it provides. */
+    private val unreadable = application.replace(
+        "val booksModule = module { single { BookRepository(get(), get()) } }",
+        """
+        fun createBooks(api: BookApi): BookRepository = BookRepository(api, MainScope())
+        val returning = module { single { return@single BookRepository(get(), get()) } }
+        val referring = module { singleOf(::createBooks) }
+        val lambda = module { single<() -> Int> { { BookRepository(get(), get()).open() } } }
+        """.trim(),
+    ).replace("println(booksModule)", "println(listOf(returning, referring, lambda))")
+        .replace("import org.koin.dsl.*", "import org.koin.core.module.dsl.*\n        import org.koin.dsl.*")
+
+    fun `test Koin - the Application doesn't use what a definition of an unclear type makes, down`() = check(
+        unreadable.replace("override fun onCreate()", "override fun <caret>onCreate()"),
+        """
+        start: app.LibraryApp.onCreate
+
+        boxes
+        ui      app.LibraryApp : onCreate
+        middle  app.FlagRepository : refresh
+        end     app.FlagApi : fetch
+
+        arrows
+        app.FlagRepository -> app.FlagApi
+        app.LibraryApp -> app.FlagRepository
+        """,
+    )
+
+    fun `test Koin - a definition of an unclear type isn't a use of what it makes, up`() = check(
+        unreadable.replace("@GET(\"books\") suspend fun fetch()", "@GET(\"books\") suspend fun <caret>fetch()"),
+        """
+        start: app.BookApi.fetch
+
+        boxes
+        ui      app.BookFragment : show
+        middle  app.BookRepository
+        end     app.BookApi : fetch
+
+        arrows
+        app.BookFragment -> app.BookRepository
+        app.BookRepository -> app.BookApi
+        """,
+    )
+
+    /** As with a client for the network that reads a token: all that the module makes is of a library. */
+    private val tokens = """
+        // file: app/Koin.kt
+        import io.ktor.client.*
+        import org.koin.dsl.*
+
+        fun HttpClient.loadTokens(block: suspend () -> String): HttpClient = this
+        @Dao interface TokenDao { @Query("SELECT 1") suspend fun getToken(): String }
+        class TokenStore(private val dao: TokenDao) { suspend fun read() = dao.getToken() }
+        val networkModule = module { single { HttpClient().loadTokens { get<TokenStore>().read() } } }
+        interface FlagApi { @GET("flags") suspend fun fetch(): Int }
+        class LibraryApp(private val api: FlagApi) : Application() { override fun onCreate() { println(networkModule); runBlocking { api.fetch() } } }
+        class LoginFragment(private val tokens: TokenStore, private val scope: CoroutineScope) : Fragment() { fun show() { scope.launch { tokens.read() } } }
+    """
+
+    fun `test Koin - a definition of a library's class isn't a use of what goes into it, down`() = check(
+        tokens.replace("fun onCreate", "fun <caret>onCreate"),
+        """
+        start: app.LibraryApp.onCreate
+
+        boxes
+        ui      app.LibraryApp : onCreate
+        end     app.FlagApi : fetch
+
+        arrows
+        app.LibraryApp -> app.FlagApi
+        """,
+    )
+
+    fun `test Koin - a definition of a library's class isn't a use of what goes into it, up`() = check(
+        tokens.replace("fun getToken", "fun <caret>getToken"),
+        """
+        start: app.TokenDao.getToken
+
+        boxes
+        ui      app.LoginFragment : show
+        middle  app.TokenStore : read
+        end     app.TokenDao : getToken
+
+        arrows
+        app.LoginFragment -> app.TokenStore
+        app.TokenStore -> app.TokenDao
+        """,
+    )
+
+    fun `test Dagger - a definition of a library's class isn't a use of what goes into it`() = check(
+        """
+        // file: app/Network.kt
+        import io.ktor.client.*
+
+        @Dao interface TokenDao { @Query("SELECT 1") suspend fun getToken(): String }
+        class TokenStore @Inject constructor(private val dao: TokenDao) { suspend fun read() = dao.getToken() }
+        @dagger.Module object NetworkModule {
+            @dagger.Provides fun client(tokens: TokenStore): HttpClient = HttpClient().also { runBlocking { tokens.read() } }
+        }
+        interface FlagApi { @GET("flags") suspend fun fetch(): Int }
+        class LibraryApp(private val tokens: TokenStore, private val api: FlagApi) : Application() {
+            override fun <caret>onCreate() { NetworkModule.client(tokens); runBlocking { api.fetch() } }
+        }
+        """,
+        """
+        start: app.LibraryApp.onCreate
+
+        boxes
+        ui      app.LibraryApp : onCreate
+        end     app.FlagApi : fetch
+
+        arrows
+        app.LibraryApp -> app.FlagApi
+        """,
+    )
+
     fun `test Koin - a function with a list's single in the file of a module is no definition`() = check(
         """
         // file: app/Books.kt

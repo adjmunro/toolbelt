@@ -203,4 +203,34 @@ class FoldsTest : TestCase() {
         assertTrue("Left20" in after.shown(map))
         assertFalse("Right20" in after.shown(map))
     }
+
+    fun `test drawn again after the code has shrunk, there is nothing to close that hides nothing`() {
+        val names = (10..40).map { "f$it" }
+        val list = Folds.of(madeUpMap("end* Dao : ${names.joinToString()}")).listAll("Dao")
+        assertNull("a long list that is short now", Folds.of(madeUpMap("end* Dao : f10, f11")).openedLike(list).lastOpeningOf("Dao"))
+
+        val fold = Folds.of(screens(9)).open(Folds.groupOf(Part.UI))
+        assertNull("screens that no longer fold", Folds.of(screens(5)).openedLike(fold).lastOpeningOf("Screen3"))
+
+        fun steps(count: Int) = madeUpMap("ui* Screen\n" + chain("Screen", "Step", count))
+        val behind = Folds.of(steps(40))
+        val boxes = behind.open(behind.behind.keys.single())
+        val after = Folds.of(steps(5)).openedLike(boxes)
+        for (box in steps(5).boxes) assertNull("boxes that would be there anyway, at ${box.name}", after.lastOpeningOf(box.name))
+    }
+
+    fun `test drawn again after the code has shrunk, what still hides something closes as many as there are now`() {
+        fun steps(count: Int) = madeUpMap("ui* Screen\n" + chain("Screen", "Step", count))
+        val behind = Folds.of(steps(40))
+        val smaller = Folds.of(steps(30))
+        val after = smaller.openedLike(behind.open(behind.behind.keys.single()))
+        assertEquals("all still open", 31, after.shown(steps(30)).size)
+        val opening = after.lastOpeningOf("Step30") as Folds.Opening.OfBoxes
+        assertEquals(31 - MANY_BOXES, opening.boxes.size)
+        assertEquals(smaller.shown(steps(30)), after.close(opening).shown(steps(30)))
+
+        val screens = Folds.of(screens(12)).openedLike(Folds.of(screens(20)).open(Folds.groupOf(Part.UI)))
+        assertEquals(Folds.Opening.OfPart(Part.UI, 12), screens.lastOpeningOf("Screen3"))
+        assertEquals("all still open", 13, screens.shown(screens(12)).size)
+    }
 }

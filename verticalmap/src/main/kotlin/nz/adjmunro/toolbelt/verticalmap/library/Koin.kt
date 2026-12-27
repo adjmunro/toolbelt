@@ -50,8 +50,7 @@ internal object Koin : LibraryRule {
     override fun definition(element: KtElement): Definition? {
         val binding = element as? KtExpression ?: return null
         val call = binding.definingCall() ?: return null
-        val function = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol ?: return null
-        if (function.callableId?.packageName?.asString()?.startsWith("org.koin") != true) return null
+        if (!call.isKoins()) return null
         val around = codeAround(call) as? KtNamedDeclaration ?: return null
         val name = around.fqName?.asString() ?: return null
         val bound = call.boundTypes() + binding.boundTypes()
@@ -77,6 +76,16 @@ internal object Koin : LibraryRule {
             isMaker = made.isMaker,
             passesOn = made.passesOn,
         )
+    }
+
+    context(_: KaSession)
+    override fun isDefinition(element: KtElement): Boolean = (element as? KtExpression)?.definingCall()?.isKoins() == true
+
+    /** Not a list's `single { }`, which has the same name. */
+    context(_: KaSession)
+    private fun KtCallExpression.isKoins(): Boolean {
+        val packageName = resolveToCall()?.successfulFunctionCallOrNull()?.symbol?.callableId?.packageName?.asString() ?: return false
+        return packageName == "org.koin" || packageName.startsWith("org.koin.")
     }
 
     private fun KtCallExpression.name(): String? = calleeExpression?.text

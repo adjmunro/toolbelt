@@ -73,6 +73,17 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         var view: MapView? = null
         var isFitted = false
         var selected: String? = null
+
+        /** Until it has been on screen, since it became the current one, its zoom and selection are still to be put back. */
+        var isToBeShown = true
+
+        /** For the same map drawn again, which can be before [old] has been on screen. */
+        fun takeOver(old: Entry) {
+            view = old.view
+            isFitted = old.isFitted
+            selected = old.selected
+            isToBeShown = old.isToBeShown
+        }
     }
 
     private val history = MapHistory<Entry>(MOST_MAPS)
@@ -139,7 +150,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
 
         val bus = ApplicationManager.getApplication().messageBus.connect(this)
         // The size of the letters decides that of the boxes.
-        bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { entry?.let { paint(it, isNew = false) } })
+        bus.subscribe(LafManagerListener.TOPIC, LafManagerListener { entry?.let(::paint) })
         project.messageBus.connect(this).subscribe(DumbService.DUMB_MODE, object : DumbService.DumbModeListener {
             override fun enteredDumbMode() = tell()
             override fun exitDumbMode() = tell()
@@ -229,19 +240,19 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         val new = Entry(start, map, about, before, Folds.of(map).let { if (old == null) it else it.openedLike(old.folds) })
         withContext(Dispatchers.EDT) {
             if (old != null && old === entry) {
+                new.takeOver(old)
                 history.replaceCurrent(new)
-                paint(new, isNew = false)
             } else {
                 remember()
                 history.add(new)
-                paint(new, isNew = true)
             }
+            paint(new)
         }
         return true
     }
 
-    /** Lays out [shown] and puts it on screen. One that [isNew] on screen brings its own zoom and selection. */
-    private fun paint(shown: Entry, isNew: Boolean) = paint(shown) { show(shown, it, isNew) }
+    /** Lays out [shown] and puts it on screen. */
+    private fun paint(shown: Entry) = paint(shown) { show(shown, it) }
 
     private fun paint(shown: Entry, show: (MapPicture) -> Unit) {
         painting?.cancel()
@@ -253,10 +264,12 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         tell()
     }
 
-    private fun show(shown: Entry, picture: MapPicture, isNew: Boolean) {
+    private fun show(shown: Entry, picture: MapPicture) {
+        val isNew = shown.isToBeShown
         if (isNew) canvas.select(null)
         canvas.show(picture)
         if (!isNew) return
+        shown.isToBeShown = false
         shown.view?.let { canvas.moveTo(it) } ?: if (shown.isFitted) canvas.fit() else canvas.showFirst()
         shown.selected?.let(picture::indexOf)?.let { canvas.select(it) }
     }
@@ -272,7 +285,9 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         trouble = null
         remember()
         history.go(steps)
-        paint(entry!!, isNew = true)
+        val shown = entry!!
+        shown.isToBeShown = true
+        paint(shown)
     }
 
     private fun remember() {
@@ -398,7 +413,7 @@ internal class VerticalMapPanel(private val project: Project, val canvas: Vertic
         val before = canvas.view
         paint(shown) { picture ->
             val wasFitted = canvas.isFitted
-            show(shown, picture, isNew = false)
+            show(shown, picture)
             // Too small to read, if there is a lot more on it now.
             if (wasFitted) canvas.keepReadable(before)
             picture.itemOf(spot)?.let { canvas.select(it, isScrolling = true) }
