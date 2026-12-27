@@ -1,0 +1,112 @@
+package nz.adjmunro.toolbelt.verticalmap.library
+
+import nz.adjmunro.toolbelt.verticalmap.CodeLink
+import nz.adjmunro.toolbelt.verticalmap.Definition
+import nz.adjmunro.toolbelt.verticalmap.codeAround
+import nz.adjmunro.toolbelt.verticalmap.pointer
+import nz.adjmunro.toolbelt.verticalmap.sourceClass
+import nz.adjmunro.toolbelt.verticalmap.toPlace
+import org.jetbrains.kotlin.analysis.api.KaSession
+import org.jetbrains.kotlin.analysis.api.components.resolveToCall
+import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
+import org.jetbrains.kotlin.analysis.api.resolution.symbol
+import org.jetbrains.kotlin.analysis.api.symbols.symbol
+import org.jetbrains.kotlin.analysis.api.types.receiverType
+import org.jetbrains.kotlin.analysis.api.types.type
+import org.jetbrains.kotlin.idea.references.mainReference
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
+import org.jetbrains.kotlin.psi.KtClassLiteralExpression
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtConstructor
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
+
+/** Koin's DSL: `single { … }`, `singleOf(::Books)` and the like, with `bind` in all its forms. */
+internal object Koin : LibraryRule {
+    override val definitionWords = setOf("module")
+
+    private val BLOCKS = setOf("single", "factory", "scoped", "viewModel", "worker")
+    private val REFERENCES = BLOCKS.mapTo(HashSet()) { "${it}Of" }
+
+    context(_: KaSession)
+    override fun definitions(file: KtFile): List<Definition> {
+        if (file.importDirectives.none { it.importedFqName?.asString()?.startsWith("org.koin.") == true }) return emptyList()
+        return file.collectDescendantsOfType<KtCallExpression> { it.name() in BLOCKS || it.name() in REFERENCES }.mapNotNull { definition(it) }
+    }
+
+    context(_: KaSession)
+    private fun definition(call: KtCallExpression): Definition? {
+        val function = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol ?: return null
+        if (function.callableId?.packageName?.asString()?.startsWith("org.koin") != true) return null
+        val around = codeAround(call) as? KtNamedDeclaration ?: return null
+        val name = around.fqName?.asString() ?: return null
+        val binding = call.whole()
+        val bound = call.boundTypes() + binding.boundTypes()
+        val explicit = call.typeArguments.firstOrNull()?.typeReference?.type?.sourceClass()?.takeIf { call.name() in BLOCKS }
+        val made = if (call.name() in BLOCKS) {
+            made(listOfNotNull(call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.bodyExpression?.statements?.lastOrNull()), explicit ?: bound.firstOrNull())
+        } else {
+            val constructor = call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtCallableReferenceExpression
+            Made(listOfNotNull(constructor?.madeClass()), emptyList(), isMaker = true, passesOn = false)
+        }
+        val provides = (listOfNotNull(explicit).ifEmpty { made.makes } + bound).distinct()
+        if (provides.isEmpty()) return null
+        return Definition(
+            provides = provides.map { it.toPlace() },
+            makes = made.makes.map { it.toPlace() },
+            wraps = made.wraps.map { it.toPlace() },
+            label = CodeLink(name, around.pointer()),
+            annotations = emptySet(),
+            isMaker = made.isMaker,
+            passesOn = made.passesOn,
+            range = binding.pointer(),
+        )
+    }
+
+    private fun KtCallExpression.name(): String? = calleeExpression?.text
+
+    /** With `bind A::class` and `.bind<A>()` after it. */
+    private fun KtCallExpression.whole(): KtExpression {
+        var whole: KtExpression = this
+        while (true) {
+            val parent = whole.parent
+            whole = when {
+                parent is KtBinaryExpression && parent.left == whole && parent.operationReference.text in BINDS -> parent
+                parent is KtQualifiedExpression && parent.receiverExpression == whole && (parent.selectorExpression as? KtCallExpression)?.name() in BINDS -> parent
+                else -> return whole
+            }
+        }
+    }
+
+    context(_: KaSession)
+    private fun KtExpression.boundTypes(): List<KtClassOrObject> = when (this) {
+        // `singleOf(::Books) { bind<Library>() }`
+        is KtCallExpression -> if (name() !in REFERENCES) emptyList() else lambdaArguments.flatMap { argument ->
+            argument.collectDescendantsOfType<KtCallExpression> { it.name() in BINDS }.flatMap { it.namedClasses() }
+        }
+        is KtBinaryExpression -> right?.namedClasses().orEmpty() + left?.boundTypes().orEmpty()
+        is KtQualifiedExpression -> selectorExpression?.namedClasses().orEmpty() + receiverExpression.boundTypes()
+        else -> emptyList()
+    }
+
+    /** `A` in `A::class`, `arrayOf(A::class)` and `bind<A>()`. */
+    context(_: KaSession)
+    private fun KtElement.namedClasses(): List<KtClassOrObject> =
+        collectDescendantsOfType<KtClassLiteralExpression>().mapNotNull { it.receiverType?.sourceClass() } +
+            (this as? KtCallExpression)?.typeArguments.orEmpty().mapNotNull { it.typeReference?.type?.sourceClass() }
+
+    context(_: KaSession)
+    private fun KtCallableReferenceExpression.madeClass(): KtClassOrObject? = when (val target = callableReference.mainReference.resolve()) {
+        is KtConstructor<*> -> target.getContainingClassOrObject()
+        is KtClassOrObject -> target
+        else -> null
+    }
+
+    private val BINDS = setOf("bind", "binds")
+}
