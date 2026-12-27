@@ -575,7 +575,9 @@ class PathTest : VerticalMapTestCase() {
         class Settings(private val store: androidx.datastore.core.DataStore<Int>) : Resettable { override fun reset() { store.data } }
         class Labels : Resettable { override fun reset() = Unit; fun label(books: List<BookDto>) = books.size }
 
-        class Books(private val source: BookSource, private val labels: Labels) { suspend fun <caret>load() = labels.label(source.getBooks()) }
+        class Books(private val source: BookSource, private val labels: Labels, private val everything: Resettable) {
+            suspend fun <caret>load(): Int { everything.reset(); return labels.label(source.getBooks()) }
+        }
         """,
         """
         start: app.Books.load
@@ -583,9 +585,11 @@ class PathTest : VerticalMapTestCase() {
         boxes
         middle  app.Books : load
         end     app.DemoBooks (app.BookSource) : getBooks
+        end     app.Settings (app.Resettable) : reset
 
         arrows
         app.Books -> app.DemoBooks
+        app.Books -> app.Settings
 
         labels
         app.DemoBooks : app.SourceModule.source
@@ -627,7 +631,7 @@ class PathTest : VerticalMapTestCase() {
         sealed interface Answer { data class Found(val shelf: Shelf) : Answer }
         interface BookApi { @GET("books") fun getBooks(): List<Book> }
         class BookRepository(private val api: BookApi) {
-            fun find(query: BookQuery): Answer { ShelfRoute(1); val shelf = Shelf(api.getBooks()); return Answer.Found(shelf) }
+            fun find(query: BookQuery): Answer.Found { ShelfRoute(1); val shelf = Shelf(api.getBooks()); return Answer.Found(shelf) }
             fun example() = Shelf(emptyList())
             val latest: Shelf = Shelf(emptyList())
         }

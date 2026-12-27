@@ -326,6 +326,8 @@ internal class Walk(
         links: MutableCollection<Link>, notes: MutableCollection<MapNote>, openedBy: MutableCollection<CodeLink>,
     ) {
         if (use.isWrite && isStateOf(user.place, use)) return
+        // Rule 7: a function that looks at state to change it, as in `if (!isLoading) isLoading = true`, shows it to nobody.
+        if (isKeptState(step) && writers(step).any { it.step == user && it.via.isEmpty() }) return
         val given = given(step, use)
         val from = user.copy(given = given)
         val targets = targets(from, use)

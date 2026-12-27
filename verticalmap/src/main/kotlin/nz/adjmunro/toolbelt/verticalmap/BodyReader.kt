@@ -370,7 +370,8 @@ internal class BodyReader(
         val on = (parent as? KtQualifiedExpression)?.takeIf { it.receiverExpression == whole } ?: return false
         return when (val member = on.selectorExpression) {
             is KtNameReferenceExpression -> member.getReferencedName() == "value" && on.isAssigned()
-            is KtCallExpression -> member.calleeExpression?.text in CHANGES && call.symbol.returnType.className()?.substringAfterLast('.') in HOLDERS
+            is KtCallExpression -> member.calleeExpression?.text in CHANGES &&
+                (call.symbol.returnType.className()?.substringAfterLast('.') in HOLDERS || (call.symbol.source as? KtProperty)?.fieldDeclaration != null)
             else -> false
         }
     }

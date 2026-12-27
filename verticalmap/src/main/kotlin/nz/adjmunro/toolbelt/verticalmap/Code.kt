@@ -358,7 +358,8 @@ internal class Code(
     suspend fun isState(member: Member): Boolean = remember("isState", member) {
         ask(member.code, false) { declaration ->
             val type = when (declaration) {
-                is KtProperty -> declaration.symbol.returnType.className()
+                // `val state: StateFlow<Int>` can have `field = MutableStateFlow(0)` on the next line.
+                is KtProperty -> declaration.fieldDeclaration?.let { it.typeReference?.type ?: it.initializer?.expressionType }?.className() ?: declaration.symbol.returnType.className()
                 is KtParameter -> if (declaration.hasValOrVar()) declaration.symbol.returnType.className() else null
                 else -> null
             } ?: return@ask false

@@ -118,7 +118,7 @@ private fun KtDeclaration.path(): String {
 /** The code that runs when this is called or read. */
 internal fun KtDeclaration.code(): List<KtElement> = when (this) {
     is KtNamedFunction -> listOfNotNull(bodyExpression) + valueParameters.mapNotNull { it.defaultValue }
-    is KtProperty -> listOfNotNull(initializer?.takeUnless { it.isLiteral() }, delegateExpression) + accessors.mapNotNull { it.bodyExpression }
+    is KtProperty -> listOfNotNull(initializer?.takeUnless { it.isLiteral() }, delegateExpression, fieldDeclaration?.initializer) + accessors.mapNotNull { it.bodyExpression }
     is KtClassOrObject -> initCode()
     else -> emptyList()
 }

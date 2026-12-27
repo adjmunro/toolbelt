@@ -58,6 +58,8 @@ It doesn't use the IDE's own search for usages. That reads every Kotlin file if 
 
 - What it can't see is in the comment on [`verticalMap`](src/main/kotlin/nz/adjmunro/toolbelt/verticalmap/VerticalMaps.kt).
 - A class that calls DataStore, Ktor or the like itself is an end, so whatever else it uses isn't on the map.
+- From the function with the app's navigation in it, the screens it opens aren't followed. Start from a screen instead.
+- A class that DI provides in place of a network or storage class counts as one, even if it only reads a file.
 - It doesn't fold anything, so a central class can give a long text.
 
 [Back to Toolbelt](../README.md)

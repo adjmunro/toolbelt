@@ -92,6 +92,46 @@ class StateTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test rule 7 - state with a field of its own, and a guard that only its function reads`() = check(
+        """
+        // file: app/Shelves.kt
+        interface ShelfApi { @GET("shelves") suspend fun <caret>count(): Int }
+        class ShelfViewModel(private val api: ShelfApi) : ViewModel() {
+            private var isLoading = false
+            val count: StateFlow<Int>
+                field = MutableStateFlow(0)
+            val total: StateFlow<Int>
+                field = MutableStateFlow(0)
+            suspend fun load() {
+                if (isLoading) return
+                isLoading = true
+                val found = api.count()
+                count.value = found
+                total.update { it + found }
+            }
+        }
+        class CountFragment(private val viewModel: ShelfViewModel) : Fragment() { fun show() { println(viewModel.count.value) } }
+        class TotalFragment(private val viewModel: ShelfViewModel) : Fragment() { fun show() { println(viewModel.total.value) } }
+        class LoadFragment(private val viewModel: ShelfViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
+        """,
+        """
+        start: app.ShelfApi.count
+
+        boxes
+        ui      app.CountFragment : show
+        ui      app.LoadFragment : show
+        ui      app.TotalFragment : show
+        vm      app.ShelfViewModel : count, load, total
+        end     app.ShelfApi : count
+
+        arrows
+        app.CountFragment -> app.ShelfViewModel
+        app.LoadFragment -> app.ShelfViewModel
+        app.ShelfViewModel -> app.ShelfApi
+        app.TotalFragment -> app.ShelfViewModel
+        """,
+    )
+
     fun `test rule 7 - whatever only changes the state leads nowhere`() = check(
         """
         // file: app/Shelves.kt
