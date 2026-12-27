@@ -23,11 +23,13 @@ import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.config.KotlinModuleKind
 import org.jetbrains.kotlin.idea.facet.getOrCreateFacet
 import org.jetbrains.kotlin.idea.facet.initializeIfNeeded
+import org.jetbrains.kotlin.platform.TargetPlatform
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
+import org.jetbrains.kotlin.platform.konan.NativePlatforms
 
 /**
- * `commonMain` and `androidMain`, as a sync leaves them: two modules, with a Kotlin facet that links them. Both are for the
- * JVM, because code that is also for iOS can't see the classes in a jar.
+ * `commonMain`, `androidMain` and `iosMain`, as a sync leaves them: modules with a Kotlin facet that links them. The first two
+ * are for the JVM, because code that is also for iOS can't see the classes in a jar.
  */
 object MultiplatformProjectDescriptor : DefaultLightProjectDescriptor() {
     override fun getSdk() = JvmProjectDescriptor.sdk
@@ -39,11 +41,12 @@ object MultiplatformProjectDescriptor : DefaultLightProjectDescriptor() {
         WriteAction.run<Throwable> {
             addSourceSet(project, "commonMain", parent = null)
             addSourceSet(project, "androidMain", parent = "commonMain")
+            addSourceSet(project, "iosMain", parent = "commonMain", NativePlatforms.unspecifiedNativePlatform)
         }
         IndexingTestUtil.waitUntilIndexesAreReady(project)
     }
 
-    private fun addSourceSet(project: Project, name: String, parent: String?) {
+    private fun addSourceSet(project: Project, name: String, parent: String?, platform: TargetPlatform = JvmPlatforms.jvm8) {
         val module = createModule(project, "${FileUtil.getTempDirectory()}/app.$name${ModuleFileType.DOT_DEFAULT_EXTENSION}")
         ModuleRootModificationUtil.updateModel(module) { model ->
             model.addContentEntry(VfsUtil.createDirectoryIfMissing(root(), name)).apply { addSourceFolder(url, JavaSourceRootType.SOURCE) }
@@ -55,7 +58,7 @@ object MultiplatformProjectDescriptor : DefaultLightProjectDescriptor() {
         if (parent != null) ModuleRootModificationUtil.addDependency(module, ModuleManager.getInstance(project).findModuleByName("app.$parent")!!)
         val models = IdeModifiableModelsProviderImpl(project)
         with(module.getOrCreateFacet(models, false).configuration.settings) {
-            initializeIfNeeded(module, models.getModifiableRootModel(module), JvmPlatforms.jvm8)
+            initializeIfNeeded(module, models.getModifiableRootModel(module), platform)
             isHmppEnabled = true
             compilerArguments = K2JVMCompilerArguments().apply { multiPlatform = true }
             dependsOnModuleNames = listOfNotNull(parent?.let { "app.$it" })
@@ -77,7 +80,7 @@ class MultiplatformTest : VerticalMapTestCase() {
     override fun tearDown() {
         try {
             runInEdtAndWait {
-                WriteAction.run<Throwable> { listOf("commonMain", "androidMain").forEach { name -> MultiplatformProjectDescriptor.root().findChild(name)?.children?.forEach { it.delete(this) } } }
+                WriteAction.run<Throwable> { listOf("commonMain", "androidMain", "iosMain").forEach { name -> MultiplatformProjectDescriptor.root().findChild(name)?.children?.forEach { it.delete(this) } } }
             }
         } catch (e: Throwable) {
             addSuppressedException(e)
@@ -146,6 +149,29 @@ class MultiplatformTest : VerticalMapTestCase() {
             """.lines().joinToString("\n") { it.trimStart() }.trim(),
             map(Caret(file, android.indexOf("show()"))).trim(),
         )
+    }
+
+    fun `test a shared ViewModel is still one if code for iOS alone names it`() {
+        val common = add("commonMain/Shared.kt", shared)
+        val file = add("androidMain/Android.kt", android)
+        // The app on iOS is in Swift, and often gets everything from one such class.
+        val ios = add("iosMain/Ios.kt", "package app\nclass IosBooks(val shared: SharedBooksViewModel)")
+        listOf(common, file, ios).forEach(::assertCompiles)
+        val expected = """
+            start: app.BooksFragment.show
+
+            $boxes
+            end     app.BookApi : getBooks
+            end     app.BookStore : save
+
+            arrows
+            app.BookRepository -> app.BookApi
+            app.BookRepository -> app.BookStore
+            app.BooksFragment -> app.BooksViewModel
+            app.BooksViewModel -> app.SharedBooksViewModel
+            app.SharedBooksViewModel -> app.BookRepository
+            """.lines().joinToString("\n") { it.trimStart() }.trim()
+        assertEquals(expected, map(Caret(file, android.indexOf("show()"))).trim())
     }
 
     fun `test from the actual on Android up through common code`() {

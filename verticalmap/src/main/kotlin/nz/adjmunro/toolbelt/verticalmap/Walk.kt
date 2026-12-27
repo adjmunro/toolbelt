@@ -191,16 +191,13 @@ internal class Walk(
 
     /**
      * A class that a ViewModel hands its work to, as in a multiplatform app. It extends nothing that gives it away, so it is
-     * known by being where all of the state comes from. A service that several ViewModels read their state from is not one.
+     * known by being where all of the state comes from, and by nobody else in the app knowing of it. A repository with state
+     * has others that use it, and rule 3 would cut those off if it were in the part of the ViewModels.
      */
     private suspend fun isShared(place: Place): Boolean = shared[place] ?: run {
-        var hosts = 0
-        if (place.isClass && !place.isAbstract && code.showsState(place)) {
-            val users = ConcurrentHashMap.newKeySet<Place>()
-            code.sitesOfClass(place) { site -> if (site.place.isClass && isViewModel(site.place)) users += site.place }
-            for (user in users) if (!user.isAbstract && takesAllStateFrom(user, place)) hosts++
-        }
-        hosts == 1
+        if (!place.isClass || place.isAbstract || !code.showsState(place)) return@run false
+        val user = code.namedBy(place).singleOrNull()
+        user != null && !user.isAbstract && isViewModel(user) && takesAllStateFrom(user, place)
     }.also { shared[place] = it }
 
     private suspend fun takesAllStateFrom(viewModel: Place, place: Place): Boolean {

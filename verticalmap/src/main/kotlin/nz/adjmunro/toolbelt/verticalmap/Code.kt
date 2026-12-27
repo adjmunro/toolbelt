@@ -50,6 +50,8 @@ import org.jetbrains.kotlin.analysis.api.types.allSupertypes
 import org.jetbrains.kotlin.analysis.api.types.defaultType
 import org.jetbrains.kotlin.analysis.api.types.type
 import org.jetbrains.kotlin.idea.KotlinFileType
+import org.jetbrains.kotlin.idea.base.facet.platform.platform
+import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.idea.stubindex.KotlinFullClassNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinSuperClassIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
@@ -57,6 +59,9 @@ import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelPropertyFqnNameIndex
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.Name
+import org.jetbrains.kotlin.platform.has
+import org.jetbrains.kotlin.platform.isCommon
+import org.jetbrains.kotlin.platform.jvm.JvmPlatform
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -65,6 +70,7 @@ import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry
 import org.jetbrains.kotlin.psi.KtElement
@@ -79,6 +85,7 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
@@ -504,6 +511,31 @@ internal class Code(
     /** Where the class itself is named, in a type for instance. */
     suspend fun sitesOfClass(place: Place, found: suspend (Site) -> Unit) = sites(setOf(place.shortName), read { onlyFile(place.code.element) }, found = found)
 
+    /** Every class and top-level function of the app that names the class, apart from itself, DI, and code for other platforms. */
+    suspend fun namedBy(place: Place): Set<Place> = remember("namedBy", place) {
+        val found = ConcurrentHashMap.newKeySet<Place>()
+        sitesOfClass(place) { site ->
+            val user = site.place.outer ?: site.place
+            if (user != place && user !in found && isForAndroid(user) && !isDefinition(site.member) && isNamedIn(site.member, place)) found += user
+        }
+        found.toSet()
+    }
+
+    /** Whether [member] really means [type], and not another class of that name or one inside it, such as `Books.State`. */
+    private suspend fun isNamedIn(member: Member, type: Place): Boolean = ask(member.code, false) { declaration ->
+        declaration.collectDescendantsOfType<KtSimpleNameExpression> { it.getReferencedName() == type.shortName }.any { name ->
+            val isOuter = name.parent.let { it is KtUserType && (it.parent as? KtUserType)?.qualifier == it }
+            val target = if (isOuter) null else name.mainReference.resolve()
+            val named = if (target is KtConstructor<*>) target.getContainingClassOrObject() else target as? KtClassOrObject
+            named != null && named.toPlace().let { it == type || it.outer == type }
+        }
+    }
+
+    /** Code that is also for others counts, and only what is for iOS alone or the like does not. */
+    private suspend fun isForAndroid(place: Place): Boolean = read {
+        place.code.virtualFile?.let(index::getModuleForFile)?.platform?.let { it.isCommon() || it.has<JvmPlatform>() } != false
+    }
+
     /** The file with every use of something private. Null if they can be anywhere. */
     private fun onlyFile(declaration: KtDeclaration?): VirtualFile? =
         declaration?.takeIf { it.hasModifier(KtTokens.PRIVATE_KEYWORD) }?.containingFile?.originalFile?.virtualFile
@@ -601,6 +633,12 @@ internal class Code(
                 library.definitionsIn(psi).map { element -> PossibleDefinition(library, element.pointer(), element.collectDescendantsOfType<KtSimpleNameExpression>().mapTo(HashSet()) { it.getReferencedName() }) }
             }
         }
+    }
+
+    /** Whether [member] says how DI provides things. */
+    private suspend fun isDefinition(member: Member): Boolean {
+        val possible = possibleDefinitions(member.code.virtualFile ?: return false)
+        return read { possible.any { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
     }
 
     private suspend fun definition(possible: PossibleDefinition): Definition? = remember("definition", possible) {

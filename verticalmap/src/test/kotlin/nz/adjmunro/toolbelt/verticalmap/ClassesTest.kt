@@ -452,6 +452,103 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    private val users = """
+        // file: app/Users.kt
+        interface UserApi { @GET("me") suspend fun <caret>me(): Int }
+        class UserRepository(private val api: UserApi) {
+            private val _user = MutableStateFlow(0)
+            val user: StateFlow<Int> = _user.asStateFlow()
+            suspend fun refresh() { _user.value = api.me() }
+        }
+        class UserViewModel(private val users: UserRepository) : ViewModel() { val state = users.user }
+    """
+
+    fun `test a repository with state is no ViewModel, though one only passes that on`() = check(
+        """
+        $users
+        class RefreshUser(private val users: UserRepository) { suspend operator fun invoke() = users.refresh() }
+        class SettingsViewModel(private val refreshUser: RefreshUser) : ViewModel() { suspend fun reload() { refreshUser() } }
+        class SettingsFragment(private val viewModel: SettingsViewModel) : Fragment() { suspend fun show() { viewModel.reload() } }
+        """,
+        """
+        start: app.UserApi.me
+
+        boxes
+        ui      app.SettingsFragment : show
+        vm      app.SettingsViewModel : reload
+        middle  app.RefreshUser : invoke
+        middle  app.UserRepository : refresh
+        end     app.UserApi : me
+
+        arrows
+        app.RefreshUser -> app.UserRepository
+        app.SettingsFragment -> app.SettingsViewModel
+        app.SettingsViewModel -> app.RefreshUser
+        app.UserRepository -> app.UserApi
+        """,
+    )
+
+    fun `test a repository whose state two ViewModels pass on is no ViewModel`() = check(
+        """
+        $users
+        class HomeViewModel(private val users: UserRepository) : ViewModel() { val state = users.user; suspend fun load() { users.refresh() } }
+        class HomeFragment(private val viewModel: HomeViewModel) : Fragment() { suspend fun show() { viewModel.load() } }
+        """,
+        """
+        start: app.UserApi.me
+
+        boxes
+        ui      app.HomeFragment : show
+        vm      app.HomeViewModel : load
+        middle  app.UserRepository : refresh
+        end     app.UserApi : me
+
+        arrows
+        app.HomeFragment -> app.HomeViewModel
+        app.HomeViewModel -> app.UserRepository
+        app.UserRepository -> app.UserApi
+        """,
+    )
+
+    fun `test a shared ViewModel is still one if DI names it, or a screen what is in it`() = check(
+        """
+        // file: shared/Shared.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun <caret>getAll(): Flow<Int> }
+        class SharedBooks(private val dao: BookDao, private val scope: CoroutineScope) {
+            class State(val count: Int)
+            private val _state = MutableStateFlow(State(0))
+            val state: StateFlow<State> = _state
+            init { scope.launch { dao.getAll().collect { _state.value = State(it) } } }
+        }
+        @dagger.Module object SharedModule { @dagger.Provides fun books(dao: BookDao, scope: CoroutineScope) = SharedBooks(dao, scope) }
+        // file: app/Android.kt
+        import shared.*
+
+        class BooksViewModel(private val shared: SharedBooks) : ViewModel() { val state: StateFlow<SharedBooks.State> = shared.state }
+        class BooksFragment(private val viewModel: BooksViewModel) : Fragment() {
+            fun show() { draw(viewModel.state.value) }
+            private fun draw(state: SharedBooks.State) { println(state.count) }
+        }
+        """,
+        """
+        start: shared.BookDao.getAll
+
+        boxes
+        ui      app.BooksFragment : show
+        vm      app.BooksViewModel : state
+        vm      shared.SharedBooks : _state, state
+        end     shared.BookDao : getAll
+
+        arrows
+        app.BooksFragment -> app.BooksViewModel
+        app.BooksViewModel -> shared.SharedBooks
+        shared.SharedBooks -> shared.BookDao
+
+        labels
+        shared.SharedBooks : shared.SharedModule.books
+        """,
+    )
+
     fun `test a function that is handed on with by, called on the wrapper itself`() = check(
         """
         // file: app/Maps.kt
