@@ -676,8 +676,8 @@ class VerticalMapPanelTest : BasePlatformTestCase() {
 
         // All twenty would fit in, but nobody could read them.
         canvas.fit()
-        SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("list7")
-        waitFor("the one that was typed") { canvas.selected == "function app.Other7Fragment.list7" }
+        SpeedSearchSupply.getSupply(canvas, true)!!.findAndSelectElement("list19")
+        waitFor("the one that was typed") { canvas.selected == "function app.Other19Fragment.list19" }
         assertTrue("it can still be read, at ${canvas.view.scale}", canvas.view.scale >= 0.55)
         assertTrue(canvas.view.toScreen(canvas.selectedItem()!!.box).let { it.y >= 0 && it.bottom <= canvas.height })
     }
