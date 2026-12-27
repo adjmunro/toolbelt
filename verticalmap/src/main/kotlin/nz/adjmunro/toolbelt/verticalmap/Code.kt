@@ -58,6 +58,7 @@ import org.jetbrains.kotlin.idea.stubindex.KotlinFullClassNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinSuperClassIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelFunctionFqnNameIndex
 import org.jetbrains.kotlin.idea.stubindex.KotlinTopLevelPropertyFqnNameIndex
+import org.jetbrains.kotlin.idea.stubindex.KotlinTypeAliasByExpansionShortNameIndex
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.name.Name
@@ -87,6 +88,7 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.KtValueArgumentName
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
@@ -188,6 +190,21 @@ internal class Code(
         }
     }
 
+    /** What code can call the class: its own name, and those of its type aliases. */
+    private suspend fun namesOf(place: Place): Set<String> = remember("namesOf", place) {
+        val names = linkedSetOf(place.shortName)
+        val open = ArrayDeque(names)
+        while (open.isNotEmpty()) {
+            val name = open.removeFirst()
+            val aliases = read { KotlinTypeAliasByExpansionShortNameIndex.Helper[name, project, searchScope].filter { isOurs(it) }.map { it.pointer() } }
+            for (alias in aliases) {
+                val another = ask(alias, null) { it.name.takeIf { _ -> it.getTypeReference()?.type?.sourceClass()?.toPlace() == place } }
+                if (another != null && names.add(another)) open += another
+            }
+        }
+        names
+    }
+
     context(_: KaSession)
     private fun KtClassOrObject.namedSymbol(): KaNamedClassSymbol? = classSymbol as? KaNamedClassSymbol
 
@@ -234,7 +251,8 @@ internal class Code(
         val open = ArrayDeque(listOf(place))
         while (open.isNotEmpty()) {
             val parent = open.removeFirst()
-            val children = read { KotlinSuperClassIndex.Helper[parent.shortName, project, searchScope].filter { it !is KtEnumEntry && isOurs(it) }.map { it.pointer() } }
+            val names = namesOf(parent)
+            val children = read { names.flatMap { KotlinSuperClassIndex.Helper[it, project, searchScope] }.distinct().filter { it !is KtEnumEntry && isOurs(it) }.map { it.pointer() } }
             for (child in children) {
                 val heir = ask(child, null) { declaration ->
                     declaration.takeIf { it.superTypeListEntries.any { entry -> entry.typeReference?.type?.sourceClass()?.toPlace() == parent } }?.toPlace()
@@ -250,10 +268,13 @@ internal class Code(
         found.sortedBy { it.key }
     }
 
-    /** Whether the code of the class, without what it inherits, has this name in it. */
-    suspend fun names(place: Place, name: String): Boolean = remember("names", place) {
-        read { place.code.element?.collectDescendantsOfType<KtSimpleNameExpression>()?.mapTo(HashSet()) { it.getReferencedName() }.orEmpty() }
-    }.contains(name)
+    /** Whether the code of the class, without what it inherits, has the name of [type] in it. */
+    suspend fun names(place: Place, type: Place): Boolean {
+        val names = remember("names", place) {
+            read { place.code.element?.collectDescendantsOfType<KtSimpleNameExpression>()?.mapTo(HashSet()) { it.getReferencedName() }.orEmpty() }
+        }
+        return names.isNotEmpty() && namesOf(type).any { it in names }
+    }
 
     /** Whether its constructor takes an object of [type], as that of a wrapper does. */
     suspend fun wraps(place: Place, type: Place): Boolean = remember("wraps", place to type) {
@@ -291,6 +312,16 @@ internal class Code(
         val name = superTypes(place).firstNotNullOfOrNull { type -> libraries.firstNotNullOfOrNull { it.started(type) } } ?: return null
         return steps(place).firstOrNull { it.member.name == name }
     }
+
+    /** The function of the class that a library runs on each object of it that it gets. */
+    suspend fun handled(place: Place): Step? {
+        if (!place.isClass) return null
+        val name = superTypes(place).firstNotNullOfOrNull { type -> libraries.firstNotNullOfOrNull { it.handled(type) } } ?: return null
+        return steps(place).firstOrNull { it.member.name == name }
+    }
+
+    /** The code that runs when an object of the class is made. */
+    suspend fun init(place: Place): Step? = steps(place).firstOrNull { it.member.isInit && it.member.writtenIn == place }
 
     // Members
 
@@ -480,12 +511,12 @@ internal class Code(
             // `getBooks.value()` calls it too, if that is a `Lazy<GetBooks>`.
             for (holder in holders(step)) sites(setOf(holder.name), holder.file) { found(Site(it.place, it.member, words = null)) }
         }
-        val word = name ?: step.place.shortName
-        if (word.isEmpty()) return
+        val words = if (name != null) setOf(name) else namesOf(step.place)
+        if (words.any { it.isEmpty() }) return
         val (file, usage) = read { onlyFile(member.code.element) to if (member.isInit || member.code.element is KtNamedFunction) Usage.CALL else Usage.PROPERTY }
         // A name like `state` is in half of all files. Those that also name the class come first, in case time runs out.
-        val near = if (step.place.isClass) (listOf(step.place) + parents(step.place) + heirs(step.place)).map { it.shortName } else emptyList()
-        sites(setOf(word), file, usage, near, found)
+        val near = if (step.place.isClass) (listOf(step.place) + parents(step.place) + heirs(step.place)).flatMap { namesOf(it) } else emptyList()
+        sites(words, file, usage, near, found)
     }
 
     /** How something can be used, as far as that shows without types. Those take far longer. */
@@ -525,7 +556,7 @@ internal class Code(
     }
 
     /** Where the class itself is named, in a type for instance. */
-    suspend fun sitesOfClass(place: Place, found: suspend (Site) -> Unit) = sites(setOf(place.shortName), read { onlyFile(place.code.element) }, found = found)
+    suspend fun sitesOfClass(place: Place, found: suspend (Site) -> Unit) = sites(namesOf(place), read { onlyFile(place.code.element) }, found = found)
 
     /** Every class and top-level function of the app that names the class, apart from itself, DI, and code for other platforms. */
     suspend fun namedBy(place: Place): Set<Place> = remember("namedBy", place) {
@@ -538,12 +569,18 @@ internal class Code(
     }
 
     /** Whether [member] really means [type], and not another class of that name or one inside it, such as `Books.State`. */
-    private suspend fun isNamedIn(member: Member, type: Place): Boolean = ask(member.code, false) { declaration ->
-        declaration.collectDescendantsOfType<KtSimpleNameExpression> { it.getReferencedName() == type.shortName }.any { name ->
-            val isOuter = name.parent.let { it is KtUserType && (it.parent as? KtUserType)?.qualifier == it }
-            val target = if (isOuter) null else name.mainReference.resolve()
-            val named = if (target is KtConstructor<*>) target.getContainingClassOrObject() else target as? KtClassOrObject
-            named != null && named.toPlace().let { it == type || it.outer == type }
+    private suspend fun isNamedIn(member: Member, type: Place): Boolean {
+        val names = namesOf(type)
+        return ask(member.code, false) { declaration ->
+            declaration.collectDescendantsOfType<KtSimpleNameExpression> { it.getReferencedName() in names }.any { name ->
+                val isOuter = name.parent.let { it is KtUserType && (it.parent as? KtUserType)?.qualifier == it }
+                val named = when (val target = if (isOuter) null else name.mainReference.resolve()) {
+                    is KtConstructor<*> -> target.getContainingClassOrObject()
+                    is KtTypeAlias -> target.getTypeReference()?.type?.sourceClass()
+                    else -> target as? KtClassOrObject
+                }
+                named != null && named.toPlace().let { it == type || it.outer == type }
+            }
         }
     }
 
@@ -606,10 +643,10 @@ internal class Code(
      */
     private suspend fun holders(step: Step): List<Holder> = remember("holders", step.place) {
         val types = listOf(step.place) + parents(step.place)
-        types.flatMap { type ->
-            read { filesWithWord(type.shortName) }.flatMap { file ->
+        types.flatMap { namesOf(it) }.distinct().flatMap { typeName ->
+            read { filesWithWord(typeName) }.flatMap { file ->
                 read {
-                    ktFile(file)?.occurrences(type.shortName).orEmpty().mapNotNull { element ->
+                    ktFile(file)?.occurrences(typeName).orEmpty().mapNotNull { element ->
                         val variable = element.getParentOfType<KtCallableDeclaration>(strict = true, KtClassOrObject::class.java) ?: return@mapNotNull null
                         val name = variable.name?.takeIf { variable.isKept(element) } ?: return@mapNotNull null
                         val isGlobal = (variable is KtProperty && !variable.isLocal || variable is KtParameter && variable.hasValOrVar()) && !variable.hasModifier(KtTokens.PRIVATE_KEYWORD)
@@ -631,11 +668,12 @@ internal class Code(
 
     suspend fun definitions(place: Place): List<Definition> = remember("definitions", place) {
         val words = libraries.flatMap { it.definitionWords }.distinct()
+        val names = namesOf(place)
         val files = read {
-            val named = filesWithWord(place.shortName).toSet()
+            val named = names.flatMapTo(HashSet()) { filesWithWord(it) }
             words.flatMapTo(LinkedHashSet()) { word -> filesWithWord(word).filter { it in named } }.toList()
         }
-        coroutineScope { files.map { file -> async { possibleDefinitions(file).filter { place.shortName in it.names }.mapNotNull { definition(it) } } }.awaitAll() }
+        coroutineScope { files.map { file -> async { possibleDefinitions(file).filter { possible -> names.any { it in possible.names } }.mapNotNull { definition(it) } } }.awaitAll() }
             .flatten().filter { place in it.provides }
     }
 

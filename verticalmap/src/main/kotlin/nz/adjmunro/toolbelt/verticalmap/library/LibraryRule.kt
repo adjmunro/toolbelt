@@ -44,6 +44,12 @@ internal interface LibraryRule {
     /** The function of [superType], if that is a class whose subclasses the library starts by themselves. */
     fun started(superType: String): String? = null
 
+    /**
+     * The function of [superType] that the library calls on each object of it that it gets. As nobody else does, whoever makes
+     * the object counts as calling it.
+     */
+    fun handled(superType: String): String? = null
+
     /** Whether the library shows whatever is in the block of this call as a screen. */
     fun opening(call: LibraryCall): Opening? = null
 
@@ -53,7 +59,7 @@ internal interface LibraryRule {
 
 /** Every library with a rule. */
 internal val LIBRARIES: List<LibraryRule> = listOf(
-    Dagger, Koin, AnnotatedHttp, Retrofit, Ktor, Room, DataStore, SharedPreferences, WorkManager, ComposeScreens, GeneratedNavigation,
+    Dagger, Koin, AnnotatedHttp, Retrofit, Ktor, Room, DataStore, SharedPreferences, WorkManager, Paging, ComposeScreens, GeneratedNavigation,
 )
 
 /**

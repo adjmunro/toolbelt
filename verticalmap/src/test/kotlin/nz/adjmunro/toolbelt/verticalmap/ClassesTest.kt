@@ -887,6 +887,40 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    private val aliases = """
+        // file: app/Books.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun getAll(): Flow<Int> }
+        interface Store<T> { fun getBooks(): Flow<T> }
+        typealias BookStore = Store<Int>
+        typealias AnyStore = BookStore
+        class RoomStore(private val dao: BookDao) : AnyStore { override fun getBooks() = dao.getAll() }
+        class GetBooks(private val store: BookStore) { operator fun invoke() = store.getBooks() }
+        typealias BooksUseCase = GetBooks
+        class BooksViewModel(getBooks: BooksUseCase) : ViewModel() { val books = getBooks() }
+        class BooksFragment(private val viewModel: BooksViewModel) : Fragment() { fun show() { println(viewModel.books) } }
+    """
+
+    private val aliasMap = """
+        boxes
+        ui      app.BooksFragment : show
+        vm      app.BooksViewModel : books
+        middle  app.GetBooks : invoke
+        middle  app.RoomStore (app.Store) : getBooks
+        end     app.BookDao : getAll
+
+        arrows
+        app.BooksFragment -> app.BooksViewModel
+        app.BooksViewModel -> app.GetBooks
+        app.GetBooks -> app.RoomStore
+        app.RoomStore -> app.BookDao
+    """
+
+    fun `test classes that go by a type alias, down`() =
+        check(aliases.replace("fun show()", "fun <caret>show()"), "        start: app.BooksFragment.show\n$aliasMap")
+
+    fun `test classes that go by a type alias, up`() =
+        check(aliases.replace("fun getAll()", "fun <caret>getAll()"), "        start: app.BookDao.getAll\n$aliasMap")
+
     fun `test a function that is imported under another name`() = check(
         """
         // file: app/data/Loans.kt

@@ -333,9 +333,9 @@ internal class Walk(
         val notes = ConcurrentHashMap.newKeySet<MapNote>()
         val openedBy = ConcurrentLinkedQueue<CodeLink>()
         val search: suspend () -> Unit = {
-            code.sites(step) { site ->
+            for (used in listOfNotNull(step, code.init(step.place).takeIf { code.handled(step.place) == step })) code.sites(used) { site ->
                 for (user in users(site, step)) for (use in code.uses(user, site.words)) {
-                    if (use !is OwnUse || use.member.name != step.member.name) continue
+                    if (use !is OwnUse || use.member.name != used.member.name) continue
                     check(step, user, use, links, notes, openedBy)
                 }
             }
@@ -499,7 +499,7 @@ internal class Walk(
         val isSelf = receiver == Receiver.Self && through == from.place && !(through.isAbstract && declared.isAbstract)
         val classes = if (isSelf) listOf(through) else classesBehind(through, from.place, receiver?.asked ?: Asked()) ?: return Targets(emptyList(), through)
         val named = (receiver as? Receiver.Parameter)?.type ?: through
-        val steps = classes.flatMap { find(it, declared) }
+        val steps = classes.flatMap { find(it, declared) } + if (declared.isInit) classes.mapNotNull { code.handled(it) } else emptyList()
         return Targets(steps.filter { isNamedBy(from, it.place, through) }.flatMap { withArguments(it, from, use) }.map { Link(it, named) })
     }
 
@@ -519,11 +519,11 @@ internal class Walk(
      */
     private suspend fun isNamedBy(from: Step, target: Place, through: Place?): Boolean {
         if (from.member.writtenIn == from.place || !from.place.isClass || from.member.writtenIn.name == from.place.name) return true
-        return target == from.place || target in from.given.values || names(from.place, target) || through != null && code.names(from.place, through.shortName)
+        return target == from.place || target in from.given.values || names(from.place, target) || through != null && code.names(from.place, through)
     }
 
     /** Whether the code of [place] names [target], by itself or by an interface. */
-    private suspend fun names(place: Place, target: Place) = (listOf(target) + code.parents(target)).any { code.names(place, it.shortName) }
+    private suspend fun names(place: Place, target: Place) = (listOf(target) + code.parents(target)).any { code.names(place, it) }
 
     /**
      * One step for each class that an argument can be, if the function takes an interface. A screen can take ten states of

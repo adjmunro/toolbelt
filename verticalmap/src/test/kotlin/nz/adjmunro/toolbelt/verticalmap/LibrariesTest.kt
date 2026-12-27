@@ -275,6 +275,76 @@ class LibrariesTest : VerticalMapTestCase() {
         """,
     )
 
+    private val pages = """
+        // file: app/Pages.kt
+        import androidx.paging.*
+
+        @Entity class Book(val id: Int)
+        interface BookApi { @GET("books") suspend fun page(key: Int): List<Book> }
+        @Dao interface BookDao { @Query("SELECT 1") suspend fun getAll(): List<Book>; @Insert suspend fun insert(books: List<Book>) }
+        class SearchPages(private val api: BookApi, private val words: String) : PagingSource<Int, Book>() {
+            override suspend fun load(key: Int?): List<Book> = api.page(key ?: 0)
+        }
+        class BookMediator(private val api: BookApi, private val dao: BookDao) : RemoteMediator<Int, Book>() {
+            override suspend fun load(key: Int?): Boolean { dao.insert(api.page(key ?: 0)); return true }
+        }
+        class BookRepository(private val api: BookApi, private val dao: BookDao) {
+            fun search(words: String) = Pager { SearchPages(api, words) }.flow
+            fun getBooks(source: PagingSource<Int, Book>) = Pager(BookMediator(api, dao)) { source }.flow
+        }
+        class SearchFragment(private val books: BookRepository) : Fragment() { fun show() { books.search("cats") } }
+        class BooksFragment(private val books: BookRepository) : Fragment() { fun show() { books.getBooks(TODO()) } }
+    """
+
+    fun `test Paging - whoever makes the source of the pages loads them, down`() = check(
+        pages.replace("class BooksFragment(private val books: BookRepository) : Fragment() { fun show()", "class BooksFragment(private val books: BookRepository) : Fragment() { fun <caret>show()"),
+        """
+        start: app.BooksFragment.show
+
+        boxes
+        ui      app.BooksFragment : show
+        middle  app.BookMediator : load
+        middle  app.BookRepository : getBooks
+        end     app.BookApi : page
+        end     app.BookDao : insert
+
+        arrows
+        app.BookMediator -> app.BookApi
+        app.BookMediator -> app.BookDao
+        app.BookRepository -> app.BookMediator
+        app.BooksFragment -> app.BookRepository
+
+        data
+        app.Book
+        """,
+    )
+
+    fun `test Paging - whoever makes the source of the pages loads them, up`() = check(
+        pages.replace("suspend fun page(", "suspend fun <caret>page("),
+        """
+        start: app.BookApi.page
+
+        boxes
+        ui      app.BooksFragment : show
+        ui      app.SearchFragment : show
+        middle  app.BookMediator : load
+        middle  app.BookRepository : getBooks, search
+        middle  app.SearchPages : load
+        end     app.BookApi : page
+
+        arrows
+        app.BookMediator -> app.BookApi
+        app.BookRepository -> app.BookMediator
+        app.BookRepository -> app.SearchPages
+        app.BooksFragment -> app.BookRepository
+        app.SearchFragment -> app.BookRepository
+        app.SearchPages -> app.BookApi
+
+        data
+        app.Book
+        """,
+    )
+
     fun `test navigation that is generated from an annotation`() = check(
         """
         // file: app/Members.kt
