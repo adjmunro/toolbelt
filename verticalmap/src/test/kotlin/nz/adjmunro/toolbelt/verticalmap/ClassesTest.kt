@@ -609,6 +609,90 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    private val sharedBooks = """
+        // file: shared/Shared.kt
+        @Dao interface BookDao { @Query("SELECT 1") fun <caret>getAll(): Flow<Int> }
+        class SharedBooks(private val dao: BookDao, private val scope: CoroutineScope) {
+            private val _state = MutableStateFlow(0)
+            val state: StateFlow<Int> = _state
+            init { scope.launch { dao.getAll().collect { _state.value = it } } }
+        }
+        // file: app/Android.kt
+        import shared.*
+
+        class BooksViewModel(private val shared: SharedBooks) : ViewModel() { val state: StateFlow<Int> = shared.state }
+        class BooksFragment(private val viewModel: BooksViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+    """
+
+    private fun sharedMap(part: String) = """
+        start: shared.BookDao.getAll
+
+        boxes
+        ui      app.BooksFragment : show
+        vm      app.BooksViewModel : state
+        $part  shared.SharedBooks : _state, state
+        end     shared.BookDao : getAll
+
+        arrows
+        app.BooksFragment -> app.BooksViewModel
+        app.BooksViewModel -> shared.SharedBooks
+        shared.SharedBooks -> shared.BookDao
+    """
+
+    fun `test a shared ViewModel is still one if a function makes it, or a composable shows it`() = check(
+        """
+        $sharedBooks
+        fun makeBooks(dao: BookDao, scope: CoroutineScope) = SharedBooks(dao, scope)
+        @Composable fun BooksContent(books: SharedBooks) { val state by books.state.collectAsStateWithLifecycle(); Text(state.toString()) }
+        """,
+        sharedMap("vm    "),
+    )
+
+    fun `test a class that keeps a shared ViewModel cuts off no path to it`() =
+        check("$sharedBooks\n        class Container(dao: BookDao, scope: CoroutineScope) { val books = SharedBooks(dao, scope) }", sharedMap("middle"))
+
+    fun `test a repository with state, used by its interface, is no ViewModel`() = check(
+        """
+        // file: app/Users.kt
+        interface UserApi { @GET("me") suspend fun <caret>me(): Int }
+        interface Refreshable { suspend fun refresh() }
+        class UserRepository(private val api: UserApi) : Refreshable {
+            private val _user = MutableStateFlow(0)
+            val user: StateFlow<Int> = _user.asStateFlow()
+            override suspend fun refresh() { _user.value = api.me() }
+        }
+        class RefreshAll(private val one: Refreshable) { suspend operator fun invoke() = one.refresh() }
+        class UserViewModel(private val users: UserRepository) : ViewModel() { val state = users.user }
+        class UserFragment(private val viewModel: UserViewModel) : Fragment() { fun show() { println(viewModel.state.value) } }
+        class SettingsViewModel(private val refreshAll: RefreshAll) : ViewModel() { suspend fun reload() { refreshAll() } }
+        class SettingsFragment(private val viewModel: SettingsViewModel) : Fragment() { suspend fun show() { viewModel.reload() } }
+        @dagger.Module interface UserModule { @dagger.Binds fun refreshable(users: UserRepository): Refreshable }
+        """,
+        """
+        start: app.UserApi.me
+
+        boxes
+        ui      app.SettingsFragment : show
+        ui      app.UserFragment : show
+        vm      app.SettingsViewModel : reload
+        vm      app.UserViewModel : state
+        middle  app.RefreshAll : invoke
+        middle  app.UserRepository (app.Refreshable) : _user, refresh, user
+        end     app.UserApi : me
+
+        arrows
+        app.RefreshAll -> app.UserRepository
+        app.SettingsFragment -> app.SettingsViewModel
+        app.SettingsViewModel -> app.RefreshAll
+        app.UserFragment -> app.UserViewModel
+        app.UserRepository -> app.UserApi
+        app.UserViewModel -> app.UserRepository
+
+        labels
+        app.UserRepository : app.UserModule.refreshable
+        """,
+    )
+
     fun `test a function that is handed on with by, called on the wrapper itself`() = check(
         """
         // file: app/Maps.kt

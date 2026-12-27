@@ -155,7 +155,7 @@ internal class Walk(
     suspend fun part(place: Place): Part = parts[place] ?: when {
         place.outer != null -> part(place.outer)
         isUi(place) -> Part.UI
-        isViewModel(place) || isShared(place) -> Part.VIEW_MODEL
+        isViewModel(place) || isShared(place) && !isUsedBelow(place) -> Part.VIEW_MODEL
         code.reach(place) != null -> Part.END
         else -> Part.MIDDLE
     }.also { parts[place] = it }
@@ -243,14 +243,24 @@ internal class Walk(
 
     /**
      * A class that a ViewModel hands its work to, as in a multiplatform app. It extends nothing that gives it away, so it is
-     * known by being where all of the state comes from, and by nobody else in the app knowing of it. A repository with state
-     * has others that use it, and rule 3 would cut those off if it were in the part of the ViewModels.
+     * known by being where all of the state comes from. A service that several ViewModels read their state from is not one. A
+     * repository that only one of them knows can't be told from it, so rule 3 cuts off no path to such a class.
      */
     private suspend fun isShared(place: Place): Boolean = shared[place] ?: run {
         if (!place.isClass || place.isAbstract || !code.showsState(place)) return@run false
-        val user = code.within(limit) { code.namedBy(place) }?.singleOrNull()
-        user != null && !user.isAbstract && isViewModel(user) && takesAllStateFrom(user, place)
+        val user = code.within(limit) { code.namedBy(place) }.orEmpty().filter { !it.isAbstract && isViewModel(it) }.singleOrNull()
+        user != null && takesAllStateFrom(user, place)
     }.also { shared[place] = it }
+
+    /** Whether a class that isn't about the UI knows it, by itself or by an interface. Then it is a repository or the like. */
+    private suspend fun isUsedBelow(place: Place): Boolean = code.within(limit) {
+        (listOf(place) + code.parents(place)).any { type ->
+            (code.namedBy(type) - code.heirs(type).toSet()).any { it.isClass && !isUi(it) && !isViewModel(it) }
+        }
+    } == true
+
+    /** Whether rule 7 joins what reads its state to what writes that. */
+    private suspend fun keepsState(place: Place): Boolean = part(place) == Part.VIEW_MODEL || isShared(place)
 
     /** Whether any ViewModel names [place], or an interface that it goes by. */
     suspend fun isAskedByViewModels(place: Place): Boolean = place.isClass && code.within(limit) {
@@ -388,7 +398,7 @@ internal class Walk(
 
     /** Rule 3. A worker often has the function that enqueues it in its companion object, and that is a way down to it too. */
     private suspend fun isBelow(step: Step, from: Step) =
-        rank(step) >= rank(from) || step.place.outer != null && code.started(step.place.outer) != null
+        rank(step) >= rank(from) || isShared(step.place) || step.place.outer != null && code.started(step.place.outer) != null
 
     /** Rule 9: a library that only a base class calls says nothing about this screen. */
     private suspend fun Step.isOwn() = member.writtenIn == place || member.writtenIn.name == place.name || part(place) != Part.UI && part(place) != Part.VIEW_MODEL
@@ -460,7 +470,7 @@ internal class Walk(
         } else if (link != null) {
             if (use.opening != null && step.member.isComposable) code.link(user)?.let { openedBy += it }
             // The block that navigation shows belongs to the screen in it, and not to the function with every screen of the app.
-            for (reader in use.screens.ifEmpty { listOf(from) }) if (rank(reader) <= rank(step)) links += Link(reader, link.through, via = link.via)
+            for (reader in use.screens.ifEmpty { listOf(from) }) if (rank(reader) <= rank(step) || isShared(step.place)) links += Link(reader, link.through, via = link.via)
         } else if (targets.usedThrough != null && (code.member(step.place, use.member) as? Code.Found.Here)?.member == step.member) {
             // Rule 10: nothing shows whether this class is meant.
             if (targets.usedThrough in code.parents(step.place)) notes += MapNote.UsedThrough(targets.usedThrough.name)
@@ -499,20 +509,20 @@ internal class Walk(
     // Rule 7: whatever reads the state of a ViewModel is joined to whatever writes it.
 
     private suspend fun isStateOf(place: Place, use: OwnUse): Boolean =
-        use.receiver is Receiver.Self && part(place) == Part.VIEW_MODEL && code.isState(use.member)
+        use.receiver is Receiver.Self && keepsState(place) && code.isState(use.member)
 
-    private suspend fun isKeptState(step: Step): Boolean = part(step.place) == Part.VIEW_MODEL && code.isState(step.member)
+    private suspend fun isKeptState(step: Step): Boolean = keepsState(step.place) && code.isState(step.member)
 
     /** What [step], a function of a ViewModel, writes. */
     private suspend fun statesWritten(step: Step): List<Link> {
-        if (part(step.place) != Part.VIEW_MODEL) return emptyList()
+        if (!keepsState(step.place)) return emptyList()
         return code.steps(step.place).filter { code.isState(it.member) }.flatMap { state ->
             writers(state).filter { it.step == step }.map { Link(state, via = it.via) }
         }
     }
 
     private suspend fun writesState(place: Place, member: Member): Boolean =
-        part(place) == Part.VIEW_MODEL && code.uses(Step(place, member)).any { it is OwnUse && it.isWrite && isStateOf(place, it) }
+        keepsState(place) && code.uses(Step(place, member)).any { it is OwnUse && it.isWrite && isStateOf(place, it) }
 
     private val writers = ConcurrentHashMap<Step, List<Link>>()
 
