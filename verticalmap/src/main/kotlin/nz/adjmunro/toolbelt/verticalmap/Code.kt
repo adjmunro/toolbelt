@@ -748,7 +748,9 @@ internal class Code(
     suspend fun isDefinition(member: Member): Boolean = remember("isDefinition", member) {
         val file = member.code.virtualFile?.takeIf { fileMentions(it, definitionWords) } ?: return@remember false
         val possible = possibleDefinitions(file)
-        read { possible.any { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
+        val around = read { possible.filter { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
+        // A list has a `single { }` too.
+        around.any { definition(it) != null }
     }
 
     private val definitionWords = libraries.flatMap { it.definitionWords }.distinct()

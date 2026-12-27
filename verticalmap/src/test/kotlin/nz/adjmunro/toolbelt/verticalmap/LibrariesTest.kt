@@ -398,6 +398,33 @@ class LibrariesTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test Koin - a function with a list's single in the file of a module is no definition`() = check(
+        """
+        // file: app/Books.kt
+        import org.koin.dsl.*
+
+        @Dao interface BookDao { @Query("SELECT 1") fun <caret>getAll(): List<String> }
+        class BookRepository(private val dao: BookDao) { fun find(id: String) = dao.getAll().single { it == id } }
+        class BookFragment(private val books: BookRepository) : Fragment() { fun show() { books.find("1") } }
+        val booksModule = module { single { BookRepository(get()) } }
+        """,
+        """
+        start: app.BookDao.getAll
+
+        boxes
+        ui      app.BookFragment : show
+        middle  app.BookRepository : find
+        end     app.BookDao : getAll
+
+        arrows
+        app.BookFragment -> app.BookRepository
+        app.BookRepository -> app.BookDao
+
+        labels
+        app.BookRepository : app.booksModule
+        """,
+    )
+
     fun `test navigation that is generated from an annotation`() = check(
         """
         // file: app/Members.kt
