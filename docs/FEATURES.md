@@ -57,7 +57,7 @@ Discussed separately on 2026-11-19. The open questions were settled in the desig
 |---|---|---|
 | 4.1 | ⌘-click a library to open Maven Central or MvnRepository | Done |
 | 4.2 | Release notes and one-click version change from the `[versions]` gutter | Done |
-| 4.3 | Sort the groups. If this is ever built, it should understand sections and sort inside them | Later |
+| 4.3 | Sort the entries inside each section, with their comments | Done |
 | 4.4 | Show the resolved version when it differs, with "Why This Version?" | Done |
 | 4.5 | Copy the dependency declaration, somewhere easy to notice | Done |
 
@@ -66,10 +66,10 @@ Discussed separately on 2026-11-19. The open questions were settled in the desig
 | | Feature | |
 |---|---|---|
 | | In build scripts, show the coordinates and version that `libs.x` stands for | Done |
-| 5.1 | Jump between the TOML and the build scripts. The IDE seems to do this already, which is still to be confirmed | Later |
-| 5.2 | Unused entries. The IDE already flags those with no references. More useful would be the Dependency Analysis Gradle Plugin's findings for each module, unused and misdeclared, shown in the IDE | Later |
+| 5.1 | Jump between the TOML and the build scripts. The IDE does most of it. Toolbelt adds the uses in Kotlin scripts that it misses | Done |
+| 5.2 | The Dependency Analysis Gradle Plugin's findings for each module, unused, missing and misdeclared, shown in the build scripts with fixes. The IDE already flags entries that nothing uses | Done |
 | 5.3 | Autocomplete in the TOML | Done |
-| 5.4 | Other catalogue names and locations. Any `*.versions.toml` works, and the hints in build scripts follow the synced project's names. "Copy Dependency Declaration" still takes the name from the file | Later |
+| 5.4 | Other catalogue names and locations. Any `*.versions.toml` works, and the hints in build scripts and "Copy Dependency Declaration" use the synced project's names | Done |
 
 ## 6. Gradle project paths
 

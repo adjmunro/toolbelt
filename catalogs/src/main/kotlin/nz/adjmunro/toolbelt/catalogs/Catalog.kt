@@ -142,6 +142,12 @@ internal class Catalog private constructor(file: TomlFile) {
     /** [accessor] is the part after the catalogue's name. */
     fun find(accessor: String): Entry? = byAccessor[Accessors.accessor(accessor)]
 
+    /** The entry behind the [names] after the catalogue's own in a script. */
+    fun find(names: List<String>): Entry? =
+        find(names.joinToString("."))
+            // libs.foo.orNull, where foo is the entry.
+            ?: names.takeIf { it.size > 1 && it.last() in PROVIDER_PROPERTIES }?.let { find(it.dropLast(1).joinToString(".")) }
+
     /** The entry that this key names. */
     fun entryOf(key: TomlKeySegment): Entry? = byKey[key]
 
@@ -198,6 +204,7 @@ internal class Catalog private constructor(file: TomlFile) {
 
     companion object {
         const val FILE_SUFFIX = ".versions.toml"
+        private val PROVIDER_PROPERTIES = setOf("orNull", "isPresent", "present")
 
         fun of(file: TomlFile): Catalog = CachedValuesManager.getCachedValue(file) {
             CachedValueProvider.Result.create(Catalog(file), file)

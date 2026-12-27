@@ -1,8 +1,6 @@
 package nz.adjmunro.toolbelt.catalogs
 
 import com.intellij.openapi.actionSystem.ActionManager
-import com.intellij.openapi.actionSystem.AnAction
-import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.command.WriteCommandAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.externalSystem.model.execution.ExternalSystemTaskExecutionSettings
@@ -144,19 +142,12 @@ class ResolvedVersionsTest : CatalogTestCase() {
         openCatalog(catalog)
         fun offered(at: String): Boolean {
             myFixture.editor.caretModel.moveToOffset(myFixture.editor.document.text.indexOf(at))
-            return myFixture.testAction(ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.catalogs.why").let(::Probe)).isEnabledAndVisible
+            return isOffered("nz.adjmunro.toolbelt.catalogs.why")
         }
         assertTrue(offered("same"))
         assertFalse(offered("v = "))
         settings.change { it.copy(resolvedVersions = false) }
         assertFalse(offered("same"))
-    }
-
-    /** Asks the action whether it applies without running it. */
-    private class Probe(private val action: AnAction) : AnAction() {
-        override fun getActionUpdateThread() = action.actionUpdateThread
-        override fun update(e: AnActionEvent) = action.update(e)
-        override fun actionPerformed(e: AnActionEvent) = Unit
     }
 
     fun `test picks the configuration a person most likely means`() {

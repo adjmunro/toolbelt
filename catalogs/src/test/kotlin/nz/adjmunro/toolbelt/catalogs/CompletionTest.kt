@@ -49,7 +49,10 @@ class CompletionTest : NetworkTestCase() {
     }
 
     fun `test the shorthand completes to the newest stable version`() {
-        assertEquals(listOf("com.squareup.okio:okio:3.10.0"), complete("[libraries]\nz = \"okio<caret>\""))
+        // The IDE adds Google's own with that name, as soon as it has loaded its list of them.
+        val (googles, others) = complete("[libraries]\nz = \"okio<caret>\"").partition { it.startsWith("androidx.") }
+        assertEquals("besides $googles", listOf("com.squareup.okio:okio:3.10.0"), others)
+        myFixture.lookup.currentItem = myFixture.lookupElements!!.single { it.lookupString == others.single() }
         myFixture.finishLookup('\n')
         myFixture.checkResult(head + "[libraries]\nz = \"com.squareup.okio:okio:3.10.0\"")
     }

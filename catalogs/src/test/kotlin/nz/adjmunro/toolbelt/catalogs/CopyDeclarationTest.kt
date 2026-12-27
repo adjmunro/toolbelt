@@ -55,6 +55,39 @@ class CopyDeclarationTest : CatalogTestCase() {
         }
     }
 
+    fun `test uses the name that the synced project gives the catalogue`() {
+        openCatalog(catalog)
+        val file = myFixture.file.virtualFile
+        val root = file.parent.parent
+        fun copied(): String? {
+            myFixture.performEditorAction("nz.adjmunro.toolbelt.catalogs.copyDeclaration")
+            return clipboard()
+        }
+        caretAt("my-lib_one =")
+        FakeSync.catalogs(project, mapOf(root to mapOf("other" to myFixture.addFileToProject("gradle/other.versions.toml", "").virtualFile)))
+        assertEquals("the sync doesn't know the file", "implementation(libs.my.lib.one)", copied())
+        FakeSync.catalogs(project, mapOf(root to mapOf("deps" to file)))
+        assertEquals("implementation(deps.my.lib.one)", copied())
+        assertNotNull(myFixture.findSingleIntention("Copy implementation(deps.my.lib.one)"))
+        caretAt("the-plugin")
+        assertEquals("alias(deps.plugins.the.plugin)", copied())
+        FakeSync.catalogs(project, mapOf(root to mapOf("deps" to file, "libs" to file)))
+        assertEquals("both names work, so the usual one", "alias(libs.plugins.the.plugin)", copied())
+    }
+
+    fun `test the build that a catalogue belongs to names it, not another one that uses it too`() {
+        myFixture.addFileToProject("settings.gradle.kts", "")
+        openCatalog(catalog)
+        val file = myFixture.file.virtualFile
+        val root = file.parent.parent
+        val other = myFixture.addFileToProject("build-logic/settings.gradle.kts", "").virtualFile.parent
+        caretAt("two =")
+        FakeSync.catalogs(project, mapOf(other to mapOf("shared" to file), root to mapOf("deps" to file)))
+        assertNotNull(myFixture.findSingleIntention("Copy implementation(deps.two)"))
+        FakeSync.catalogs(project, mapOf(other to mapOf("shared" to file), root to emptyMap()))
+        assertNotNull(myFixture.findSingleIntention("Copy implementation(shared.two)"))
+    }
+
     private fun offered() = myFixture.availableIntentions.count { it.familyName.startsWith("Copy dependency") }
 
     fun `test offered on nothing else, and not when off`() {

@@ -39,11 +39,13 @@ internal class LocalArtifacts(private val scope: CoroutineScope) {
                     found[Coordinate(group.name, artefact.name)] = children(artefact).mapTo(HashSet()) { it.name }
                 }
             }
+            ensureActive()
             versions = found
         }.also(job::set)
     }
 
     fun forget() {
+        job.getAndSet(null)?.cancel()
         versions = emptyMap()
         readAt = 0
     }

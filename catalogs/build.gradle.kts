@@ -3,6 +3,8 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":gradlemodel"))
+    testImplementation(testFixtures(project(":gradlemodel")))
     intellijPlatform {
         bundledPlugins(
             "org.toml.lang",
@@ -12,4 +14,8 @@ dependencies {
             "org.intellij.groovy",
         )
     }
+}
+
+tasks.named<WriteTestPluginXml>("writeTestPluginXml") {
+    includes.add("gradlemodel")
 }
