@@ -41,6 +41,10 @@ internal interface LibraryRule {
     context(_: KaSession)
     fun definition(element: KtElement): Definition? = null
 
+    /** Whether [element], one of [definitionsIn], is a definition at all, even if [definition] can't tell what it provides. */
+    context(_: KaSession)
+    fun isDefinition(element: KtElement): Boolean = true
+
     /** The function of [superType], if that is a class whose subclasses the library starts by themselves. */
     fun started(superType: String): String? = null
 
