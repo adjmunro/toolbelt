@@ -79,8 +79,10 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-27 | agent: review 10 | The catalogue additions, with test-quality. Probes on `review-catalogs-later`. 4 must-fix, all in the fixes for scripts. A second look found 5 more points | done |
 | 2026-12-27 | agent: hand lists | Six more, which the search's builder doesn't see, in `vertical/holdout`. They decide whether the map gets built. Draw and compare with `vertical/unseen.sh <name>` | done |
 | 2026-12-27 | main | Usage limit at about 12:40, reset at 15:10. All three agents resumed | done |
-| 2026-12-27 | agent: review 11 | The vertical map's search, with test-quality. Findings in `vertical/review-search.md`, probes on `review-vertical-search`. 3 must-fix, all wrong maps in ordinary code. 10 of 24 planted faults got past the tests. Being fixed | done |
-| 2026-12-27 | agent: vertical map | The picture, getting around, and closing boxes, on top of the search's branch. Shares a new module `canvas` with the module map. Branch `worktree-agent-a59c4b1b01b868d34` | in progress |
+| 2026-12-27 | agent: review 11 | The vertical map's search, with test-quality. Findings in `vertical/review-search.md`, probes on `review-vertical-search`. 3 must-fix, all wrong maps in ordinary code. 10 of 24 planted faults got past the tests. All worked on, second look on `review-vertical-search-2` | in progress |
+| 2026-12-27 | agent: vertical map | The picture, getting around, and closing boxes, on top of the search's branch. Shares a new module `canvas` with the module map. Branch `worktree-agent-a59c4b1b01b868d34`, search joined up to `38db431`. 60, 225 and 2 tests | built, not merged |
+| 2026-12-27 | agent: review 12 | The vertical map's drawing and `canvas`, with test-quality. Findings in `vertical/review-drawing.md`, probes on `review-vertical-drawing` | in progress |
+| 2026-12-27 | main | Usage limit at about 16:40, reset at 20:10. The hidden maps on the joined version: 2 missing and 7 wrong of 54. The six wrong ones that are crash reports and statistics show because the test copy of AnkiDroid lacks ACRA | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
