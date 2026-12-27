@@ -65,6 +65,11 @@ class ScriptUsagesTest : CatalogTestCase() {
         assertEquals(listOf("  api(libs.[okio].get())", "val later = provider { libs.[okio] }", "val okio = libs.[okio]"), usages("okio"))
     }
 
+    fun `test finds a version that is a whole argument`() {
+        script("println(libs.versions.okio)")
+        assertEquals(listOf("println(libs.versions.[okio])"), usages("versions.okio"))
+    }
+
     fun `test tells entries with the same name apart, and catalogues`() {
         myFixture.addFileToProject("gradle/other.versions.toml", "[versions]\nokio = \"1\"")
         script("val a = other.versions.okio.get()\nval b = libs.plugins.okio.get()\nval c = okio.versions.okio")
@@ -92,5 +97,12 @@ class ScriptUsagesTest : CatalogTestCase() {
         myFixture.renameElement(key("versions.okio"), "okio-all")
         assertTrue(script.text.endsWith("val okio = libs.versions.okio.all"))
         assertTrue(catalog.text, catalog.text.contains("version.ref = \"okio-all\""))
+    }
+    fun `test a new name that Kotlin keeps for itself gets backticks`() {
+        val script = script("val a = libs.versions.okio.get()\nval b = libs.versions.min.sdk.level")
+        myFixture.renameElement(key("versions.okio"), "play-object")
+        assertEquals("val a = libs.versions.play.`object`.get()\nval b = libs.versions.min.sdk.level", script.text)
+        myFixture.renameElement(key("versions.play.object"), "in-2x")
+        assertEquals("val a = libs.versions.`in`.`2x`.get()\nval b = libs.versions.min.sdk.level", script.text)
     }
 }

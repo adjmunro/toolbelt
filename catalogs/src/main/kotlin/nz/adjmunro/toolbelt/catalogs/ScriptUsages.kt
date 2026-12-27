@@ -73,6 +73,6 @@ private class AccessorReference(name: KtNameReferenceExpression, private val key
         val accessor = element.parent as KtDotQualifiedExpression
         val kept = plainNames(accessor)!!.dropLast(namesInAlias)
         val names = kept + Accessors.accessor(newElementName).split('.')
-        return accessor.replace(KtPsiFactory(element.project).createExpression(names.joinToString(".")))
+        return accessor.replace(KtPsiFactory(element.project).createExpression(Accessors.inKotlin(names)))
     }
 }

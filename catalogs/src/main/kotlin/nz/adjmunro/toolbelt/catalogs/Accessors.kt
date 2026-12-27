@@ -1,5 +1,7 @@
 package nz.adjmunro.toolbelt.catalogs
 
+import org.jetbrains.kotlin.psi.psiUtil.quoteIfNeeded
+
 /**
  * Gradle's rules for turning an alias into an accessor. `-`, `_` and `.` all separate segments. The
  * generated class has a getter per segment, so only the first letter's case is lost: the alias `foo-Bar`
@@ -14,6 +16,9 @@ internal object Accessors {
     /** The accessor a build script would use, without the catalogue's name: `foo.bar`. */
     fun accessor(alias: String): String =
         alias.split(SEPARATOR).joinToString(".") { propertyName(it) }
+
+    /** `libs.play.core`, with a segment in backticks if it is a word that Kotlin keeps for itself, such as `object`. */
+    fun inKotlin(names: List<String>): String = names.joinToString(".") { it.quoteIfNeeded() }
 
     /**
      * What Kotlin calls the property behind `get` plus the capitalised segment. Groovy keeps `getURL` as
