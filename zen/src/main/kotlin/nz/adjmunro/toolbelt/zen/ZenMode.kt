@@ -143,7 +143,8 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     /** The file goes only when the settings it could repair are safely on disk themselves. */
     private suspend fun forget() {
         saveSettings(ApplicationManager.getApplication())
-        withContext(Dispatchers.IO) { ZenFile.delete() }
+        // Under the lock for writing, or a change that is still being written down would put the record back.
+        withContext(Dispatchers.IO) { synchronized(ZenFile) { ZenFile.delete() } }
     }
 
     private fun turnOn(before: Bars) {

@@ -364,6 +364,18 @@ class ZenModeTest : ZenTestCase() {
         settle()
     }
 
+    fun `test a change still being written down as zen mode ends leaves no record`() {
+        enter()
+        synchronized(ZenFile) {
+            // As when writing down a change is slow: it has the lock, and has seen zen mode on.
+            zen.set(false)
+            giveItTime()
+            ZenFile.write(bars)
+        }
+
+        waitFor("the record to go") { !Files.exists(ZenFile.path) }
+    }
+
     fun `test zen mode can start after a failure to write the record`() {
         val inTheWay = ZenFile.path.resolve("in the way")
         Files.createDirectories(inTheWay)
