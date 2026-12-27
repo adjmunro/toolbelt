@@ -17,6 +17,8 @@ import com.intellij.psi.impl.cache.CacheManager
 import com.intellij.psi.search.GlobalSearchScope
 import com.intellij.psi.search.UsageSearchContext
 import com.intellij.util.text.StringSearcher
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -93,8 +95,7 @@ import org.jetbrains.kotlin.psi.psiUtil.getParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.isAncestor
 import org.jetbrains.kotlin.psi.psiUtil.parents
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ConcurrentLinkedQueue
+import org.jetbrains.kotlin.types.Variance
 
 /**
  * Answers what the walk asks about the code, and remembers it for as long as one map takes. It knows no rules, only what
@@ -199,19 +200,32 @@ internal class Code(
     }
 
     /** What [place] fills in for the type parameters of the classes above it. */
-    private suspend fun typeArguments(place: Place): Map<Pair<Place, String>, Place> = remember("typeArguments", place) {
+    private suspend fun typeArguments(place: Place): Map<Pair<Place, String>, TypeArgument> = remember("typeArguments", place) {
         ask(place.code, emptyMap()) { declaration ->
             val type = (declaration as? KtClassOrObject)?.namedSymbol()?.defaultType ?: return@ask emptyMap()
-            val found = HashMap<Pair<Place, String>, Place>()
+            val found = HashMap<Pair<Place, String>, TypeArgument>()
             for (parent in type.allSupertypes.filterIsInstance<KaClassType>()) {
                 val symbol = parent.symbol as? KaNamedClassSymbol ?: continue
                 val source = symbol.source?.toPlace() ?: continue
                 symbol.typeParameters.zip(parent.typeArguments).forEach { (parameter, argument) ->
-                    argument.type?.sourceClass()?.let { found[source to parameter.name.asString()] = it.toPlace() }
+                    argument.type?.let { found[source to parameter.name.asString()] = TypeArgument(it.sourceClass()?.toPlace(), it.fullName()) }
                 }
             }
             found
         }
+    }
+
+    /** What [place] has between the angle brackets of [type], a class above it. Null for what it leaves open. */
+    suspend fun argumentsOf(place: Place, type: Place): List<String?> = remember("argumentsOf", place) {
+        ask(place.code, emptyMap()) { declaration ->
+            val own = (declaration as? KtClassOrObject)?.namedSymbol()?.defaultType ?: return@ask emptyMap()
+            own.allSupertypes.mapNotNull { parent -> parent.sourceClass()?.let { it.toPlace() to parent.argumentNames() } }.toMap()
+        }
+    }[type].orEmpty()
+
+    /** Whether it has an `out` or an `in`, so that a `Source<Book>` can be a `Source<Any>` as well. */
+    suspend fun isVariant(place: Place): Boolean = remember("isVariant", place) {
+        read { (place.code.element as? KtClass)?.typeParameters.orEmpty().any { it.variance != Variance.INVARIANT } }
     }
 
     /** Every class below it, also through others. */
@@ -309,7 +323,7 @@ internal class Code(
         class Here(val member: Member) : Found
 
         /** It is handed on to the object after `by`, which is of this type. */
-        class Delegated(val to: Place) : Found
+        class Delegated(val to: Place, val asked: Asked) : Found
 
         data object Nowhere : Found
     }
@@ -328,18 +342,20 @@ internal class Code(
                 // What is private to a class above it can only be meant itself.
                 if (declared.code.element?.hasModifier(KtTokens.PRIVATE_KEYWORD) == true) return@ask Found.Here(declared)
                 val match = symbol.memberScope.callables(Name.identifier(declared.name!!)).firstOrNull { it.declares(declared) } ?: return@ask Found.Nowhere
-                if (match.origin == KaSymbolOrigin.DELEGATED) return@ask declaration.delegate(match)?.let { Found.Delegated(it.toPlace()) } ?: Found.Nowhere
+                if (match.origin == KaSymbolOrigin.DELEGATED) return@ask declaration.delegate(match) ?: Found.Nowhere
                 match.source?.toMember()?.let(Found::Here) ?: Found.Nowhere
             }
         }
     }
 
     context(_: KaSession)
-    private fun KtClassOrObject.delegate(function: KaCallableSymbol): KtClassOrObject? {
+    private fun KtClassOrObject.delegate(function: KaCallableSymbol): Found.Delegated? {
         val owner = function.source?.ownerClass()?.classSymbol ?: return null
-        return superTypeListEntries.filterIsInstance<KtDelegatedSuperTypeEntry>()
+        val to = superTypeListEntries.filterIsInstance<KtDelegatedSuperTypeEntry>()
             .firstOrNull { entry -> entry.typeReference?.type?.sourceClass()?.classSymbol?.let { it == owner || it.isSubClassOf(owner) } == true }
-            ?.delegateExpression?.expressionType?.sourceClass()
+            ?.delegateExpression ?: return null
+        val type = to.expressionType ?: return null
+        return type.sourceClass()?.let { Found.Delegated(it.toPlace(), BodyReader(this, libraries, ::isOurs).asked(type, to)) }
     }
 
     private fun KtDeclaration.hasSameParametersAs(other: KtDeclaration?): Boolean {

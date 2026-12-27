@@ -12,7 +12,9 @@ import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
 import org.jetbrains.kotlin.analysis.api.types.KaIntersectionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
+import org.jetbrains.kotlin.analysis.api.types.KaTypeArgumentWithVariance
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
+import org.jetbrains.kotlin.analysis.api.types.KaTypeProjection
 import org.jetbrains.kotlin.analysis.api.types.fullyExpandedType
 import org.jetbrains.kotlin.analysis.api.types.lowerBoundIfFlexible
 import org.jetbrains.kotlin.kdoc.psi.api.KDoc
@@ -39,6 +41,7 @@ import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import org.jetbrains.kotlin.psi.psiUtil.parentsWithSelf
+import org.jetbrains.kotlin.types.Variance
 
 // Turns the syntax tree into facts. All of it needs a read action.
 
@@ -182,6 +185,22 @@ internal fun KaType.sourceClass(): KtClassOrObject? = when (val type = lowerBoun
     is KaDefinitelyNotNullType -> type.original.sourceClass()
     is KaIntersectionType -> type.conjuncts.firstNotNullOfOrNull { it.sourceClass() }
     else -> null
+}
+
+/** What it has between its angle brackets. Null for whatever a type parameter or a `*` leaves open. */
+context(_: KaSession)
+internal fun KaType.argumentNames(): List<String?> =
+    (lowerBoundIfFlexible().fullyExpandedType as? KaClassType)?.typeArguments.orEmpty().map { it.fullName() }
+
+context(_: KaSession)
+private fun KaTypeProjection.fullName(): String? = (this as? KaTypeArgumentWithVariance)?.takeIf { it.variance == Variance.INVARIANT }?.type?.fullName()
+
+/** With its type arguments. Null if any of them is open. */
+context(_: KaSession)
+internal fun KaType.fullName(): String? {
+    val type = lowerBoundIfFlexible().fullyExpandedType as? KaClassType ?: return null
+    val arguments = type.typeArguments.map { it.fullName() ?: return null }
+    return type.classId.asSingleFqName().asString() + if (arguments.isEmpty()) "" else arguments.joinToString(prefix = "<", postfix = ">")
 }
 
 /** Its qualified name, for a library's class too. */

@@ -496,9 +496,8 @@ internal class Walk(
             is Receiver.Parameter -> from.given[receiver.index] ?: receiver.type
             is Receiver.Of -> receiver.type
         }
-        val annotations = (receiver as? Receiver.Of)?.annotations.orEmpty()
         val isSelf = receiver == Receiver.Self && through == from.place && !(through.isAbstract && declared.isAbstract)
-        val classes = if (isSelf) listOf(through) else classesBehind(through, from.place, annotations) ?: return Targets(emptyList(), through)
+        val classes = if (isSelf) listOf(through) else classesBehind(through, from.place, receiver?.asked ?: Asked()) ?: return Targets(emptyList(), through)
         val named = (receiver as? Receiver.Parameter)?.type ?: through
         val steps = classes.flatMap { find(it, declared) }
         return Targets(steps.filter { isNamedBy(from, it.place, through) }.flatMap { withArguments(it, from, use) }.map { Link(it, named) })
@@ -510,7 +509,7 @@ internal class Walk(
         is Code.Found.Here -> if (!found.member.isAbstract) listOf(Step(place, found.member))
         else code.steps(place).filter { it.member.name == declared.name && !it.member.isAbstract }.ifEmpty { listOf(Step(place, found.member)) }
         // Two wrappers can each get the other, as far as anyone can tell.
-        is Code.Found.Delegated -> classesBehind(found.to, place, emptySet()).orEmpty().filter { it != place && it !in seen }.flatMap { find(it, declared, seen + place) }
+        is Code.Found.Delegated -> classesBehind(found.to, place, found.asked).orEmpty().filter { it != place && it !in seen }.flatMap { find(it, declared, seen + place) }
         Code.Found.Nowhere -> emptyList()
     }
 
@@ -534,7 +533,7 @@ internal class Walk(
                 Receiver.Self -> listOf(from.place)
                 Receiver.Super -> continue
                 is Receiver.Parameter -> from.given[argument.index]?.let(::listOf) ?: continue
-                is Receiver.Of -> classesBehind(argument.type, from.place, argument.annotations) ?: continue
+                is Receiver.Of -> classesBehind(argument.type, from.place, argument.asked) ?: continue
             }
             steps = steps.flatMap { each -> classes.map { each.copy(given = each.given + (index to it)) } }
         }
@@ -542,32 +541,53 @@ internal class Walk(
     }
 
     /**
-     * Rule 10: the classes that an object of [type] can be, for whoever is in [from]. Null if there are too many to follow
-     * all of them.
+     * Rule 10: the classes that an object of [type] can be, for whoever is in [from] and has [asked] for it. Without that, it
+     * can be any of them. Null if there are too many to follow all of them.
      */
-    private suspend fun classesBehind(type: Place, from: Place, annotations: Set<String>, seen: Set<Place> = emptySet()): List<Place>? {
+    private suspend fun classesBehind(type: Place, from: Place, asked: Asked?, seen: Set<Place> = emptySet()): List<Place>? {
         if (!type.isAbstract) return listOf(type)
         val definitions = code.definitions(type).filterNot { it.passesOn }
         // A library makes the object, as Room and Retrofit do.
         val isMadeByLibrary = code.reach(type) != null && definitions.all { it.makes.isEmpty() } && (definitions.isNotEmpty() || code.heirs(type).isEmpty())
         if (isMadeByLibrary) return listOf(type)
-        val qualified = definitions.filter { definition -> definition.annotations.any { it in annotations } }.ifEmpty { definitions }
-        val provided = qualified.flatMap { it.makes }.distinct()
-        val inner = qualified.flatMap { it.wraps }.distinct()
-        val all = (provided + inner).ifEmpty { code.heirs(type).filterNot { it.isAbstract } }.flatMap { if (it.isAbstract && it != type && it !in seen) classesBehind(it, from, annotations, seen + type).orEmpty() else listOf(it) }.distinct()
+        val meant = if (asked == null) definitions else meant(definitions, type, from, asked)
+        val provided = meant.flatMap { it.makes }.distinct()
+        val inner = meant.flatMap { it.wraps }.distinct()
+        val all = (provided + inner).ifEmpty { heirs(type, asked) }.flatMap { if (it.isAbstract && it != type && it !in seen) classesBehind(it, from, Asked(), seen + type).orEmpty() else listOf(it) }.distinct()
         if (all.isEmpty()) return listOf(type)
         val classes = when {
             from in all -> {
                 // Only the wrapper gets to the inner one, which is what its own definition puts into it.
                 val next = definitions.filter { from in it.makes || from in it.wraps }
                     .flatMap { definition -> definition.wraps.dropWhile { from in definition.wraps && it != from }.minus(from).take(1) }
-                next.ifEmpty { all - from }.ifEmpty { code.heirs(type).filter { !it.isAbstract && it != from } }
+                next.ifEmpty { all - from }.ifEmpty { heirs(type, asked) - from }
             }
             // Without a definition, nobody knows whether the wrapper is in use.
             provided.isEmpty() -> all
             else -> all.filter { it !in inner }.let { outer -> outer.filter { code.wraps(it, type) }.ifEmpty { outer } }
         }
         return classes.takeIf { it.size <= FOLLOWED }
+    }
+
+    /** The definitions that DI goes by for whoever has [asked] like that. All that it could be, if none is quite the same. */
+    private suspend fun meant(definitions: List<Definition>, type: Place, from: Place, asked: Asked): List<Definition> {
+        val fitting = definitions.thatFit(type, asked) { it.arguments[type].orEmpty() }
+        val asMany = fitting.filter { it.isOneOfMany == asked.isOneOfMany }.ifEmpty { fitting }
+        if (asMany.all { it.qualifiers.isEmpty() }) return asMany
+        // With Koin, the class itself has nothing to say about that, but only the definition that makes it.
+        val byDi = if (asked.name == null) emptyList() else code.definitions(from).mapNotNull { it.asks[from to asked.name] }
+        val qualifiers = if (asked.qualifiers.isNotEmpty() || byDi.isEmpty()) setOf(asked.qualifiers) else byDi.toSet()
+        return asMany.filter { it.qualifiers in qualifiers }.ifEmpty { asMany }
+    }
+
+    /** The implementations of [type]. For a `Repository<Book>`, not that of a `Repository<Author>`. */
+    private suspend fun heirs(type: Place, asked: Asked?): List<Place> =
+        code.heirs(type).filterNot { it.isAbstract }.let { heirs -> if (asked == null) heirs else heirs.thatFit(type, asked) { code.argumentsOf(it, type) } }
+
+    private suspend fun <T> List<T>.thatFit(type: Place, asked: Asked, arguments: suspend (T) -> List<String?>): List<T> {
+        if (asked.arguments.all { it == null }) return this
+        val fitting = filter { each -> asked.arguments.zip(arguments(each)).all { (wanted, given) -> wanted == null || given == null || wanted == given } }
+        return if (fitting.isEmpty() && code.isVariant(type)) this else fitting
     }
 
     // Rule 8
@@ -659,17 +679,17 @@ internal class Walk(
     /** What an interface stands for: the class that callers get, and what that one wraps. */
     suspend fun startsFor(type: Place): List<Place> {
         val found = LinkedHashSet<Place>()
-        val open = ArrayDeque(classesBehind(type, type, emptySet()) ?: listOf(type))
+        val open = ArrayDeque(classesBehind(type, type, asked = null) ?: listOf(type))
         while (open.isNotEmpty()) {
             val next = open.removeFirst()
-            if (found.add(next) && next != type && code.wraps(next, type)) open += classesBehind(type, next, emptySet()).orEmpty()
+            if (found.add(next) && next != type && code.wraps(next, type)) open += classesBehind(type, next, asked = null).orEmpty()
         }
         return found.toList()
     }
 
     /** What callers of [declared], a function without a body, get to. */
     suspend fun startsFor(declared: Member): List<Step> =
-        classesBehind(declared.writtenIn, declared.writtenIn, emptySet()).orEmpty().flatMap { find(it, declared) }.distinct().ifEmpty { listOf(Step(declared.writtenIn, declared)) }
+        classesBehind(declared.writtenIn, declared.writtenIn, asked = null).orEmpty().flatMap { find(it, declared) }.distinct().ifEmpty { listOf(Step(declared.writtenIn, declared)) }
 
     companion object {
         /** Rule 10: with more implementations than this, the code has to show which one is meant. */

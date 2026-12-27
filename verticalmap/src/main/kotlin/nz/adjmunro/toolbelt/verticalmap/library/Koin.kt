@@ -2,12 +2,16 @@ package nz.adjmunro.toolbelt.verticalmap.library
 
 import nz.adjmunro.toolbelt.verticalmap.CodeLink
 import nz.adjmunro.toolbelt.verticalmap.Definition
+import nz.adjmunro.toolbelt.verticalmap.argumentNames
+import nz.adjmunro.toolbelt.verticalmap.className
 import nz.adjmunro.toolbelt.verticalmap.codeAround
+import nz.adjmunro.toolbelt.verticalmap.fullName
 import nz.adjmunro.toolbelt.verticalmap.pointer
 import nz.adjmunro.toolbelt.verticalmap.sourceClass
 import nz.adjmunro.toolbelt.verticalmap.toPlace
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.components.resolveToCall
+import org.jetbrains.kotlin.analysis.api.expressions.expressionType
 import org.jetbrains.kotlin.analysis.api.resolution.successfulFunctionCallOrNull
 import org.jetbrains.kotlin.analysis.api.resolution.symbol
 import org.jetbrains.kotlin.analysis.api.symbols.symbol
@@ -23,6 +27,7 @@ import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
@@ -48,7 +53,8 @@ internal object Koin : LibraryRule {
         val around = codeAround(call) as? KtNamedDeclaration ?: return null
         val name = around.fqName?.asString() ?: return null
         val bound = call.boundTypes() + binding.boundTypes()
-        val explicit = call.typeArguments.firstOrNull()?.typeReference?.type?.sourceClass()?.takeIf { call.name() in BLOCKS }
+        val explicitType = call.typeArguments.firstOrNull()?.typeReference?.type?.takeIf { call.name() in BLOCKS }
+        val explicit = explicitType?.sourceClass()
         val made = if (call.name() in BLOCKS) {
             made(listOfNotNull(call.lambdaArguments.firstOrNull()?.getLambdaExpression()?.bodyExpression?.statements?.lastOrNull()), explicit ?: bound.firstOrNull())
         } else {
@@ -62,7 +68,10 @@ internal object Koin : LibraryRule {
             makes = made.makes.map { it.toPlace() },
             wraps = made.wraps.map { it.toPlace() },
             label = CodeLink(name, around.pointer()),
-            annotations = emptySet(),
+            qualifiers = setOfNotNull(call.koinQualifier()),
+            arguments = provides.associate { it.toPlace() to if (it == explicit) explicitType.argumentNames() else emptyList() },
+            isOneOfMany = false,
+            asks = made.asks(),
             isMaker = made.isMaker,
             passesOn = made.passesOn,
         )
@@ -116,4 +125,22 @@ internal object Koin : LibraryRule {
     }
 
     private val BINDS = setOf("bind", "binds")
+}
+
+/** `named("local")` in the brackets of `single` or `get`, or in the block of `singleOf`. */
+context(_: KaSession)
+internal fun KtCallExpression.koinQualifier(): String? {
+    val inBrackets = valueArguments.mapNotNull { it.getArgumentExpression() }.filter { it !is KtLambdaExpression }
+    val inBlock = if (calleeExpression?.text?.endsWith("Of") == true) lambdaArguments.flatMap { it.getLambdaExpression()?.bodyExpression?.statements.orEmpty() } else emptyList()
+    return (inBrackets + inBlock).firstNotNullOfOrNull { it.asKoinQualifier() }
+}
+
+context(_: KaSession)
+private fun KtExpression.asKoinQualifier(): String? {
+    val call = this as? KtCallExpression
+    if (call == null) return constant().takeIf { expressionType?.className()?.startsWith("org.koin.core.qualifier.") == true }
+    val function = call.resolveToCall()?.successfulFunctionCallOrNull()?.symbol?.callableId ?: return null
+    if (function.callableName.asString() !in setOf("named", "qualifier", "_q") || !function.packageName.asString().startsWith("org.koin.core.")) return null
+    val types = call.typeArguments.map { it.typeReference?.type?.fullName().orEmpty() }
+    return "named(${(types + call.valueArguments.mapNotNull { it.getArgumentExpression()?.constant() }).joinToString()})"
 }
