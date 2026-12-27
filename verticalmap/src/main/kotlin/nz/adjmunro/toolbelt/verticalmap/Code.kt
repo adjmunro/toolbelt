@@ -214,7 +214,7 @@ internal class Code(
         val open = ArrayDeque(listOf(place))
         while (open.isNotEmpty()) {
             val parent = open.removeFirst()
-            val children = read { KotlinSuperClassIndex.Helper[parent.shortName, project, searchScope].filter(::isOurs).map { it.pointer() } }
+            val children = read { KotlinSuperClassIndex.Helper[parent.shortName, project, searchScope].filter { it !is KtEnumEntry && isOurs(it) }.map { it.pointer() } }
             for (child in children) {
                 val heir = ask(child, null) { declaration ->
                     declaration.takeIf { it.superTypeListEntries.any { entry -> entry.typeReference?.type?.sourceClass()?.toPlace() == parent } }?.toPlace()

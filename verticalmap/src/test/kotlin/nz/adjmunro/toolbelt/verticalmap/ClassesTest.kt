@@ -500,6 +500,32 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test the entries of an enum share its box`() = check(
+        """
+        // file: app/Sort.kt
+        interface SortApi { @GET("title") fun byTitle(): Int; @GET("author") fun byAuthor(): Int }
+        enum class Sort {
+            TITLE { override fun load(api: SortApi) = api.byTitle() },
+            AUTHOR { override fun load(api: SortApi) = api.byAuthor() },
+            NONE { override fun load(api: SortApi) = 0 };
+            abstract fun load(api: SortApi): Int
+        }
+        class SortedBooks(private val api: SortApi) { fun <caret>load(sort: Sort) = sort.load(api) }
+        """,
+        """
+        start: app.SortedBooks.load
+
+        boxes
+        middle  app.Sort : load
+        middle  app.SortedBooks : load
+        end     app.SortApi : byAuthor, byTitle
+
+        arrows
+        app.Sort -> app.SortApi
+        app.SortedBooks -> app.Sort
+        """,
+    )
+
     fun `test a property with a function in it`() = check(
         """
         // file: app/Accept.kt

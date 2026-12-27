@@ -509,7 +509,9 @@ internal class Walk(
 
     /** What [place] has for [declared]. If it hands that on to an object it wraps, what that one has. */
     private suspend fun find(place: Place, declared: Member, seen: Set<Place> = emptySet()): List<Step> = when (val found = code.member(place, declared)) {
-        is Code.Found.Here -> listOf(Step(place, found.member))
+        // The entries of an enum can each have their own version of a function, and they share its box.
+        is Code.Found.Here -> if (!found.member.isAbstract) listOf(Step(place, found.member))
+        else code.steps(place).filter { it.member.name == declared.name && !it.member.isAbstract }.ifEmpty { listOf(Step(place, found.member)) }
         // Two wrappers can each get the other, as far as anyone can tell.
         is Code.Found.Delegated -> classesBehind(found.to, place, emptySet()).orEmpty().filter { it != place && it !in seen }.flatMap { find(it, declared, seen + place) }
         Code.Found.Nowhere -> emptyList()
