@@ -183,14 +183,14 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         assertEquals(
             listOf(
                 "dependencies" to "Used in this module but not declared: org.slf4j:slf4j-api, :core:tide",
-                "implementation(libs.gson)" to "com.google.code.gson:gson isn't used in this module",
-                "implementation(\"com.squareup.okio:okio:3.9.0\")" to "com.squareup.okio:okio isn't used in this module",
+                "implementation(libs.gson)" to "com.google.code.gson:gson isn't needed as 'implementation'",
+                "implementation(\"com.squareup.okio:okio:3.9.0\")" to "com.squareup.okio:okio isn't needed as 'implementation'",
                 "implementation" to "org.jetbrains.kotlin:kotlin-reflect should be 'runtimeOnly', not 'implementation'",
-                "implementation(projects.core.charts)" to ":core:charts isn't used in this module",
-                "implementation(project(\":tools\"))" to ":tools isn't used in this module",
-                "implementation(libs.bundles.text)" to "com.google.code.gson:gson, org.apache.commons:commons-lang3 aren't used in this module",
-                "testImplementation(\"org.hamcrest:hamcrest:\$version\") { isTransitive = false }" to "org.hamcrest:hamcrest isn't used in this module",
-                "testImplementation(testFixtures(project(\":tools\")))" to ":tools (test fixtures) isn't used in this module",
+                "implementation(projects.core.charts)" to ":core:charts isn't needed as 'implementation'",
+                "implementation(project(\":tools\"))" to ":tools isn't needed as 'implementation'",
+                "implementation(libs.bundles.text)" to "com.google.code.gson:gson, org.apache.commons:commons-lang3 aren't needed as 'implementation'",
+                "testImplementation(\"org.hamcrest:hamcrest:\$version\") { isTransitive = false }" to "org.hamcrest:hamcrest isn't needed as 'testImplementation'",
+                "testImplementation(testFixtures(project(\":tools\")))" to ":tools (test fixtures) isn't needed as 'testImplementation'",
             ),
             findings(),
         )
@@ -217,12 +217,12 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         assertEquals(
             listOf(
                 "dependencies" to "Used in this module but not declared: :core:tide",
-                "implementation libs.gson" to "com.google.code.gson:gson isn't used in this module",
+                "implementation libs.gson" to "com.google.code.gson:gson isn't needed as 'implementation'",
                 "implementation" to "com.squareup.okio:okio is part of this module's API, so it should be 'api', not 'implementation'",
                 "implementation" to "org.hamcrest:hamcrest could be 'compileOnly', not 'implementation'",
                 "api" to ":core:charts isn't part of this module's API, so it should be 'implementation', not 'api'",
-                "testImplementation testFixtures(project(':tools'))" to ":tools (test fixtures) isn't used in this module",
-                "add('runtimeOnly', libs.lang)" to "org.apache.commons:commons-lang3 isn't used in this module",
+                "testImplementation testFixtures(project(':tools'))" to ":tools (test fixtures) isn't needed as 'testImplementation'",
+                "add('runtimeOnly', libs.lang)" to "org.apache.commons:commons-lang3 isn't needed as 'runtimeOnly'",
             ),
             findings(),
         )
@@ -298,6 +298,49 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         }
     }
 
+    fun `test all new lines go into a block on one line`() {
+        val advice = arrayOf("a:b:1 - implementation", "a:d:1 - testImplementation")
+        script("dependencies { api(\"a:c:1\") }", *advice)
+        assertEquals("dependencies { api(\"a:c:1\"); implementation(\"a:b:1\"); testImplementation(\"a:d:1\") }", fixed("Declare all 2"))
+        startAgain()
+        script("dependencies { api 'a:c:1' }", *advice, name = "build.gradle")
+        assertEquals("dependencies { api 'a:c:1'; implementation 'a:b:1'; testImplementation 'a:d:1' }", fixed("Declare all 2"))
+    }
+
+    fun `test a new line goes into the block itself, next to one like it`() {
+        val cases = mapOf(
+            "dependencies {\n    api(\"a:c:1\")\n    if (x) {\n        implementation(\"a:d:1\")\n    }\n}" to
+                "dependencies {\n    api(\"a:c:1\")\n    NEW\n    if (x) {\n        implementation(\"a:d:1\")\n    }\n}",
+            "dependencies {\n    if (x) {\n        implementation(\"a:d:1\")\n    }\n}" to
+                "dependencies {\n    if (x) {\n        implementation(\"a:d:1\")\n    }\n    NEW\n}",
+            "dependencies {\n    implementation(\"a:c:1\") }\n// End" to "dependencies {\n    implementation(\"a:c:1\")\n    NEW }\n// End",
+            "dependencies {\n    implementation(\"a:c:1\") /* one\n    two */\n}" to "dependencies {\n    implementation(\"a:c:1\")\n    NEW /* one\n    two */\n}",
+            "dependencies {\n    implementation(\"a:c:1\"); // one\n}" to "dependencies {\n    implementation(\"a:c:1\"); // one\n    NEW\n}",
+            "dependencies { // Keep short\n}" to "dependencies { // Keep short\n    NEW\n}",
+            "dependencies { api(\"a:c:1\")\n}" to "dependencies { api(\"a:c:1\")\n    NEW\n}",
+        )
+        for ((before, after) in cases) {
+            script(before, "a:b:1 - implementation")
+            assertEquals(after.replace("NEW", "implementation(\"a:b:1\")"), fixed("Declare implementation(\"a:b:1\")"))
+            startAgain()
+        }
+        script("dependencies {\n    if (x) {\n        implementation 'a:d:1'\n    }\n}", "a:b:1 - implementation", name = "build.gradle")
+        assertEquals("dependencies {\n    if (x) {\n        implementation 'a:d:1'\n    }\n    implementation 'a:b:1'\n}", fixed("Declare implementation 'a:b:1'"))
+    }
+
+    fun `test a new line is written as the script writes its others`() {
+        script("dependencies {\n    \"implementation\"(\"a:c:1\")\n}", "a:b:1 - implementation")
+        assertEquals("dependencies {\n    \"implementation\"(\"a:c:1\")\n    \"implementation\"(\"a:b:1\")\n}", fixed("Declare \"implementation\"(\"a:b:1\")"))
+        startAgain()
+        write("gradle/tools.versions.toml", "[libraries]\nplay-object = \"a:b:1\"")
+        FakeSync.catalogs(project, mapOf(file("") to mapOf("kit" to file("gradle/tools.versions.toml"))))
+        script("dependencies {\n    implementation(\"a:c:1\")\n}", "a:b:1 - implementation")
+        assertEquals(listOf("Declare implementation(kit.play.`object`)"), fixes())
+        startAgain()
+        script("dependencies {\n    implementation 'a:c:1'\n}", "a:b:1 - implementation", name = "build.gradle")
+        assertEquals(listOf("Declare implementation kit.play.object"), fixes())
+    }
+
     fun `test source sets have configurations of their own`() {
         script(
             """
@@ -314,26 +357,33 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
                     }
                 }
             }
+            kotlin {
+                sourceSets.named("jvmTest").dependencies {
+                    implementation(libs.lang)
+                }
+            }
             dependencies {
                 implementation(libs.okio)
             }
             """,
+            "org.apache.commons:commons-lang3:3.17.0 jvmTestImplementation -",
             "com.google.code.gson:gson:2.11.0 commonMainImplementation -", "com.squareup.okio:okio:3.9.0 commonMainImplementation commonMainApi",
             "com.google.code.gson:gson:2.11.0 jvmMainImplementation commonMainImplementation",
             "org.slf4j:slf4j-api:2.0.13 - jvmMainImplementation", "a:b:1 - iosMainImplementation",
         )
         assertEquals(
             listOf(
-                "implementation(libs.gson)" to "com.google.code.gson:gson isn't used in this module",
+                "implementation(libs.gson)" to "com.google.code.gson:gson isn't needed as 'implementation'",
                 "implementation" to "com.squareup.okio:okio is part of this module's API, so it should be 'api', not 'implementation'",
                 "dependencies" to "Used in this module but not declared: org.slf4j:slf4j-api",
                 "implementation" to "com.google.code.gson:gson should be 'commonMainImplementation', not 'jvmMainImplementation'",
+                "implementation(libs.lang)" to "org.apache.commons:commons-lang3 isn't needed as 'implementation'",
                 "dependencies" to "Used in this module but not declared: a:b",
             ),
             findings(),
         )
         assertSameElements(
-            fixes(), "Remove the unused dependency", "Change to 'api'", "Declare implementation(libs.slf4j.api)",
+            fixes(), "Remove the unused dependency", "Remove the unused dependency", "Change to 'api'", "Declare implementation(libs.slf4j.api)",
             "Declare iosMainImplementation(\"a:b:1\")",
         )
     }
@@ -359,7 +409,7 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         assertEquals(
             listOf(
                 "dependencies" to "Used in this module but not declared: a:c",
-                "implementation(libs.gson)" to "com.google.code.gson:gson isn't used in this module",
+                "implementation(libs.gson)" to "com.google.code.gson:gson isn't needed as 'implementation'",
                 "dependencies" to "Used in this module but not declared: a:b",
             ),
             findings(),
@@ -371,6 +421,8 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
             """
             buildscript { dependencies { implementation("a:b:1") } }
             subprojects { dependencies { implementation("a:b:1") } }
+            project(":tools").dependencies { implementation("a:b:1") }
+            rootProject.dependencies { implementation("a:b:1") }
             project(":tools") { dependencies { implementation("a:b:1") } }
             dependencies {
                 constraints { implementation("a:b:1") }
@@ -385,9 +437,36 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         assertEmpty(findings())
     }
 
+    fun `test nothing is added to the block of another project`() {
+        for (name in listOf("build.gradle.kts", "build.gradle")) {
+            val text = "project(\":tools\").dependencies {\n    implementation(\"a:c:1\")\n}"
+            script(text, "a:b:1 - implementation", "a:c:1 implementation -", name = name)
+            assertEmpty(findings())
+            startAgain("app/$name")
+        }
+    }
+
+    fun `test part of a library is another dependency`() {
+        val text = "dependencies {\n    implementation(\"a:b:1\") { capabilities { requireCapability(\"a:b-extra\") } }\n}"
+        script(text, "a:b:1 implementation -")
+        assertEmpty("the advice is about all of it", findings())
+        startAgain()
+        write("app/build.gradle.kts", "dependencies {\n    implementation(\"a:b:1\")\n}")
+        fun reportOn(capability: String) {
+            report("app", "build.gradle.kts", json(":app", "a:b:1 implementation -").replace("\"capabilities\":[]", "\"capabilities\":[\"$capability\"]"))
+        }
+        reportOn("a:b-extra")
+        open("app/build.gradle.kts")
+        assertEmpty("the advice is about a part", findings())
+        reportOn("a:b")
+        Files.setLastModifiedTime(reportPath("app"), FileTime.fromMillis(System.currentTimeMillis() + 5000))
+        gradleRuns()
+        assertSize(1, findings())
+    }
+
     fun `test part of a bundle is only pointed out`() {
         script("dependencies {\n    implementation(libs.bundles.text)\n}", "com.google.code.gson:gson:2.11.0 implementation -")
-        assertEquals(listOf("implementation(libs.bundles.text)" to "com.google.code.gson:gson, from this bundle, isn't used in this module"), findings())
+        assertEquals(listOf("implementation(libs.bundles.text)" to "com.google.code.gson:gson, from this bundle, isn't needed as 'implementation'"), findings())
         assertEmpty(fixes())
     }
 
@@ -627,6 +706,15 @@ class DependencyFindingsTest : LinkedGradleTestCase() {
         assertEmpty("after it", findings())
         gradleRuns(":app:filterAdvice" to true)
         assertSize(1, findings())
+    }
+
+    fun `test never offers what is there by now`() {
+        script(
+            "dependencies {\n    implementation(libs.okio)\n    api(libs.gson)\n    testImplementation(libs.lang)\n}",
+            "com.squareup.okio:okio:3.9.0 - implementation", "com.google.code.gson:gson:2.11.0 - implementation",
+            "org.apache.commons:commons-lang3:3.17.0 - implementation",
+        )
+        assertEquals(listOf("dependencies" to "Used in this module but not declared: org.apache.commons:commons-lang3"), findings())
     }
 
     fun `test offered only where the plugin is`() {

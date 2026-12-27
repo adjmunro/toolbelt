@@ -62,7 +62,18 @@ internal class DeclaredDependency(
     val argument: PsiElement,
 ) {
     val hasQuotedConfiguration: Boolean get() = configurationElement is KtStringTemplateExpression || configurationElement is GrLiteral
+
+    /** Whether it stands in the block itself, rather than inside an `if` in there. */
+    val isDirectlyInBlock: Boolean get() = statement.parent.let { it == block.body || it.parent == block.body }
+
+    /** Whether it asks for a certain part of a library. A report has that as another dependency, under the same name. */
+    val asksForCapability: Boolean by lazy(LazyThreadSafetyMode.NONE) {
+        PsiTreeUtil.findChildrenOfAnyType(statement, KtCallExpression::class.java, GrMethodCall::class.java)
+            .any { callOf(it)?.name in CAPABILITY_CALLS }
+    }
 }
+
+private val CAPABILITY_CALLS = setOf("requireCapability", "requireCapabilities", "requireFeature")
 
 /** The dependencies in a script that stand on a line of their own, found by the shape of the code alone. */
 internal class DeclaredDependencies private constructor(val blocks: List<DependenciesBlock>, val all: List<DeclaredDependency>) {
@@ -105,15 +116,19 @@ internal class DeclaredDependencies private constructor(val blocks: List<Depende
         /** Null if the block isn't about this module's own code, as in `buildscript { }` and `subprojects { }`. */
         private fun sourceSetOf(call: Call): String? {
             val around = blocksAround(call.expression).filter { it.name !in TRANSPARENT }.toList()
-            // commonMain.dependencies { }, sourceSets.commonMain.dependencies { }
-            val receiver = call.receiver?.let { receiver -> callOf(receiver)?.let(::nameOf) ?: receiver.text.substringAfterLast('.') }
-            if (receiver != null && receiver !in OWN_PROJECT) return receiver.takeIf { around.all { it.name in SOURCE_SET_PARENTS } }
             val names = around.map { it.name }
+            val receiver = call.receiver
+            if (receiver != null && receiver.text !in OWN_PROJECT) {
+                // commonMain.dependencies { }, sourceSets.commonMain.dependencies { }, but not project(":a").dependencies { }
+                val isSourceSet = names.any { it in SOURCE_SET_LISTS } || SOURCE_SET_LISTS.any { "$it." in receiver.text }
+                if (!isSourceSet || names.any { it !in SOURCE_SET_PARENTS }) return null
+                return callOf(receiver)?.let(::nameOf) ?: receiver.text.substringAfterLast('.')
+            }
             return when {
                 names.isEmpty() -> ""
                 // Since Kotlin 2.2 the common code has a short form.
                 names == listOf("kotlin") -> "commonMain"
-                names.drop(1).any { it == "sourceSets" || it == "suites" } && names.drop(1).all { it in SOURCE_SET_PARENTS } -> nameOf(around.first())
+                names.drop(1).any { it in SOURCE_SET_LISTS } && names.drop(1).all { it in SOURCE_SET_PARENTS } -> nameOf(around.first())
                 else -> null
             }
         }
@@ -123,7 +138,8 @@ internal class DeclaredDependencies private constructor(val blocks: List<Depende
 
         private val TRANSPARENT = setOf("afterEvaluate", "withPlugin", "withId")
         private val OWN_PROJECT = setOf("project", "this")
-        private val SOURCE_SET_PARENTS = setOf("kotlin", "sourceSets", "testing", "suites")
+        private val SOURCE_SET_LISTS = setOf("sourceSets", "suites")
+        private val SOURCE_SET_PARENTS = SOURCE_SET_LISTS + setOf("kotlin", "testing")
         private val BY_NAME = setOf("named", "getByName", "create", "register", "maybeCreate")
 
         private fun dependency(block: DependenciesBlock, element: PsiElement, call: Call): DeclaredDependency? {

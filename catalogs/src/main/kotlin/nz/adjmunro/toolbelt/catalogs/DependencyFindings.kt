@@ -43,7 +43,7 @@ private class DependencyFindings(private val script: PsiFile, private val curren
     private val advice = current.report.advice.groupBy { it.from }
 
     /** Lines that should go, or have another configuration. */
-    fun declared(): List<Finding> = dependencies.all.flatMap { dependency ->
+    fun declared(): List<Finding> = dependencies.all.filter { !it.asksForCapability }.flatMap { dependency ->
         val advice = advice[dependency.block.fullName(dependency.configuration)].orEmpty()
         if (advice.isEmpty()) return@flatMap emptyList()
         val ids = names.idsOf(dependency.argument)
@@ -57,7 +57,8 @@ private class DependencyFindings(private val script: PsiFile, private val curren
         val what = found.joinToString(", ") + if (isAll) "" else ", from this bundle,"
         if (to == null) {
             val fixes = if (isAll) listOf(RemoveDependencyFix()) else emptyList()
-            val text = if (found.size == 1) "$what isn't used in this module" else "$what aren't used in this module"
+            // It can still be used, and declared, somewhere else in the module.
+            val text = what + (if (found.size == 1) " isn't" else " aren't") + " needed as '${dependency.configuration}'"
             return Finding(dependency.statement, text, fixes, isUnused = isAll)
         }
         val from = dependency.block.fullName(dependency.configuration)
@@ -75,6 +76,14 @@ private class DependencyFindings(private val script: PsiFile, private val curren
 
     private fun isApi(configuration: String) = configuration == "api" || configuration.endsWith("Api")
 
+    /** Whether the script has it by now, there or in `api`, which includes the others. */
+    private fun isDeclared(dependency: DependencyId, configuration: String): Boolean {
+        val enough = setOf(configuration, configuration.replace("implementation", "api").replace("Implementation", "Api"))
+        return dependencies.all.any {
+            !it.asksForCapability && it.block.fullName(it.configuration) in enough && dependency in names.idsOf(it.argument)
+        }
+    }
+
     /** What the code uses although only another dependency brings it. */
     fun missing(): List<Finding> {
         val byBlock = LinkedHashMap<DependenciesBlock, MutableList<MissingDependency>>()
@@ -84,6 +93,7 @@ private class DependencyFindings(private val script: PsiFile, private val curren
             val block = dependencies.blocks.firstOrNull { it.sourceSet.isNotEmpty() && it.nameInside(to) != null }
                 ?: dependencies.blocks.firstOrNull { it.sourceSet.isEmpty() } ?: continue
             val inside = block.nameInside(to) ?: continue
+            if (isDeclared(advice.dependency, to)) continue
             byBlock.getOrPut(block, ::ArrayList) += NewDependencies(script, dependencies.of(block), names).missing(advice, inside)
         }
         return byBlock.map { (block, missing) ->
@@ -116,14 +126,16 @@ private class NewDependencies(
     }
 
     private fun project(dependency: DependencyId): String =
-        names.accessorOf(dependency.name, isKotlin)?.takeIf { neighbours.any { "projects." in it.argument.text } }?.let { "projects.$it" }
+        names.accessorOf(dependency.name, isKotlin)?.takeIf { neighbours.any { "projects." in it.argument.text } }?.let { accessor("projects.$it") }
             ?: "project($quote${dependency.name}$quote)"
+
+    private fun accessor(names: String): String = if (isKotlin) Accessors.inKotlin(names.split('.')) else names
 
     private fun library(advice: Advice): String {
         val name = advice.dependency.name
         for (catalogName in CatalogFiles.namesFor(script)) {
             val catalog = CatalogFiles.find(script, catalogName)?.let(Catalog::of) ?: continue
-            catalog.libraries.firstOrNull { it.coordinate.toString() == name }?.let { return "$catalogName.${it.accessor}" }
+            catalog.libraries.firstOrNull { it.coordinate.toString() == name }?.let { return accessor("$catalogName.${it.accessor}") }
         }
         return quote + listOfNotNull(name, advice.version).joinToString(":") + quote
     }
@@ -133,8 +145,7 @@ private class RemoveDependencyFix : PsiUpdateModCommandQuickFix() {
     override fun getFamilyName(): String = "Remove the unused dependency"
 
     override fun applyFix(project: Project, element: PsiElement, updater: ModPsiUpdater) {
-        val range = ScriptLines.rangeToRemove(updater.document, element.textRange)
-        updater.document.deleteString(range.startOffset, range.endOffset)
+        removeStatement(updater.document, element.textRange)
     }
 }
 
@@ -157,57 +168,82 @@ private class AddDependenciesFix(private val missing: List<MissingDependency>) :
     override fun applyFix(project: Project, element: PsiElement, updater: ModPsiUpdater) {
         val dependencies = DeclaredDependencies.parse(element.containingFile)
         val block = dependencies.blocks.firstOrNull { it.name.textRange == element.textRange } ?: return
-        val declared = dependencies.of(block)
+        val lines = ScriptLines(updater.document, block.body.textRange)
+        if (lines.isOneLine) return lines.addToOnlyLine(missing.map { it.line })
+
+        val declared = dependencies.of(block).filter { it.isDirectlyInBlock }
         fun neighbourOf(configuration: String) = declared.lastOrNull { it.configuration == configuration }
             ?: declared.lastOrNull { isForTests(it.configuration) == isForTests(configuration) }
         missing.groupBy({ neighbourOf(it.configuration)?.statement }, { it.line }).entries
             // From the bottom up, as a new line moves everything below it.
             .sortedByDescending { (neighbour, _) -> neighbour?.textRange?.endOffset ?: Int.MAX_VALUE }
-            .forEach { (neighbour, lines) -> ScriptLines.add(updater.document, block.body.textRange, neighbour?.textRange, lines) }
+            .forEach { (neighbour, new) -> lines.add(new, neighbour?.textRange) }
     }
 
     private fun isForTests(configuration: String) = configuration.contains("test", ignoreCase = true)
 }
 
-/** Edits that leave the other lines of a script as they are. */
-private object ScriptLines {
-    /** A statement with the line it is on, unless something else is on that line too. */
-    fun rangeToRemove(document: Document, statement: TextRange): TextRange {
-        val text = document.immutableCharSequence
-        val line = document.getLineNumber(statement.endOffset)
-        val start = document.getLineStartOffset(document.getLineNumber(statement.startOffset))
-        val before = text.subSequence(start, statement.startOffset)
-        val after = text.subSequence(statement.endOffset, document.getLineEndOffset(line)).trim().removePrefix(";").trim()
-        // A comment behind it is about it.
-        if (before.isBlank() && (after.isEmpty() || after.startsWith("//") || after.startsWith("/*") && after.indexOf("*/") == after.length - 2)) {
-            return if (line + 1 < document.lineCount) TextRange(start, document.getLineStartOffset(line + 1))
-            else TextRange((start - 1).coerceAtLeast(0), document.textLength)
-        }
-        fun skipBlanks(from: Int) = (from until text.length).firstOrNull { text[it] != ' ' && text[it] != '\t' } ?: text.length
-        val next = skipBlanks(statement.endOffset)
-        if (next < text.length && text[next] == ';') return TextRange(statement.startOffset, skipBlanks(next + 1))
-        val semicolon = before.trimEnd().takeIf { it.endsWith(';') } ?: return TextRange(statement.startOffset, next)
-        return TextRange(start + semicolon.length - 1, statement.endOffset)
+/** Removes a statement with the line it is on, or only the statement if something else is on that line too. */
+private fun removeStatement(document: Document, statement: TextRange) {
+    val range = rangeToRemove(document, statement)
+    document.deleteString(range.startOffset, range.endOffset)
+}
+
+private fun rangeToRemove(document: Document, statement: TextRange): TextRange {
+    val text = document.immutableCharSequence
+    val line = document.getLineNumber(statement.endOffset)
+    val start = document.getLineStartOffset(document.getLineNumber(statement.startOffset))
+    val before = text.subSequence(start, statement.startOffset)
+    val after = restOfLine(document, statement.endOffset)
+    // A comment behind it is about it.
+    if (before.isBlank() && (after.isEmpty() || after.startsWith("//") || after.startsWith("/*") && after.indexOf("*/") == after.length - 2)) {
+        return if (line + 1 < document.lineCount) TextRange(start, document.getLineStartOffset(line + 1))
+        else TextRange((start - 1).coerceAtLeast(0), document.textLength)
+    }
+    fun skipBlanks(from: Int) = (from until text.length).firstOrNull { text[it] != ' ' && text[it] != '\t' } ?: text.length
+    val next = skipBlanks(statement.endOffset)
+    if (next < text.length && text[next] == ';') return TextRange(statement.startOffset, skipBlanks(next + 1))
+    val semicolon = before.trimEnd().takeIf { it.endsWith(';') } ?: return TextRange(statement.startOffset, next)
+    return TextRange(start + semicolon.length - 1, statement.endOffset)
+}
+
+/** What comes after a statement on its line, without the semicolon that ends it. */
+private fun restOfLine(document: Document, statementEnd: Int): CharSequence =
+    document.immutableCharSequence.subSequence(statementEnd, document.getLineEndOffset(document.getLineNumber(statementEnd)))
+        .trim().removePrefix(";").trim()
+
+/** Adds lines to a [block], which includes its brackets, and leaves the others as they are. */
+private class ScriptLines(private val document: Document, private val block: TextRange) {
+    private val text get() = document.immutableCharSequence
+    private val firstLine = document.getLineNumber(block.startOffset)
+    val isOneLine: Boolean = firstLine == document.getLineNumber(block.endOffset)
+
+    /** Right after the last thing in the block, or after its opening bracket. */
+    private val end = (block.startOffset until block.endOffset - 1).last { !text[it].isWhitespace() } + 1
+    private val isEmpty = end == block.startOffset + 1
+
+    fun addToOnlyLine(statements: List<String>) {
+        val all = statements.joinToString("; ")
+        document.insertString(end, if (!isEmpty) "; $all" else if (text[end] == ' ') " $all" else " $all ")
     }
 
-    /** Puts [lines] below [neighbour], or at the end of [block], which includes its brackets. */
-    fun add(document: Document, block: TextRange, neighbour: TextRange?, lines: List<String>) {
-        val text = document.immutableCharSequence
-        val end = (block.startOffset until block.endOffset - 1).last { !text[it].isWhitespace() } + 1
-        val isEmpty = end == block.startOffset + 1
-        if (document.getLineNumber(block.startOffset) == document.getLineNumber(block.endOffset)) {
-            val all = lines.joinToString("; ")
-            return document.insertString(end, if (!isEmpty) "; $all" else if (text[end] == ' ') " $all" else " $all ")
+    /** Below [neighbour], or at the end of the block. Call it from the bottom up. */
+    fun add(statements: List<String>, neighbour: TextRange?) {
+        val at = when {
+            neighbour == null -> end
+            restOfLine(document, neighbour.endOffset).let { it.isEmpty() || it.startsWith("//") } ->
+                document.getLineEndOffset(document.getLineNumber(neighbour.endOffset))
+            // A bracket, another statement or a comment that goes on.
+            else -> neighbour.endOffset
         }
-        fun indentAt(offset: Int) = document.getLineStartOffset(document.getLineNumber(offset)).let { start ->
-            text.subSequence(start, offset).takeWhile { it == ' ' || it == '\t' }.toString()
-        }
-        val indent = when {
-            neighbour != null -> indentAt(neighbour.startOffset)
-            !isEmpty -> indentAt(end)
-            else -> indentAt(block.startOffset).let { if ('\t' in it) "$it\t" else "$it    " }
-        }
-        val at = neighbour?.let { document.getLineEndOffset(document.getLineNumber(it.endOffset)) } ?: end
-        document.insertString(at, lines.joinToString("") { "\n$indent$it" })
+        val indent = indentOf(neighbour?.startOffset ?: end)
+        document.insertString(at, statements.joinToString("") { "\n$indent$it" })
+    }
+
+    /** As deep as what is at [offset], unless that is on the line where the block begins. */
+    private fun indentOf(offset: Int): String {
+        val line = document.getLineNumber(offset)
+        val indent = document.getLineStartOffset(line).let { text.subSequence(it, offset) }.takeWhile { it == ' ' || it == '\t' }.toString()
+        return if (line != firstLine) indent else if ('\t' in indent) "$indent\t" else "$indent    "
     }
 }
