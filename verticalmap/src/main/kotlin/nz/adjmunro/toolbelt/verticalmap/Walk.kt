@@ -417,7 +417,7 @@ internal class Walk(
         step: Step, user: Step, use: OwnUse,
         links: MutableCollection<Link>, notes: MutableCollection<MapNote>, openedBy: MutableCollection<CodeLink>,
     ) {
-        if (use.isWrite && isStateOf(user.place, use) || user.place != step.place && handsOver(user.place)) return
+        if (use.isWrite && isStateOf(user.place, use)) return
         // Rule 7: a function that looks at state to change it, as in `if (!isLoading) isLoading = true`, shows it to nobody.
         if (isKeptState(step) && writers(step).any { it.step == user && it.via.isEmpty() }) return
         val given = given(step, use)

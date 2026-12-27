@@ -107,7 +107,11 @@ class RunningTest : VerticalMapTestCase() {
         runBlockingMaybeCancellable {
             lateinit var search: Deferred<VerticalMap?>
             search = async(start = CoroutineStart.LAZY) {
-                verticalMap(project, caret.file, caret.offset, limit = null) { if (reads.incrementAndGet() == all / 4) search.cancel() }
+                verticalMap(project, caret.file, caret.offset, limit = null) {
+                    val number = reads.incrementAndGet()
+                    // In the middle of the files that name the class, which is one long question.
+                    if (number == 30) search.cancel() else if (number > 30) Thread.sleep(10)
+                }
             }
             search.join()
             assertTrue(search.isCancelled)
@@ -212,7 +216,7 @@ class RunningTest : VerticalMapTestCase() {
 
     fun `test files that name the class come first, in case time runs out`() {
         // Each calls a function of the same name, and comes before the only one that matters.
-        val others = (100..199).joinToString("\n") { "// file: app/Other$it.kt\nclass Other$it : Fragment() { fun show() { run { println(other().getLoans()) } } }" }
+        val others = (100..199).joinToString("\n") { "// file: app/Another$it.kt\nclass Another$it : Fragment() { fun show() { run { println(other().getLoans()) } } }" }
         val caret = sample("$loans\n// file: app/Others.kt\nclass Others { fun getLoans() = 1 }\nfun other() = Others()\n${others}")
         assertEquals(
             "$map\n\nnotes\napp.LoanRepository : More uses",
@@ -367,7 +371,7 @@ class RunningTest : VerticalMapTestCase() {
             app.LoanRoute -> app.LoanViewModel
             app.LoanViewModel -> app.LoanDao
         """.trimIndent()
-        assertEquals(expected, runBlockingMaybeCancellable { withTimeout(20.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) } }?.asText()?.trim())
+        assertEquals(expected, runBlockingMaybeCancellable { withTimeout(5.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) } }?.asText()?.trim())
     }
 
     // One name in ten doesn't resolve in a project that was never built.

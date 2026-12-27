@@ -113,6 +113,7 @@ class LeftOutTest : VerticalMapTestCase() {
             """
             class SentryReports(private val users: UserDao) : Reports { override suspend fun report(what: String) { Sentry.captureMessage(what + users.current()) } }
             class UserFragment(private val users: UserDao) : Fragment() { suspend fun show() { println(users.current()) } }
+            class LoanFragment(private val loans: LoanRepository) : Fragment() { suspend fun show() { loans.renew() } }
             """,
         ).replace("<caret>", "").replace("fun current()", "fun <caret>current()"),
         """
