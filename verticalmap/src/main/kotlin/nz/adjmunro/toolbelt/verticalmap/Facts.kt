@@ -15,6 +15,8 @@ internal class Place(
     val isClass: Boolean,
     /** An interface, or an abstract or `expect` class: an object of it is always one of another class. */
     val isAbstract: Boolean,
+    /** An ordinary class that others can extend, so that DI may give one of those for it. */
+    val isOpen: Boolean = false,
     /** For a companion object, the class it shares a box with. */
     val outer: Place? = null,
 ) {

@@ -492,12 +492,25 @@ internal class BodyReader(
         val parent = whole.parent
         if (parent is KtArrayAccessExpression && parent.arrayExpression == whole) return parent.isAssigned()
         // `state.value = x` and `state.update { x }` change what is in it, and not the property itself.
+        val holds = call.symbol.returnType.className()?.substringAfterLast('.') in HOLDERS
+        val with = (parent as? KtValueArgument)?.getStrictParentOfType<KtCallExpression>()?.takeIf { it.calleeExpression?.text == "with" }
+        if (with != null) return holds && with.changesInBlock()
         val on = (parent as? KtQualifiedExpression)?.takeIf { it.receiverExpression == whole } ?: return false
         return when (val member = on.selectorExpression) {
             is KtNameReferenceExpression -> member.getReferencedName() == "value" && on.isAssigned()
-            is KtCallExpression -> member.calleeExpression?.text in CHANGES &&
-                (call.symbol.returnType.className()?.substringAfterLast('.') in HOLDERS || (call.symbol.source as? KtProperty)?.fieldDeclaration != null)
+            is KtCallExpression -> member.calleeExpression?.text in CHANGES && (holds || (call.symbol.source as? KtProperty)?.fieldDeclaration != null) ||
+                holds && member.calleeExpression?.text in SCOPES && member.changesInBlock()
             else -> false
+        }
+    }
+
+    /** `state.apply { value = x }` and `with(state) { update { x } }`: whether the block changes the object it is for. */
+    private fun KtCallExpression.changesInBlock(): Boolean = lambdaArguments.any { argument ->
+        argument.anyDescendantOfType<KtNameReferenceExpression> { name ->
+            val member = if (name.isCallee()) name.parent as KtCallExpression else name
+            val on = (member.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == member }
+            val isOfBlock = on == null || on.receiverExpression is KtThisExpression || on.receiverExpression.text == "it"
+            isOfBlock && if (member is KtCallExpression) name.getReferencedName() in CHANGES else name.getReferencedName() == "value" && member.whole().isAssigned()
         }
     }
 
@@ -632,6 +645,8 @@ internal val HOLDERS = setOf(
     "MutableStateFlow", "MutableState", "MutableIntState", "MutableLongState", "MutableFloatState", "MutableDoubleState",
     "MutableLiveData", "MediatorLiveData", "SnapshotStateList", "SnapshotStateMap",
 )
+
+private val SCOPES = setOf("apply", "also", "run", "let")
 
 private val CHANGES = setOf(
     "emit", "tryEmit", "update", "updateAndGet", "getAndUpdate", "compareAndSet", "postValue", "setValue", "addSource",

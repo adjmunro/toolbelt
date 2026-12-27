@@ -215,6 +215,81 @@ class PathTest : VerticalMapTestCase() {
         """,
     )
 
+    private fun startedAlone(starter: String, name: String, function: String) = check(
+        """
+        // file: app/Flags.kt
+        interface FlagApi { @GET("flags") suspend fun flags(): Int }
+        class FlagRepository(private val api: FlagApi) { suspend fun <caret>refresh() = api.flags() }
+        $starter
+        """,
+        """
+        start: app.FlagRepository.refresh
+
+        boxes
+        ui      app.$name : $function
+        middle  app.FlagRepository : refresh
+        end     app.FlagApi : flags
+
+        arrows
+        app.FlagRepository -> app.FlagApi
+        app.$name -> app.FlagRepository
+        """,
+    )
+
+    fun `test rule 4 - ends at the Application`() = startedAlone(
+        """
+        class LibraryApp(private val scope: CoroutineScope) : Application() {
+            private val flags = FlagRepository(TODO())
+            override fun onCreate() { scope.launch { flags.refresh() } }
+        }
+        """,
+        "LibraryApp", "onCreate",
+    )
+
+    fun `test rule 4 - ends at a widget on the home screen`() = startedAlone(
+        """
+        class LoanWidget(private val flags: FlagRepository) : androidx.glance.appwidget.GlanceAppWidget() {
+            override suspend fun provideGlance(context: Context) { flags.refresh() }
+        }
+        """,
+        "LoanWidget", "provideGlance",
+    )
+
+    fun `test rule 4 - a sheet that navigation opens is a screen, whichever library it is from`() = check(
+        """
+        // file: app/Fines.kt
+        import com.google.accompanist.navigation.material.bottomSheet as oldSheet
+        import androidx.compose.material.navigation.bottomSheet
+
+        @Dao interface FineDao { @Query("SELECT 1") fun <caret>getAll(): Flow<Int> }
+        class FineViewModel(dao: FineDao) : ViewModel() { val fines = dao.getAll() }
+        @Composable fun FineSheet(viewModel: FineViewModel) { Text(viewModel.fines.toString()) }
+        @Composable fun OldSheet(viewModel: FineViewModel) { Text(viewModel.fines.toString()) }
+        fun NavGraphBuilder.sheets(viewModel: FineViewModel) {
+            bottomSheet("fines") { FineSheet(viewModel) }
+            oldSheet("old") { OldSheet(viewModel) }
+        }
+        """,
+        """
+        start: app.FineDao.getAll
+
+        boxes
+        ui      app.FineSheet
+        ui      app.OldSheet
+        vm      app.FineViewModel : fines
+        end     app.FineDao : getAll
+
+        arrows
+        app.FineSheet -> app.FineViewModel
+        app.FineViewModel -> app.FineDao
+        app.OldSheet -> app.FineViewModel
+
+        opened by
+        app.FineSheet : app.sheets
+        app.OldSheet : app.sheets
+        """,
+    )
+
     fun `test rule 4 - a composable is a screen if navigation or an Activity opens it`() = check(
         """
         // file: app/Fines.kt

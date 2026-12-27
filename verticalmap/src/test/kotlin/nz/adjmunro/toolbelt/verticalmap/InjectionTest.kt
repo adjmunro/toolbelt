@@ -220,6 +220,56 @@ class InjectionTest : VerticalMapTestCase() {
         """,
     )
 
+    fun `test an ordinary class that DI replaces with one below it`() = check(
+        """
+        $books
+        open class Shelf @Inject constructor(private val books: LocalBooks) { open suspend fun count() = books.getAll() }
+        class RemoteShelf @Inject constructor(private val far: RemoteBooks, books: LocalBooks) : Shelf(books) { override suspend fun count() = far.getAll() }
+        @dagger.Module interface ShelfModule { @dagger.Binds fun shelf(shelf: RemoteShelf): Shelf }
+        class ShelfFragment(private val shelf: Shelf) : Fragment() { suspend fun <caret>show() { println(shelf.count()) } }
+        """,
+        """
+        start: app.ShelfFragment.show
+
+        boxes
+        ui      app.ShelfFragment : show
+        middle  app.RemoteBooks : getAll
+        middle  app.RemoteShelf (app.Shelf) : count
+        end     app.BookApi : getAll
+
+        arrows
+        app.RemoteBooks -> app.BookApi
+        app.RemoteShelf -> app.RemoteBooks
+        app.ShelfFragment -> app.RemoteShelf
+
+        labels
+        app.RemoteShelf : app.ShelfModule.shelf
+        """,
+    )
+
+    fun `test an ordinary class that others extend, but DI knows nothing of, is itself`() = check(
+        """
+        $books
+        open class Shelf(private val books: LocalBooks) { open suspend fun count() = books.getAll() }
+        class RemoteShelf(private val far: RemoteBooks, books: LocalBooks) : Shelf(books) { override suspend fun count() = far.getAll() }
+        class ShelfFragment(private val shelf: Shelf) : Fragment() { suspend fun <caret>show() { println(shelf.count()) } }
+        """,
+        """
+        start: app.ShelfFragment.show
+
+        boxes
+        ui      app.ShelfFragment : show
+        middle  app.LocalBooks : getAll
+        middle  app.Shelf : count
+        end     app.BookDao : getAll
+
+        arrows
+        app.LocalBooks -> app.BookDao
+        app.Shelf -> app.LocalBooks
+        app.ShelfFragment -> app.Shelf
+        """,
+    )
+
     private fun generic(repository: String, module: String) = """
         // file: app/Data.kt
         @Dao interface BookDao { @Query("SELECT 1") fun getAll(): Flow<List<Book>> }

@@ -255,7 +255,7 @@ internal class Code(
         read { place.code.element?.collectDescendantsOfType<KtSimpleNameExpression>()?.mapTo(HashSet()) { it.getReferencedName() }.orEmpty() }
     }.contains(name)
 
-    /** Whether it gets an object of [type] when it is made, or hands on to one what it doesn't do itself. */
+    /** Whether its constructor takes an object of [type], as that of a wrapper does. */
     suspend fun wraps(place: Place, type: Place): Boolean = remember("wraps", place to type) {
         ask(place.code, false) { declaration ->
             val constructor = (declaration as? KtClassOrObject)?.primaryConstructorParameters.orEmpty()

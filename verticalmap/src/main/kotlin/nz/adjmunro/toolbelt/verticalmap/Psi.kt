@@ -56,6 +56,7 @@ internal fun KtClassOrObject.toPlace(): Place {
         code = pointer(),
         isClass = true,
         isAbstract = this is KtClass && (isInterface() || isAbstractOrSealed()) || hasModifier(KtTokens.EXPECT_KEYWORD),
+        isOpen = hasModifier(KtTokens.OPEN_KEYWORD),
         outer = outer?.toPlace(),
     )
 }

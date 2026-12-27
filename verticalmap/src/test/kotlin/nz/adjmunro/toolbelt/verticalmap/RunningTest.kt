@@ -135,6 +135,37 @@ class RunningTest : VerticalMapTestCase() {
         map(sample(loans), limit = Duration.ZERO).trim(),
     )
 
+    fun `test a screen with a dozen states of three kinds each takes no longer than others`() {
+        val states = (1..12).map { "State$it" }
+        val caret = sample(
+            """
+            // file: app/Loans.kt
+            ${states.joinToString("\n") { "sealed interface $it { data object Loading : $it; data object Failed : $it; data class Shown(val count: Int) : $it }" }}
+            @Dao interface LoanDao { @Query("SELECT 1") fun getAll(): Flow<Int> }
+            class LoanViewModel(private val dao: LoanDao) : ViewModel() { ${states.joinToString("\n") { "val in$it: StateFlow<$it> = dao.getAll().map { count -> $it.Shown(count) }.stateIn(viewModelScope, SharingStarted.Eagerly, $it.Loading)" }} }
+            @Composable fun <caret>LoanRoute(viewModel: LoanViewModel) {
+                ${states.joinToString("\n") { "val of$it by viewModel.in$it.collectAsStateWithLifecycle()" }}
+                LoanScreen(${states.joinToString { "of$it" }})
+            }
+            @Composable fun LoanScreen(${states.joinToString { "of$it: $it" }}) { LoanList(${states.joinToString { "of$it" }}) }
+            @Composable fun LoanList(${states.joinToString { "of$it: $it" }}) { Text(ofState1.toString()) }
+            """,
+        )
+        val expected = """
+            start: app.LoanRoute
+
+            boxes
+            ui      app.LoanRoute
+            vm      app.LoanViewModel : ${states.map { "in$it" }.sorted().joinToString()}
+            end     app.LoanDao : getAll
+
+            arrows
+            app.LoanRoute -> app.LoanViewModel
+            app.LoanViewModel -> app.LoanDao
+        """.trimIndent()
+        assertEquals(expected, runBlockingMaybeCancellable { withTimeout(20.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) } }?.asText()?.trim())
+    }
+
     // One name in ten doesn't resolve in a project that was never built.
     fun `test it goes on around code that does not compile`() {
         val caret = sample(loans)

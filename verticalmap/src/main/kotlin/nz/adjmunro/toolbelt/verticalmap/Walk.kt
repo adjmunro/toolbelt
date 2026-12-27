@@ -525,16 +525,23 @@ internal class Walk(
     /** Whether the code of [place] names [target], by itself or by an interface. */
     private suspend fun names(place: Place, target: Place) = (listOf(target) + code.parents(target)).any { code.names(place, it.shortName) }
 
-    /** One step for each class that an argument can be, if the function takes an interface. */
+    /**
+     * One step for each class that an argument can be, if the function takes an interface. A screen can take ten states of
+     * three kinds each. Rather than every combination, the function then finds out for itself what those can be.
+     */
     private suspend fun withArguments(step: Step, from: Step, use: OwnUse): List<Step> {
-        var steps = listOf(step)
+        val given = LinkedHashMap<Int, List<Place>>()
         for ((index, argument) in use.arguments) {
-            val classes = when (argument) {
+            given[index] = when (argument) {
                 Receiver.Self -> listOf(from.place)
                 Receiver.Super -> continue
                 is Receiver.Parameter -> from.given[argument.index]?.let(::listOf) ?: continue
                 is Receiver.Of -> classesBehind(argument.type, from.place, argument.asked) ?: continue
             }
+        }
+        var steps = listOf(step)
+        for ((index, classes) in given.entries.sortedBy { it.value.size }) {
+            if (classes.size > 1 && steps.size * classes.size > COMBINED) break
             steps = steps.flatMap { each -> classes.map { each.copy(given = each.given + (index to it)) } }
         }
         return steps
@@ -545,8 +552,13 @@ internal class Walk(
      * can be any of them. Null if there are too many to follow all of them.
      */
     private suspend fun classesBehind(type: Place, from: Place, asked: Asked?, seen: Set<Place> = emptySet()): List<Place>? {
-        if (!type.isAbstract) return listOf(type)
+        if (!type.isAbstract && !type.isOpen) return listOf(type)
         val definitions = code.definitions(type).filterNot { it.passesOn }
+        if (!type.isAbstract) {
+            // It is what it says, unless DI gives a class below it instead.
+            val given = if (asked == null) definitions else meant(definitions, type, from, asked)
+            return given.flatMap { it.makes }.distinct().ifEmpty { listOf(type) }.takeIf { it.size <= FOLLOWED }
+        }
         // A library makes the object, as Room and Retrofit do.
         val isMadeByLibrary = code.reach(type) != null && definitions.all { it.makes.isEmpty() } && (definitions.isNotEmpty() || code.heirs(type).isEmpty())
         if (isMadeByLibrary) return listOf(type)
@@ -695,12 +707,15 @@ internal class Walk(
         /** Rule 10: with more implementations than this, the code has to show which one is meant. */
         private const val FOLLOWED = 3
 
+        /** Enough for two arguments that can each be of so many classes. */
+        private const val COMBINED = FOLLOWED * FOLLOWED
+
         private const val VIEW_MODEL = "androidx.lifecycle.ViewModel"
         private val SCREENS = setOf("android.app.Activity", "android.app.Fragment", "androidx.fragment.app.Fragment")
 
         /** What Android starts by itself. A home screen widget is a receiver. */
         private val STARTED = SCREENS + setOf(
-            "android.app.Service", "android.content.BroadcastReceiver", "android.content.ContentProvider", "androidx.glance.appwidget.GlanceAppWidget",
+            "android.app.Application", "android.app.Service", "android.content.BroadcastReceiver", "android.content.ContentProvider", "androidx.glance.appwidget.GlanceAppWidget",
         )
 
         /** The rest of the UI. Nothing starts it, so a path goes on from there. */
