@@ -147,7 +147,7 @@ internal class ZenToolWindows(private val project: Project) :
         val manager = manager ?: return
         if (changing || !zen.isHiding || change == ToolWindowManagerEventType.MovedOrResized) return
         if (change == ToolWindowManagerEventType.SetLayout) {
-            // The user picked a whole new arrangement. That is what double Esc should bring back now.
+            // The user picked a whole new arrangement. That is what showing them should bring back now.
             remember(emptyList())
             open = emptyMap()
         }

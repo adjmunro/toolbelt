@@ -119,7 +119,7 @@ Asked for on 2026-12-25.
 | | Feature | |
 |---|---|---|
 | 11.1 | Only the open files, splits included, and a narrow border | Done |
-| 11.2 | Double Esc shows and hides the tool windows. No hover zones | Done |
+| 11.2 | Double Esc turns it on and off. No hover zones | Done |
 
 ## 12. Palettes
 

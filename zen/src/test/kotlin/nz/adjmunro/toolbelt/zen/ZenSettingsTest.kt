@@ -24,6 +24,7 @@ class ZenSettingsTest : ZenTestCase() {
             page.reset()
             val boxes = UIUtil.findComponentsOfType(panel, JCheckBox::class.java)
             assertEquals(listOf(true, false, false), boxes.map { it.isSelected })
+            assertEquals("Double Esc turns zen mode on and off", boxes[0].text)
 
             // One at a time, so two that are swapped can't go unnoticed.
             boxes[0].isSelected = false

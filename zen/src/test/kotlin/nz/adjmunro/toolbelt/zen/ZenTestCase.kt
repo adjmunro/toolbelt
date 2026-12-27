@@ -3,6 +3,7 @@ package nz.adjmunro.toolbelt.zen
 import com.intellij.ide.IdeEventQueue
 import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.RegisterToolWindowTask
@@ -13,6 +14,7 @@ import com.intellij.openapi.wm.WINDOW_INFO_DEFAULT_TOOL_WINDOW_PANE_ID
 import com.intellij.openapi.wm.impl.DesktopLayout
 import com.intellij.openapi.wm.impl.ToolWindowManagerImpl
 import com.intellij.testFramework.PlatformTestUtil
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.toolWindow.ToolWindowPane
@@ -178,6 +180,12 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         PlatformTestUtil.waitWithEventsDispatching("Waited in vain for $what", condition, 20)
 
     protected fun send(event: AWTEvent) = IdeEventQueue.getInstance().dispatchEvent(event)
+
+    /** Brings the tool windows back, or hides them again, through the action. */
+    protected fun showOrHide() {
+        val action = ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.zen.Reveal")
+        action.actionPerformed(TestActionEvent.createTestEvent(action))
+    }
 
     /** Quickly one after the other, and well after anything before it. */
     protected fun doubleEscape() {

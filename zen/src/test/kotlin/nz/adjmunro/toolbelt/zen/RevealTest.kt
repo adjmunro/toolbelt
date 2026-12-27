@@ -1,5 +1,6 @@
 package nz.adjmunro.toolbelt.zen
 
+import com.intellij.ide.ui.UISettings
 import com.intellij.openapi.util.registry.Registry
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
 import com.intellij.openapi.wm.ToolWindowAnchor.LEFT
@@ -7,17 +8,17 @@ import com.intellij.openapi.wm.ToolWindowAnchor.RIGHT
 
 /** Bringing the tool windows back for a moment, and what happens to those that open in the meantime. */
 class RevealTest : ZenTestCase() {
-    fun `test double Esc shows the tool windows and their buttons, and hides them again`() {
+    fun `test the tool windows and their buttons show, and hide again`() {
         toolWindow("Project", LEFT)
         toolWindow("Terminal", BOTTOM)
         enter()
 
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("Project", "Terminal"), visible())
         assertEquals(everythingHidden.copy(buttonStrips = true), bars)
 
-        doubleEscape()
+        showOrHide()
         settle()
         assertEmpty(visible())
         assertEquals(everythingHidden, bars)
@@ -29,11 +30,11 @@ class RevealTest : ZenTestCase() {
         toolWindow("Terminal", BOTTOM)
         enter()
 
-        repeat(7) { doubleEscape() }
+        repeat(7) { showOrHide() }
         settle()
         assertEquals(setOf("Project", "Structure", "Terminal"), visible())
         repeat(4) {
-            doubleEscape()
+            showOrHide()
             settle()
         }
         assertEquals(setOf("Project", "Structure", "Terminal"), visible())
@@ -42,19 +43,19 @@ class RevealTest : ZenTestCase() {
     fun `test zen mode starts hidden, however it ended`() {
         toolWindow("Project", LEFT)
         enter()
-        doubleEscape()
+        showOrHide()
         settle()
         leave()
 
         enter()
         assertEmpty(visible())
-        doubleEscape()
+        showOrHide()
         settle()
         killAndRestart()
         assertEmpty(visible())
     }
 
-    fun `test double Esc still toggles once in the second round of zen mode`() {
+    fun `test double Esc still counts once in the second round of zen mode`() {
         toolWindow("Project", LEFT)
         enter()
         leave()
@@ -62,13 +63,14 @@ class RevealTest : ZenTestCase() {
 
         doubleEscape()
         settle()
+        assertFalse(zen.isOn)
         assertEquals(setOf("Project"), visible())
     }
 
     fun `test showing them leaves the focus alone`() {
         toolWindow("Project", LEFT)
         enter()
-        doubleEscape()
+        showOrHide()
         settle()
         assertFalse("the IDE's own sign that it gets the focus", manager.getLayout().getInfo("Project")!!.isActiveOnStart)
     }
@@ -79,7 +81,7 @@ class RevealTest : ZenTestCase() {
         for (before in listOf(all.copy(toolbar = false), all.copy(navigationBar = false), all.copy(statusBar = false), all.copy(buttonStrips = false))) {
             setBars(before)
             enter()
-            doubleEscape()
+            showOrHide()
             settle()
             assertEquals(before, bars)
             leave()
@@ -91,13 +93,13 @@ class RevealTest : ZenTestCase() {
         enter()
         run.isAvailable = false
         repeat(2) {
-            doubleEscape()
+            showOrHide()
             settle()
         }
         run.isAvailable = true
         settle()
 
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("Run"), visible())
     }
@@ -112,15 +114,15 @@ class RevealTest : ZenTestCase() {
         assertEmpty(visible())
     }
 
-    fun `test the action shows and hides them too`() {
+    fun `test the action still works with double Esc switched off`() {
         toolWindow("Project", LEFT)
         settings.change { it.copy(doubleEscape = false) }
         enter()
 
-        zen.toggleRevealed()
+        showOrHide()
         settle()
         assertEquals(setOf("Project"), visible())
-        zen.toggleRevealed()
+        showOrHide()
         settle()
         assertEmpty(visible())
     }
@@ -136,21 +138,21 @@ class RevealTest : ZenTestCase() {
         assertEquals(setOf("Commit"), visible())
 
         // Project was in the same place.
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("Commit", "Terminal"), visible())
-        doubleEscape()
+        showOrHide()
         settle()
         assertEmpty(visible())
 
-        doubleEscape()
+        showOrHide()
         settle()
         manager.getToolWindow("Commit")!!.hide()
         leave()
         assertEquals("Project comes back once its place is free", setOf("Project", "Terminal"), visible())
     }
 
-    fun `test one that opens without the focus waits for double Esc`() {
+    fun `test one that opens without the focus waits to be asked for`() {
         toolWindow("Project", LEFT)
         toolWindow("Run", BOTTOM, visible = false)
         toolWindow("Problems", RIGHT, visible = false)
@@ -161,9 +163,42 @@ class RevealTest : ZenTestCase() {
         manager.getToolWindow("Problems")!!.show()
         assertEmpty(visible())
 
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("Problems", "Project", "Run"), visible())
+    }
+
+    fun `test double Esc leaves with everything there, what opened meanwhile too`() {
+        toolWindow("Project", LEFT)
+        toolWindow("Run", BOTTOM, visible = false)
+        toolWindow("Problems", RIGHT, visible = false)
+        val before = bars
+        enter()
+        manager.getToolWindow("Run")!!.activate(null, false)
+        manager.getToolWindow("Problems")!!.show()
+        settle()
+        assertEmpty(visible())
+
+        doubleEscape()
+        settle()
+        assertFalse(zen.isOn)
+        assertEquals(setOf("Problems", "Project", "Run"), visible())
+        assertEquals(before, bars)
+    }
+
+    /** As it would have without zen mode, because the IDE shows one at a time there. */
+    fun `test of two for the same place, the newer one is there after leaving`() {
+        toolWindow("Terminal", BOTTOM)
+        toolWindow("Run", BOTTOM, visible = false)
+        enter()
+        manager.getToolWindow("Run")!!.activate(null, false)
+
+        doubleEscape()
+        settle()
+        assertFalse(zen.isOn)
+        assertEquals(setOf("Run"), visible())
+        assertTrue("its button is still there", manager.getToolWindow("Terminal")!!.isAvailable)
+        assertFalse(UISettings.getInstance().hideToolStripes)
     }
 
     fun `test one that opens first and takes the focus next shows`() {
@@ -194,13 +229,13 @@ class RevealTest : ZenTestCase() {
         toolWindow("Project", LEFT)
         toolWindow("Terminal", BOTTOM)
         enter()
-        doubleEscape()
+        showOrHide()
         settle()
 
         manager.getToolWindow("Terminal")!!.hide()
-        doubleEscape()
+        showOrHide()
         settle()
-        doubleEscape()
+        showOrHide()
         settle()
 
         assertEquals(setOf("Project"), visible())
@@ -216,7 +251,7 @@ class RevealTest : ZenTestCase() {
         settle()
         assertEmpty(visible())
 
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("Terminal"), visible())
     }

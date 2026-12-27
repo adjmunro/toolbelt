@@ -44,7 +44,7 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     private var before: Bars? = null
     val isOn: Boolean get() = before != null
 
-    /** Whether double Esc or the action has brought the tool windows back. */
+    /** Whether the action has brought the tool windows back. */
     var isRevealed = false
         private set
     val isHiding: Boolean get() = isOn && !isRevealed
@@ -52,6 +52,7 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     /** What the user last asked for. Turning on takes a moment, because the file has to be written first. */
     @Volatile
     private var wanted = false
+    val isWanted: Boolean get() = wanted
     private var applied: Bars? = null
 
     /** How things looked after our last change or the user's, to tell the next one of theirs by. */
@@ -68,6 +69,10 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     private var session: Disposable? = null
     private var updateQueued = false
     private val settings get() = ZenSettings.getInstance().state
+    val keys = ZenKeys(this)
+
+    /** Whether double Esc would do anything. While it wouldn't, Esc goes as if zen mode weren't installed. */
+    val listensForEscape: Boolean get() = ZenFeature.isEnabled && settings.doubleEscape
 
     // Only the last request matters, so quick clicks can't queue up.
     private val requests = Channel<Unit>(Channel.CONFLATED)
@@ -75,6 +80,8 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     private val resumed: Job = scope.launch { guarded("resume") { resume() } }
 
     init {
+        // For as long as this lives, not only while zen mode is on. Once, or each Esc would count twice.
+        keys.listen(this)
         ZenFeature.onToggle(this) { enabled -> if (!enabled) UIUtil.invokeLaterIfNeeded { set(false) } }
         val bus = ApplicationManager.getApplication().messageBus.connect(this)
         bus.subscribe(ZenSettings.CHANGED, Runnable { UIUtil.invokeLaterIfNeeded(::update) })
@@ -102,6 +109,13 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
         wanted = on
         if (!on) turnOff()
         requests.trySend(Unit)
+    }
+
+    /**
+     * For double Esc. Not at once, because the event queue's listeners hold no lock that lets them change the window.
+     */
+    fun switchSoon() {
+        ApplicationManager.getApplication().invokeLater({ if (listensForEscape) set(!wanted) }, ModalityState.nonModal())
     }
 
     @RequiresEdt
@@ -143,7 +157,8 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
     /** The file goes only when the settings it could repair are safely on disk themselves. */
     private suspend fun forget() {
         saveSettings(ApplicationManager.getApplication())
-        withContext(Dispatchers.IO) { ZenFile.delete() }
+        // Under the lock for writing, or a change that is still being written down would put the record back.
+        withContext(Dispatchers.IO) { synchronized(ZenFile) { ZenFile.delete() } }
     }
 
     private fun turnOn(before: Bars) {
@@ -151,7 +166,6 @@ internal class ZenMode(scope: CoroutineScope) : Disposable {
         isRevealed = false
         ended = false
         val session = Disposer.newDisposable(this, "zen mode").also { session = it }
-        ZenKeys(this).listen(session)
         ApplicationManager.getApplication().messageBus.connect(session)
             .subscribe(UISettingsListener.TOPIC, UISettingsListener { settingsMayHaveChanged() })
         Registry.get(DISTRACTION_FREE_MODE).addListener(object : RegistryValueListener {

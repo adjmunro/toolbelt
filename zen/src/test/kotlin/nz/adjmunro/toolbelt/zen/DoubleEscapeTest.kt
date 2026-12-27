@@ -17,6 +17,8 @@ import com.intellij.codeInsight.template.impl.TemplateManagerImpl
 import com.intellij.find.EditorSearchSession
 import com.intellij.ide.IdeEventQueue
 import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.ide.ui.UISettings
+import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.DataContext
 import com.intellij.openapi.actionSystem.IdeActions
 import com.intellij.openapi.editor.Caret
@@ -31,11 +33,16 @@ import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.openapi.extensions.ExtensionPointName
 import com.intellij.openapi.extensions.LoadingOrder
 import com.intellij.openapi.extensions.PluginId
+import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ui.popup.IdePopupEventDispatcher
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindowAnchor.BOTTOM
+import com.intellij.openapi.wm.ToolWindowAnchor.LEFT
+import com.intellij.testFramework.TestActionEvent
 import com.intellij.testFramework.replaceService
+import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import java.awt.AWTEvent
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
@@ -44,24 +51,34 @@ import java.awt.Window
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
+import java.nio.file.Files
 import java.util.stream.Stream
 import javax.swing.JDialog
+import javax.swing.JFrame
 import javax.swing.JPanel
 import javax.swing.JPopupMenu
 import javax.swing.MenuSelectionManager
+import javax.swing.SwingConstants
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
 
-/** Which presses of Esc count. The IDE's own handling of Esc runs for real, in an editor that thinks it has the focus. */
+/**
+ * Which presses of Esc switch zen mode on and off. The IDE's own handling of Esc runs for real, in an editor that
+ * thinks it has the focus.
+ */
 class DoubleEscapeTest : ZenTestCase() {
     private lateinit var editor: Editor
 
     /** Nothing here is on screen, so nothing can have the real focus. */
     private var focusOwner: Component? = null
     private var focusedWindow: Window? = null
+
+    /** Whether zen mode should be on by now. */
+    private var on = true
 
     override fun setUp() {
         super.setUp()
@@ -74,98 +91,149 @@ class DoubleEscapeTest : ZenTestCase() {
             override fun getFocusedWindow(): Window? = this@DoubleEscapeTest.focusedWindow
         })
         Disposer.register(testRootDisposable) { KeyboardFocusManager.setCurrentKeyboardFocusManager(real) }
+        frame.layeredPane.add(editor.component)
+        useFrameAsMainWindow()
         enter()
     }
 
-    fun `test twice in the editor counts, once doesn't, and neither is taken from the IDE`() {
-        assertFalse(escape().isConsumed)
-        assertFalse(zen.isRevealed)
-
-        assertFalse(escape().isConsumed)
-        assertTrue(zen.isRevealed)
-
-        escape()
-        assertTrue("a third is the first of the next pair", zen.isRevealed)
-        escape()
-        assertFalse(zen.isRevealed)
+    private fun useFrameAsMainWindow() {
+        zen.keys.mainWindow = { if (it === project) frame else null }
     }
 
-    fun `test two slow ones don't count`() {
+    private fun assertSwitches() {
+        on = !on
+        waitFor("zen mode to turn ${if (on) "on" else "off"}") { zen.isOn == on }
+        settle()
+    }
+
+    /** After an odd number of pairs at most, or one that wrongly switched could switch back unseen. */
+    private fun assertStays(message: String = "") {
+        giveItTime()
+        assertEquals(message, on, zen.isOn)
+    }
+
+    private fun turnOff() {
+        leave()
+        on = false
+    }
+
+    /** Once in zen mode and once outside it, because the same presses count both ways. [action] switches once. */
+    private fun bothWays(action: () -> Unit) = repeat(2) {
+        pause()
+        action()
+    }
+
+    /** What ends most tests, so that one about what doesn't count can't pass because nothing ever does. */
+    private fun assertTheNextPairSwitches() {
+        focusOwner = editor.contentComponent
+        focusedWindow = null
+        doubleEscape()
+        assertSwitches()
+    }
+
+    /** After an Esc that did a job: it doesn't count, so it takes two more. */
+    private fun assertOnlyTheNextTwoCount(message: String = "") {
+        escape()
+        assertStays(message)
+        escape()
+        assertSwitches()
+    }
+
+    fun `test twice in the editor switches, once doesn't, and neither is taken from the IDE`() = bothWays {
+        assertFalse(escape().isConsumed)
+        assertStays("once isn't enough")
+
+        assertFalse(escape().isConsumed)
+        assertSwitches()
+    }
+
+    fun `test a third Esc is only the first of the next pair`() = bothWays {
+        escape()
+        escape()
+        assertSwitches()
+
+        escape()
+        assertStays()
+    }
+
+    fun `test two slow ones don't count`() = bothWays {
         escape()
         wait(350)
         escape()
-        assertFalse(zen.isRevealed)
+        assertStays("too slow")
 
         pause()
         escape()
         wait(200)
         escape()
-        assertTrue("a leisurely pair is fine", zen.isRevealed)
+        assertSwitches()
     }
 
-    fun `test another key or a click in between`() {
+    fun `test another key or a click in between`() = bothWays {
         escape()
         key(KeyEvent.KEY_PRESSED, KeyEvent.VK_A, 'a')
         key(KeyEvent.KEY_RELEASED, KeyEvent.VK_A, 'a')
         escape()
-        assertFalse(zen.isRevealed)
+        assertStays("a key")
 
         pause()
         escape()
         send(MouseEvent(JPanel(), MouseEvent.MOUSE_PRESSED, 0, InputEvent.BUTTON1_DOWN_MASK, 1, 1, 1, false, MouseEvent.BUTTON1))
         escape()
-        assertFalse(zen.isRevealed)
+        assertStays("a click")
+
+        pause()
+        assertTheNextPairSwitches()
     }
 
-    fun `test holding the key down`() {
-        repeat(9) {
-            key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC)
-            assertFalse(zen.isRevealed)
-        }
+    fun `test holding the key down`() = bothWays {
+        // Few enough repeats that, counted as presses, they couldn't switch there and back.
+        repeat(3) { key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC) }
         key(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE, ESC)
+        assertStays("a held key is one press")
 
         pause()
         escape()
-        repeat(9) {
-            key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC)
-            assertTrue("a tap and then a hold is one pair", zen.isRevealed)
-        }
+        repeat(9) { key(KeyEvent.KEY_PRESSED, KeyEvent.VK_ESCAPE, ESC) }
         key(KeyEvent.KEY_RELEASED, KeyEvent.VK_ESCAPE, ESC)
+        assertSwitches()
+        assertStays("a tap and then a hold is one pair")
     }
 
-    fun `test shift Esc is another shortcut`() {
+    fun `test shift Esc is another shortcut`() = bothWays {
         escape(InputEvent.SHIFT_DOWN_MASK)
         escape(InputEvent.SHIFT_DOWN_MASK)
-        assertFalse(zen.isRevealed)
+        assertStays()
+
+        pause()
+        assertTheNextPairSwitches()
     }
 
-    fun `test one that clears the selection`() {
+    fun `test one that clears the selection`() = bothWays {
         editor.selectionModel.setSelection(0, 5)
 
         escape()
         assertFalse("Esc still does its job", editor.selectionModel.hasSelection())
-        escape()
-        assertFalse(zen.isRevealed)
-        escape()
-        assertTrue("the two after it count", zen.isRevealed)
+        assertOnlyTheNextTwoCount()
     }
 
-    fun `test one that goes back to a single caret`() {
+    fun `test one that goes back to a single caret`() = bothWays {
+        // The IDE keeps the newest caret, which the last round left at the start.
+        editor.caretModel.moveToOffset(editor.document.textLength)
         editor.caretModel.addCaret(editor.offsetToVisualPosition(0), false)
+        assertEquals(2, editor.caretModel.caretCount)
 
         escape()
         assertEquals("Esc still does its job", 1, editor.caretModel.caretCount)
-        escape()
-        assertFalse(zen.isRevealed)
-        escape()
-        assertTrue("the two after it count", zen.isRevealed)
+        assertOnlyTheNextTwoCount()
     }
 
     /** A real bulb needs a window on screen. This one does the same: Esc is on while it shows, and does nothing. */
-    private fun useLightBulb() {
+    private fun useLightBulb(onHide: () -> Unit = {}) {
         project.replaceService(IntentionsUI::class.java, object : IntentionsUIImpl(project) {
             override fun hide() {
                 LightBulb.isShowing = false
+                onHide()
             }
         }, testRootDisposable)
         val bean = EditorActionHandlerBean()
@@ -179,16 +247,19 @@ class DoubleEscapeTest : ZenTestCase() {
 
     fun `test one that only hides a light bulb counts`() {
         useLightBulb()
-        assertTrue(escape().isConsumed)
-        escape()
-        assertTrue(zen.isRevealed)
+        bothWays {
+            LightBulb.isShowing = true
+            assertTrue(escape().isConsumed)
+            escape()
+            assertSwitches()
 
-        pause()
-        LightBulb.isShowing = true
-        editor.selectionModel.setSelection(0, 5)
-        escape()
-        escape()
-        assertTrue("but clearing a selection is still a job", zen.isRevealed)
+            pause()
+            LightBulb.isShowing = true
+            editor.selectionModel.setSelection(0, 5)
+            escape()
+            escape()
+            assertStays("but clearing a selection is still a job")
+        }
     }
 
     class LightBulb(private val next: EditorActionHandler) : EditorActionHandler() {
@@ -213,33 +284,32 @@ class DoubleEscapeTest : ZenTestCase() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             if (InlineCompletion.getHandlerOrNull(editor) == null) InlineCompletion.install(editor as EditorEx, scope)
-            InlineCompletion.getHandlerOrNull(editor)!!
-                .invoke(InlineCompletionEvent.DirectCall(editor, editor.caretModel.currentCaret))
             fun isShowing() = InlineCompletionContext.getOrNull(editor)?.isCurrentlyDisplaying() == true
-            waitFor("the suggestion") { isShowing() }
             useLightBulb()
+            bothWays {
+                InlineCompletion.getHandlerOrNull(editor)!!
+                    .invoke(InlineCompletionEvent.DirectCall(editor, editor.caretModel.currentCaret))
+                waitFor("the suggestion") { isShowing() }
+                LightBulb.isShowing = true
 
-            escape()
-            assertFalse("Esc still does its job", isShowing())
-            escape()
-            assertFalse(zen.isRevealed)
+                escape()
+                assertFalse("Esc still does its job", isShowing())
+                assertOnlyTheNextTwoCount()
+            }
         } finally {
             InlineCompletion.remove(editor)
             scope.cancel()
         }
     }
 
-    fun `test one that clears highlighted usages`() {
+    fun `test one that clears highlighted usages`() = bothWays {
         val marks = mutableListOf<RangeHighlighter>()
         HighlightManager.getInstance(project)
             .addOccurrenceHighlight(editor, 0, 3, EditorColors.SEARCH_RESULT_ATTRIBUTES, HighlightManager.HIDE_BY_ESCAPE, marks)
 
         escape()
         assertFalse("Esc still does its job", marks.single().isValid)
-        escape()
-        assertFalse(zen.isRevealed)
-        escape()
-        assertTrue("the two after it count", zen.isRevealed)
+        assertOnlyTheNextTwoCount()
     }
 
     fun `test one that ends a live template`() {
@@ -249,19 +319,18 @@ class DoubleEscapeTest : ZenTestCase() {
         template.addVariable("A", ConstantNode("x"), true)
         template.addTextSegment(" ")
         template.addVariable("B", ConstantNode("y"), true)
-        templates.startTemplate(editor, template)
-        editor.selectionModel.removeSelection()
-        assertNotNull(templates.getActiveTemplate(editor))
+        bothWays {
+            templates.startTemplate(editor, template)
+            editor.selectionModel.removeSelection()
+            assertNotNull(templates.getActiveTemplate(editor))
 
-        escape()
-        assertNull("Esc still does its job", templates.getActiveTemplate(editor))
-        escape()
-        assertFalse(zen.isRevealed)
-        escape()
-        assertTrue("the two after it count", zen.isRevealed)
+            escape()
+            assertNull("Esc still does its job", templates.getActiveTemplate(editor))
+            assertOnlyTheNextTwoCount()
+        }
     }
 
-    fun `test one that goes to a popup`() {
+    fun `test one that goes to a popup`() = bothWays {
         val popup = object : IdePopupEventDispatcher {
             override fun dispatch(event: AWTEvent) = false
             override fun getComponent(): Component = object : JPanel() {
@@ -279,124 +348,387 @@ class DoubleEscapeTest : ZenTestCase() {
         } finally {
             popups.remove(popup)
         }
-        onlyTheNextTwoCount()
+        assertOnlyTheNextTwoCount()
     }
 
-    fun `test one that goes to a menu`() {
+    fun `test one that goes to a menu`() = bothWays {
         MenuSelectionManager.defaultManager().selectedPath = arrayOf(JPopupMenu())
         escape()
         MenuSelectionManager.defaultManager().clearSelectedPath()
-        onlyTheNextTwoCount()
+        assertOnlyTheNextTwoCount()
     }
 
-    fun `test one that goes to a dialog`() {
+    fun `test one that goes to a modal dialog`() = bothWays {
         val dialog = JDialog(frame, true)
         focusedWindow = dialog
         escape()
         focusedWindow = null
         dialog.dispose()
-        onlyTheNextTwoCount()
+        assertOnlyTheNextTwoCount()
     }
 
-    fun `test one that something other than an editor uses`() {
-        focusOwner = JPanel()
-        IdeEventQueue.getInstance().addDispatcher(consumeEscape { }, testRootDisposable)
-        repeat(4) {
-            escape()
-            assertFalse(zen.isRevealed)
-        }
+    fun `test one that something other than an editor uses`() = bothWays {
+        val component = JPanel()
+        frame.layeredPane.add(component)
+        focusOwner = component
+        val using = Disposer.newDisposable(testRootDisposable)
+        IdeEventQueue.getInstance().addDispatcher(consumeEscape { }, using)
+        repeat(3) { escape() }
+        assertStays()
+
+        Disposer.dispose(using)
+        pause()
+        assertTheNextPairSwitches()
     }
 
     fun `test one that closes what had the focus, such as a diff`() {
         val diff = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.DIFF)
         try {
-            focusOwner = diff.contentComponent
-            escape()
-            focusOwner = editor.contentComponent
-            onlyTheNextTwoCount()
+            frame.layeredPane.add(diff.component)
+            bothWays {
+                focusOwner = diff.contentComponent
+                escape()
+                focusOwner = editor.contentComponent
+                assertOnlyTheNextTwoCount()
+            }
         } finally {
             EditorFactory.getInstance().releaseEditor(diff)
         }
     }
 
-    private fun onlyTheNextTwoCount() {
-        escape()
-        assertFalse(zen.isRevealed)
-        escape()
-        assertTrue(zen.isRevealed)
-    }
-
-    fun `test one that closes the search bar`() {
+    fun `test one that closes the search bar`() = bothWays {
         EditorSearchSession.start(editor, project)
 
         escape()
         assertNull("Esc still does its job", EditorSearchSession.get(editor))
-        escape()
-        assertFalse(zen.isRevealed)
-        escape()
-        assertTrue("the two after it count", zen.isRevealed)
+        assertOnlyTheNextTwoCount()
     }
 
-    fun `test one from a tool window, where the first takes the focus to the editor`() {
-        focusInToolWindow { focusOwner = editor.contentComponent }
-        editor.selectionModel.setSelection(0, 5)
-        zen.toggleRevealed()
+    /** Someone who opened Project with ⌘1 presses it to get back to the code. */
+    fun `test one that takes the focus from a tool window to the editor doesn't count, not even as the first`() {
+        val focus = focusInToolWindow { focusOwner = editor.contentComponent }
+        bothWays {
+            focus()
+            escape()
+            assertOnlyTheNextTwoCount()
+        }
+    }
 
-        escape()
-        assertTrue(zen.isRevealed)
-        escape()
-        assertFalse("even though it had a selection to clear", zen.isRevealed)
+    fun `test twice in a tool window`() {
+        val toolWindow = toolWindow("Project", LEFT, visible = false)
+        val inside = JPanel()
+        toolWindow.component.add(inside)
+        bothWays {
+            // With the focus, or zen mode hides it again.
+            toolWindow.activate(null)
+            settle()
+            assertTrue(toolWindow.isVisible)
+            assertSame("or this tests nothing", frame, SwingUtilities.getWindowAncestor(inside))
+            focusOwner = inside
+            repeat(3) { escape() }
+            assertStays()
+
+            pause()
+            assertTheNextPairSwitches()
+        }
     }
 
     fun `test one that a program in the terminal gets`() {
-        focusInToolWindow { }
-        zen.toggleRevealed()
+        val focus = focusInToolWindow { }
+        bothWays {
+            focus()
+            repeat(3) { escape() }
+            assertStays("so you can press it twice in vim")
 
-        repeat(4) {
-            escape()
-            assertTrue("so you can press it twice in vim", zen.isRevealed)
+            pause()
+            assertTheNextPairSwitches()
         }
     }
 
     fun `test one in a terminal in an editor tab`() {
         val terminal = EditorFactory.getInstance().createEditor(editor.document, project, EditorKind.CONSOLE)
         try {
-            focusOwner = terminal.contentComponent
-            repeat(4) {
-                escape()
-                assertFalse(zen.isRevealed)
+            frame.layeredPane.add(terminal.component)
+            bothWays {
+                focusOwner = terminal.contentComponent
+                repeat(3) { escape() }
+                assertStays()
+
+                pause()
+                assertTheNextPairSwitches()
             }
         } finally {
             EditorFactory.getInstance().releaseEditor(terminal)
         }
     }
 
-    fun `test it can be switched off, and does nothing outside zen mode`() {
-        settings.change { it.copy(doubleEscape = false) }
-        doubleEscape()
-        assertFalse(zen.isRevealed)
-        settings.change { it.copy(doubleEscape = true) }
-        doubleEscape()
-        assertTrue(zen.isRevealed)
+    /** As a dialog that isn't modal, and as a diff, a palette or a tool window in a window of its own. */
+    fun `test in a window other than the main one`() = bothWays {
+        for (window in listOf(JDialog(frame, false), JFrame())) {
+            val inside = JPanel()
+            window.contentPane.add(inside)
+            focusOwner = inside
+            focusedWindow = window
+            pause()
+            repeat(3) { escape() }
+            assertStays(window.javaClass.simpleName)
 
+            // The first one closes it, so only the second was for the editor.
+            pause()
+            escape()
+            focusOwner = editor.contentComponent
+            focusedWindow = null
+            escape()
+            assertStays("closing a ${window.javaClass.simpleName}")
+            window.dispose()
+        }
+        pause()
+        assertTheNextPairSwitches()
+    }
+
+    fun `test with no file open it can be left, or you would be stuck, but not turned on`() {
+        val files = FileEditorManager.getInstance(project)
+        val file = myFixture.file.virtualFile
+        val inside = JPanel()
+        frame.layeredPane.add(inside)
+        files.closeFile(file)
+        focusOwner = inside
+
+        doubleEscape()
+        assertSwitches()
+        doubleEscape()
+        assertStays("there would be nothing left on screen")
+
+        editor = files.openTextEditor(OpenFileDescriptor(project, file), true)!!
+        frame.layeredPane.add(editor.component)
+        pause()
+        assertTheNextPairSwitches()
+    }
+
+    fun `test with nothing focused it can be left, but not turned on`() {
+        focusOwner = null
+        val other = JFrame()
+        focusedWindow = other
+        doubleEscape()
+        assertStays("another window")
+        other.dispose()
+
+        focusedWindow = null
+        doubleEscape()
+        assertSwitches()
+        doubleEscape()
+        assertStays()
+
+        focusedWindow = frame
+        doubleEscape()
+        assertStays("also in the main window")
+    }
+
+    fun `test a file that is only open in another window is not enough to turn it on`() {
+        turnOff()
+        val other = JFrame()
+        other.contentPane.add(editor.component)
+        val inside = JPanel()
+        frame.layeredPane.add(inside)
+        focusOwner = inside
+        doubleEscape()
+        assertStays()
+
+        frame.layeredPane.add(editor.component)
+        other.dispose()
+        pause()
+        assertTheNextPairSwitches()
+    }
+
+    fun `test off, on and off again by double Esc alone puts everything back each time`() {
+        turnOff()
+        settings.change { it.copy(hideTabs = true) }
+        val before = Bars(toolbar = true, navigationBar = false, statusBar = true, buttonStrips = true, tabs = SwingConstants.LEFT)
+        setBars(before)
+        toolWindow("Project", LEFT)
+        toolWindow("Structure", LEFT, split = true)
+        toolWindow("Terminal", BOTTOM)
+        val shown = visible()
+
+        repeat(3) {
+            doubleEscape()
+            assertSwitches()
+            assertEquals(everythingHidden.copy(tabs = UISettings.TABS_NONE), bars)
+            assertEmpty(visible())
+
+            doubleEscape()
+            assertSwitches()
+            assertEquals(before, bars)
+            assertEquals(shown, visible())
+            waitFor("the record to go") { !Files.exists(ZenFile.path) }
+        }
+    }
+
+    fun `test four quick Escs end up where they started`() {
+        toolWindow("Project", LEFT, visible = false)
+        repeat(4) { escape() }
+        settle()
+        waitFor("zen mode to be on again") { zen.isOn }
+        giveItTime()
+        assertTrue(zen.isOn)
+
+        escape()
+        escape()
+        settle()
+        assertFalse("the pairs do switch", zen.isOn)
+
+        turnOff()
+        val before = bars
+        pause()
+        escape()
+        escape()
+        settle()
+        escape()
+        escape()
+        assertStays()
+        assertEquals(before, bars)
+        assertFalse(Files.exists(ZenFile.path))
+    }
+
+    fun `test a second pair while it is still being turned on calls it off`() {
+        turnOff()
+        toolWindow("Project", LEFT)
+        val before = bars
+        zen.set(true)
+        assertFalse("it takes a moment", zen.isOn)
+
+        // Leaving, so it needs no open file or focus.
+        focusOwner = null
+        doubleEscape()
+
+        settle()
+        assertStays()
+        assertEquals(before, bars)
+        assertEquals(setOf("Project"), visible())
+        waitFor("the record to go") { !Files.exists(ZenFile.path) }
+
+        pause()
+        assertTheNextPairSwitches()
+    }
+
+    fun `test turned on in the menu and off with double Esc, and the other way round`() {
+        turnOff()
+        val before = bars
+        val item = ActionManager.getInstance().getAction("nz.adjmunro.toolbelt.zen.Toggle")
+        fun choose() = item.actionPerformed(TestActionEvent.createTestEvent(item))
+
+        choose()
+        assertSwitches()
+        doubleEscape()
+        assertSwitches()
+        assertEquals(before, bars)
+
+        doubleEscape()
+        assertSwitches()
+        choose()
+        assertSwitches()
+        assertEquals(before, bars)
+    }
+
+    fun `test left on when the IDE stopped, it is left with double Esc after the start`() {
+        turnOff()
+        toolWindow("Project", LEFT)
+        val before = bars
+        enter()
+        on = true
+
+        killAndRestart()
+        useFrameAsMainWindow()
+        doubleEscape()
+        assertSwitches()
+        assertEquals(before, bars)
+        assertEquals(setOf("Project"), visible())
+    }
+
+    fun `test Esc is counted once however often zen mode has been on`() {
+        turnOff()
+        enter()
         leave()
         doubleEscape()
-        assertFalse(zen.isRevealed)
+        assertSwitches()
+
+        val old = zen
+        killAndRestart()
+        useFrameAsMainWindow()
+        doubleEscape()
+        assertSwitches()
+        assertTrue("nobody is listening for the old one", old.isOn)
+        doubleEscape()
+        assertSwitches()
     }
 
-    /** Has the focus in a tool window. There, something consumes Esc and then does [onEscape]. */
-    private fun focusInToolWindow(onEscape: () -> Unit) {
+    fun `test it can be switched off`() {
+        settings.change { it.copy(doubleEscape = false) }
+        doubleEscape()
+        assertStays("in zen mode")
+        turnOff()
+        doubleEscape()
+        assertStays("outside it")
+
+        settings.change { it.copy(doubleEscape = true) }
+        bothWays { assertTheNextPairSwitches() }
+    }
+
+    fun `test switching the feature off, and on again`() {
+        ToolbeltSettings.getInstance().setEnabled(ZenFeature.id, false)
+        waitFor("zen mode to end") { !zen.isOn }
+        on = false
+        doubleEscape()
+        assertStays()
+
+        ToolbeltSettings.getInstance().setEnabled(ZenFeature.id, true)
+        assertStays()
+        bothWays { assertTheNextPairSwitches() }
+    }
+
+    fun `test Esc is left alone while double Esc is not wanted`() {
+        var hidden = 0
+        useLightBulb { hidden++ }
+        fun hiddenByEsc(): Int {
+            hidden = 0
+            LightBulb.isShowing = true
+            pause()
+            escape()
+            return hidden
+        }
+
+        assertEquals("in zen mode", 1, hiddenByEsc())
+        settings.change { it.copy(doubleEscape = false) }
+        assertEquals("switched off", 0, hiddenByEsc())
+        settings.change { it.copy(doubleEscape = true) }
+
+        turnOff()
+        assertEquals("outside zen mode", 1, hiddenByEsc())
+        settings.change { it.copy(doubleEscape = false) }
+        assertEquals("switched off", 0, hiddenByEsc())
+        settings.change { it.copy(doubleEscape = true) }
+        ToolbeltSettings.getInstance().setEnabled(ZenFeature.id, false)
+        assertEquals("feature off", 0, hiddenByEsc())
+    }
+
+    /**
+     * A tool window in which something consumes Esc and then does [onEscape]. The result puts the focus there, which
+     * opens it if need be.
+     */
+    private fun focusInToolWindow(onEscape: () -> Unit): () -> Unit {
         val toolWindow = toolWindow("Terminal", BOTTOM, visible = false)
-        toolWindow.activate(null)
         val inside = JPanel()
         toolWindow.component.add(inside)
-        focusOwner = inside
-        IdeEventQueue.getInstance().addDispatcher(consumeEscape { if (focusOwner === inside) onEscape() }, testRootDisposable)
+        IdeEventQueue.getInstance().addDispatcher(consumeEscape({ focusOwner === inside }, onEscape), testRootDisposable)
+        return {
+            toolWindow.activate(null)
+            focusOwner = inside
+        }
     }
 
-    private fun consumeEscape(then: () -> Unit) = object : IdeEventQueue.NonLockedEventDispatcher {
+    private fun consumeEscape(wanted: () -> Boolean = { true }, then: () -> Unit) = object : IdeEventQueue.NonLockedEventDispatcher {
         override fun dispatch(e: AWTEvent): Boolean {
-            if (e is KeyEvent && e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_ESCAPE) {
+            if (e is KeyEvent && e.id == KeyEvent.KEY_PRESSED && e.keyCode == KeyEvent.VK_ESCAPE && wanted()) {
                 e.consume()
                 then()
             }

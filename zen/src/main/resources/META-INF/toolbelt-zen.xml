@@ -3,7 +3,7 @@
     <feature
         id="zen"
         displayName="Zen mode"
-        description="Only your open files. Double Esc brings the tool windows back."/>
+        description="Only your open files. Double Esc turns it on and off."/>
   </extensions>
 
   <extensions defaultExtensionNs="com.intellij">
@@ -38,14 +38,14 @@
         id="nz.adjmunro.toolbelt.zen.Toggle"
         class="nz.adjmunro.toolbelt.zen.ToggleZenModeAction"
         text="Toolbelt Zen Mode"
-        description="Show only your open files, and bring the tool windows back with double Esc">
+        description="Show only your open files. Double Esc turns this on and off too">
       <add-to-group group-id="ToggleFullScreenGroup" anchor="after" relative-to-action="ToggleZenMode"/>
     </action>
     <action
         id="nz.adjmunro.toolbelt.zen.Reveal"
         class="nz.adjmunro.toolbelt.zen.RevealToolWindowsAction"
         text="Show or Hide Tool Windows in Zen Mode"
-        description="Bring back what Toolbelt Zen Mode has hidden, or hide it again">
+        description="Bring back what Toolbelt Zen Mode has hidden without leaving it, or hide it again">
       <add-to-group group-id="ToggleFullScreenGroup" anchor="after" relative-to-action="nz.adjmunro.toolbelt.zen.Toggle"/>
     </action>
   </actions>
