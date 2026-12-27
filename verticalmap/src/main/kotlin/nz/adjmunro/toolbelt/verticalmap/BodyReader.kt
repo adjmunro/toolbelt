@@ -26,6 +26,7 @@ import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaReceiverParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolOrigin
 import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
+import org.jetbrains.kotlin.analysis.api.types.KaFunctionType
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.analysis.api.types.receiverType
@@ -47,6 +48,7 @@ import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtFunctionType
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -315,7 +317,7 @@ internal class BodyReader(
         is KaExplicitReceiverValue -> expression(value.expression, value.type)
         is KaImplicitReceiverValue -> when (val symbol = value.symbol) {
             is KaClassSymbol -> thisClass(symbol.source, value.type)
-            is KaReceiverParameterSymbol -> if (symbol.owningCallableSymbol.psi == declaration) extensionReceiver(value.type) else of(value.type)
+            is KaReceiverParameterSymbol -> if (symbol.owningCallableSymbol.psi == declaration) extensionReceiver(value.type) else blockReceiver(symbol.owningCallableSymbol.psi) ?: of(value.type)
             else -> of(value.type)
         }
         else -> of(value.type)
@@ -329,6 +331,7 @@ internal class BodyReader(
             is KtSuperExpression -> return ReadReceiver(Receiver.Super)
             is KtThisExpression -> return when (val target = expression.instanceReference.mainReference.resolve()) {
                 is KtClassOrObject -> thisClass(target, type)
+                is KtFunctionLiteral -> blockReceiver(target) ?: of(type)
                 is KtDeclaration -> if (target == declaration) extensionReceiver(type) else of(type)
                 else -> if (target != null && declaration.isAncestor(target) && (declaration as? KtNamedFunction)?.receiverTypeReference?.isAncestor(target) == true) extensionReceiver(type) else of(type)
             }
@@ -347,6 +350,38 @@ internal class BodyReader(
         val shown = (found.receiver as Receiver.Of).type
         val exact = narrower?.toPlace()?.takeIf { shown.isAbstract && !it.isAbstract } ?: shown
         return ReadReceiver(Receiver.Of(exact, kept?.annotationTexts().orEmpty()), found.typeParameter)
+    }
+
+    /**
+     * What `this` is in a block, if the function that runs the block says so. One that takes a `T` and a block for a `T`, as
+     * `apply` and `with` do, has no other `T` to run it on. One for a certain class has to show that it uses its own `this`.
+     * Without this, code in a base class would lead to every other class below it.
+     */
+    context(_: KaSession)
+    private fun blockReceiver(block: PsiElement?): ReadReceiver? {
+        val lambda = block?.parent as? KtLambdaExpression ?: return null
+        val call = lambda.callItIsFor()?.functionCall() ?: return null
+        val parameter = call.valueArgumentMapping.entries.firstOrNull { it.key.isAncestor(lambda) }?.value?.symbol ?: return null
+        val wanted = (parameter.returnType as? KaFunctionType)?.receiverType ?: return null
+        val on = call.partiallyAppliedSymbol.let { it.extensionReceiver ?: it.dispatchReceiver }
+        if (wanted is KaTypeParameterType) {
+            fun isWanted(type: KaType?) = (type as? KaTypeParameterType)?.symbol == wanted.symbol
+            if (isWanted(call.symbol.receiverParameter?.returnType)) return on?.let { receiver(it) }
+            val argument = call.valueArgumentMapping.entries.firstOrNull { isWanted(it.value.symbol.returnType) }?.key ?: return null
+            return expression(argument, argument.expressionType)
+        }
+        val function = call.symbol.source as? KtNamedFunction ?: return null
+        val isSameClass = wanted.sourceClass().let { it != null && it == on?.type?.sourceClass() || it == function.ownerClass() }
+        return if (isSameClass && function.runsOnThis((parameter.psi as? KtParameter)?.name)) on?.let { receiver(it) } else null
+    }
+
+    /** Whether it only calls [block], one of its parameters, as `block()`, `this.block()` or `block(this)`. */
+    private fun KtNamedFunction.runsOnThis(block: String?): Boolean {
+        val calls = bodyExpression?.collectDescendantsOfType<KtCallExpression> { it.calleeExpression?.text == block }.orEmpty()
+        return calls.isNotEmpty() && calls.all { call ->
+            val on = (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == call }?.receiverExpression
+            on is KtThisExpression || on == null && call.valueArguments.firstOrNull()?.getArgumentExpression().let { it == null || it is KtThisExpression }
+        }
     }
 
     context(_: KaSession)

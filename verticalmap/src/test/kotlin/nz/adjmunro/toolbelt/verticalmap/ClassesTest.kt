@@ -452,6 +452,66 @@ class ClassesTest : VerticalMapTestCase() {
         """,
     )
 
+    private fun siblings(helper: String) = """
+        // file: app/Cards.kt
+        interface CardApi { @GET("a") suspend fun <caret>a(): Int; @GET("b") suspend fun b(): Int }
+        $helper
+        abstract class Viewer : ViewModel() {
+            abstract var current: Deferred<Int>
+            fun play() { launchSafely { println(current.await()) } }
+            fun runOnThis(block: suspend Viewer.() -> Unit) { viewModelScope.launch { block() } }
+        }
+        class PreviewViewModel(private val api: CardApi) : Viewer() { override var current: Deferred<Int> = viewModelScope.async { api.a() } }
+        class ReviewViewModel(private val api: CardApi) : Viewer() { override var current: Deferred<Int> = viewModelScope.async { api.b() } }
+        abstract class ViewerFragment : Fragment() { abstract val model: Viewer; fun click() { model.play() } }
+        class PreviewFragment(override val model: PreviewViewModel) : ViewerFragment()
+        class ReviewFragment(override val model: ReviewViewModel) : ViewerFragment()
+    """
+
+    private val sibling = """
+        start: app.CardApi.a
+
+        boxes
+        ui      app.PreviewFragment : click
+        vm      app.PreviewViewModel (app.Viewer) : current, play
+        end     app.CardApi : a
+
+        arrows
+        app.PreviewFragment -> app.PreviewViewModel
+        app.PreviewViewModel -> app.CardApi
+    """
+
+    fun `test rule 9 - in a block with the object as its receiver`() =
+        check(siblings("fun <T : ViewModel> T.launchSafely(block: suspend T.() -> Unit) { viewModelScope.launch { block() } }"), sibling)
+
+    fun `test rule 9 - in a block of a function for the base class, which runs it on itself`() =
+        check(siblings("fun Viewer.launchSafely(block: suspend Viewer.() -> Unit) { viewModelScope.launch { this@launchSafely.block() } }"), sibling)
+
+    fun `test rule 9 - in a block of a function in the base class, which runs it on itself`() =
+        check(siblings("").replace("launchSafely {", "runOnThis {"), sibling)
+
+    fun `test rule 9 - in a block of a function that runs it on another object, that is not this one`() = check(
+        siblings("fun Viewer.launchFor(other: Viewer, block: suspend Viewer.() -> Unit) { viewModelScope.launch { other.block() } }")
+            .replace("launchSafely {", "launchFor(TODO()) {"),
+        """
+        start: app.CardApi.a
+
+        boxes
+        ui      app.ReviewFragment : click
+        vm      app.PreviewViewModel (app.Viewer) : current
+        vm      app.ReviewViewModel (app.Viewer) : play
+        end     app.CardApi : a
+
+        arrows
+        app.PreviewViewModel -> app.CardApi
+        app.ReviewFragment -> app.ReviewViewModel
+        app.ReviewViewModel -> app.PreviewViewModel
+        """,
+    )
+
+    fun `test rule 9 - in a block that gets the object from with`() =
+        check(siblings("").replace("launchSafely { println(current.await()) }", "viewModelScope.launch { with(this@Viewer) { println(current.await()) } }"), sibling)
+
     private val users = """
         // file: app/Users.kt
         interface UserApi { @GET("me") suspend fun <caret>me(): Int }
