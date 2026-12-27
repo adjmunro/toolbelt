@@ -22,6 +22,9 @@ data class VerticalMap(
     val leadsNowhere: Boolean,
 )
 
+/** With more boxes than this, a map is too big to take in, and some of them close. */
+const val MANY_BOXES: Int = 25
+
 /** Where a box goes, from left to right. */
 enum class Part { UI, VIEW_MODEL, MIDDLE, END }
 
@@ -31,6 +34,11 @@ data class MapBox(
     val part: Part,
     /** For [Part.END], whether that is the network and not storage. */
     val isNetwork: Boolean,
+    /**
+     * For [Part.MIDDLE], whether a ViewModel names it, on this map or not. It then has a map of its own, and can close on one
+     * that has too many boxes. Finding out takes a search, so it is only true if there are more than [MANY_BOXES].
+     */
+    val isAskedByViewModels: Boolean,
     /** Interfaces that share the box, because this is what callers get for them. */
     val interfaces: List<String>,
     /** Only those on the path. Empty for a box that is a function itself. */

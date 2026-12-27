@@ -82,11 +82,22 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
             .map { (type, uses) -> MapData(type, uses.first().first.code, uses.map { it.second }.distinct().sortedWith(SPOTS)) }
         return VerticalMap(
             name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name },
-            calls = drawing.calls.map { (from, to) -> MapCall(from.spot(), to.spot()) }.filter { it.from != it.to && it.from.box in shown && it.to.box in shown }
-                .distinct().sortedWith(compareBy<MapCall, MapSpot>(SPOTS) { it.from }.thenBy(SPOTS) { it.to }),
+            calls = calls(drawing, shown),
             startsAt = steps.map { step -> if (definition != null || start.member.isInit) MapSpot(step.place.name, null) else step.spot() }.distinct(),
             leadsNowhere = drawing.leadsNowhere,
         )
+    }
+
+    private suspend fun calls(drawing: Walk.Drawing, shown: Set<String>): List<MapCall> {
+        val calls = drawing.calls.mapTo(LinkedHashSet()) { (from, to) -> MapCall(from.spot(), to.spot()) }
+        // What fills a table only looks for the way to a box that is there already, and not for who calls its function there.
+        val called = calls.mapTo(HashSet()) { it.to }
+        val steps = drawing.steps.groupBy { it.place.name }
+        val callers = drawing.arrows.keys.groupBy({ it.second.name }, { it.first.name }).mapValues { it.value.distinct() }
+        for (step in drawing.steps) if (step.spot() !in called && walk.part(step) != Part.UI) {
+            for (from in callers[step.place.name].orEmpty().flatMap { steps[it].orEmpty() }) if (walk.leadsTo(from, step)) calls += MapCall(from.spot(), step.spot())
+        }
+        return calls.filter { it.from != it.to && it.from.box in shown && it.to.box in shown }.sortedWith(compareBy<MapCall, MapSpot>(SPOTS) { it.from }.thenBy(SPOTS) { it.to })
     }
 
     private fun Step.spot() = MapSpot(place.name, member.name?.takeIf { place.isClass })
@@ -113,15 +124,18 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
         val places = drawing.steps.groupBy { it.place.name }.toSortedMap()
         // A class that leads nowhere is still what the user asked for.
         for (step in start) places.putIfAbsent(step.place.name, emptyList())
+        val hasMany = places.size > MANY_BOXES
         return places.map { (name, steps) ->
             val box = steps.map { it.place }.ifEmpty { start.map { it.place }.filter { it.name == name } }.distinct()
             val provided = box.filter { it.isClass }.flatMap { providers(it) }
             val interfaces = box.flatMap { place -> drawing.interfaces[place].orEmpty().filter { it in code.parents(place) } }.map { it.name }.toSet()
             val byDi = provided.flatMap { it.second }.map { it.name }.toSet()
+            val part = steps.map { walk.part(it) }.minOrNull() ?: walk.part(box.first())
             MapBox(
                 name = name,
-                part = steps.map { walk.part(it) }.minOrNull() ?: walk.part(box.first()),
+                part = part,
                 isNetwork = box.any { walk.reach(it) == Reach.NETWORK },
+                isAskedByViewModels = hasMany && part == Part.MIDDLE && box.any { walk.isAskedByViewModels(it) },
                 interfaces = (interfaces.intersect(byDi).ifEmpty { byDi }.ifEmpty { interfaces } - name).sorted(),
                 functions = steps.filter { it.place.isClass && !it.member.isInit }.groupBy({ it.member.name!! }, { it.member.code })
                     .map { (function, code) -> MapFunction(function, code.distinct()) }.sortedBy { it.name },

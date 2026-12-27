@@ -208,6 +208,13 @@ internal class Walk(
         hosts == 1
     }.also { shared[place] = it }
 
+    /** Whether any ViewModel names [place], or an interface that it goes by. */
+    suspend fun isAskedByViewModels(place: Place): Boolean = place.isClass && (listOf(place) + code.parents(place)).any { type ->
+        val users = ConcurrentHashMap.newKeySet<Place>()
+        code.sitesOfClass(type) { site -> if (site.place.isClass && isViewModel(site.place)) users += site.place }
+        users.isNotEmpty()
+    }
+
     private suspend fun takesAllStateFrom(viewModel: Place, place: Place): Boolean {
         val shown = code.steps(viewModel).associateWith { code.shown(it.member) }.filterValues { it != Code.Shown.NOT }
         return shown.isNotEmpty() && shown.all { (step, how) ->
@@ -229,6 +236,9 @@ internal class Walk(
     // Rule 6 goes over the same ground again, once for each function that may fill a table.
     private suspend fun below(step: Step): Links = below[step] ?: findBelow(step).also { below[step] = it }
     private suspend fun above(step: Step): Links = above[step] ?: findAbove(step).also { above[step] = it }
+
+    /** Whether the code of [from] uses [to]. */
+    suspend fun leadsTo(from: Step, to: Step): Boolean = below(from).to.any { it.step.place == to.place && it.step.member == to.member }
 
     private suspend fun findBelow(step: Step): Links {
         // Rule 4: the first network or storage class is the end.

@@ -125,4 +125,33 @@ class CallsTest : VerticalMapTestCase() {
         )
         assertEquals(listOf("BookApi"), map.boxes.filter { it.isNetwork }.map { it.name.substringAfterLast('.') })
     }
+
+    /** The path that fills the table stops at the ViewModel, as that is on the map already. Its button is no less on the way. */
+    fun `test the screen leads to what it calls on a box that was there already`() = checkCalls(
+        """
+        // file: app/Books.kt
+        interface BookApi { @GET("books") suspend fun fetch(): Int }
+        @Entity data class BookEntity(val title: String)
+        @Dao interface BookDao {
+            @Query("SELECT * FROM BookEntity") fun <caret>getAll(): Flow<List<BookEntity>>
+            @Insert suspend fun insert(books: List<BookEntity>)
+        }
+        class BookSync(private val api: BookApi, private val dao: BookDao) { suspend fun sync() { api.fetch(); dao.insert(emptyList()) } }
+        class BookViewModel(dao: BookDao, private val sync: BookSync) : ViewModel() {
+            val books = dao.getAll()
+            fun refresh() { viewModelScope.launch { sync.sync() } }
+        }
+        class BookFragment(private val viewModel: BookViewModel) : Fragment() {
+            fun show() { println(viewModel.books); viewModel.refresh() }
+        }
+        """,
+        """
+        BookFragment.show > BookViewModel.books
+        BookFragment.show > BookViewModel.refresh
+        BookSync.sync > BookApi.fetch
+        BookSync.sync > BookDao.insert
+        BookViewModel.books > BookDao.getAll
+        BookViewModel.refresh > BookSync.sync
+        """,
+    )
 }
