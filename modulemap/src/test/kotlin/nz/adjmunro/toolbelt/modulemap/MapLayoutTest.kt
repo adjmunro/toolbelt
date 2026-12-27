@@ -1,6 +1,8 @@
 package nz.adjmunro.toolbelt.modulemap
 
 import junit.framework.TestCase
+import nz.adjmunro.toolbelt.canvas.Bounds
+import nz.adjmunro.toolbelt.canvas.Curve
 import kotlin.random.Random
 
 /** Where the boxes go. */

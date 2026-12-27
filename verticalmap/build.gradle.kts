@@ -17,6 +17,7 @@ val kotlinLibraries = files(
 )
 
 dependencies {
+    implementation(project(":canvas"))
     implementation(project(":gradlemodel"))
     testImplementation(testFixtures(project(":gradlemodel")))
     "standInsCompileOnly"(kotlinLibraries)

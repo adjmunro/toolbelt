@@ -5,6 +5,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":canvas"))
     implementation(project(":gradlemodel"))
     testImplementation(testFixtures(project(":gradlemodel")))
     intellijPlatform {

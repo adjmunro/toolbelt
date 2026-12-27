@@ -1,4 +1,4 @@
-package nz.adjmunro.toolbelt.modulemap
+package nz.adjmunro.toolbelt.canvas
 
 import com.intellij.ui.ColorUtil
 import com.intellij.ui.JBColor
@@ -7,7 +7,7 @@ import com.intellij.util.ui.UIUtil
 import java.awt.Color
 
 /** The theme's own colours, except for the tints. A theme has too few of those to tell more than a handful of groups apart. */
-internal object MapColors {
+object MapColors {
     class Tint(val fill: Color, val border: Color)
 
     private val tints = listOf(
