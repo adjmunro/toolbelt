@@ -303,6 +303,7 @@ internal class Walk(
     private suspend fun findBelow(step: Step): Links {
         // Rule 4: the first network or storage class is the end.
         if (part(step) == Part.END) return Links(isEnd = true, reach = setOfNotNull(reach(step.place)))
+        if (step !in start && onlyProvides(step)) return Links()
         val found = Below()
         val isComplete = code.within(limit) { findBelow(step, found) } != null
         return Links(
@@ -396,6 +397,9 @@ internal class Walk(
         return true
     }
 
+    /** To say how an object is made isn't to use it. Or the Application would lead to everything that DI makes, and back. */
+    private suspend fun onlyProvides(step: Step) = !isUi(step.place) && code.isDefinition(step.member)
+
     /** Rule 3. A worker often has the function that enqueues it in its companion object, and that is a way down to it too. */
     private suspend fun isBelow(step: Step, from: Step) =
         rank(step) >= rank(from) || isShared(step.place) || step.place.outer != null && code.started(step.place.outer) != null
@@ -467,7 +471,7 @@ internal class Walk(
         if (unknown != null) {
             // The call above is reached, and it doesn't show which class it passes either.
             unknown.type()?.let { notes += MapNote.UsedThrough(it.name) }
-        } else if (link != null) {
+        } else if (link != null && (user in start || !onlyProvides(user))) {
             if (use.opening != null && step.member.isComposable) code.link(user)?.let { openedBy += it }
             // The block that navigation shows belongs to the screen in it, and not to the function with every screen of the app.
             for (reader in use.screens.ifEmpty { listOf(from) }) if (rank(reader) <= rank(step) || isShared(step.place)) links += Link(reader, link.through, via = link.via)

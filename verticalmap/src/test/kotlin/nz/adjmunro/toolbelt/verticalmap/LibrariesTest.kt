@@ -345,6 +345,59 @@ class LibrariesTest : VerticalMapTestCase() {
         """,
     )
 
+    private val application = """
+        // file: app/Koin.kt
+        import org.koin.dsl.*
+
+        interface BookApi { @GET("books") suspend fun fetch(): Int }
+        interface FlagApi { @GET("flags") suspend fun fetch(): Int }
+        class BookRepository(api: BookApi, scope: CoroutineScope) {
+            init { scope.launch { api.fetch() } }
+            fun open() = 1
+        }
+        class FlagRepository(private val api: FlagApi) { suspend fun refresh() = api.fetch() }
+        val booksModule = module { single { BookRepository(get(), get()) } }
+        class LibraryApp(private val flags: FlagRepository, private val scope: CoroutineScope) : Application() {
+            override fun onCreate() { println(booksModule); scope.launch { flags.refresh() } }
+        }
+        class BookFragment(private val api: BookApi, private val scope: CoroutineScope) : Fragment() { fun show() { BookRepository(api, scope).open() } }
+    """
+
+    fun `test Koin - the Application doesn't use all that its modules make, down`() = check(
+        application.replace("override fun onCreate()", "override fun <caret>onCreate()"),
+        """
+        start: app.LibraryApp.onCreate
+
+        boxes
+        ui      app.LibraryApp : onCreate
+        middle  app.FlagRepository : refresh
+        end     app.FlagApi : fetch
+
+        arrows
+        app.FlagRepository -> app.FlagApi
+        app.LibraryApp -> app.FlagRepository
+        """,
+    )
+
+    fun `test Koin - the Application doesn't use all that its modules make, up`() = check(
+        application.replace("@GET(\"books\") suspend fun fetch()", "@GET(\"books\") suspend fun <caret>fetch()"),
+        """
+        start: app.BookApi.fetch
+
+        boxes
+        ui      app.BookFragment : show
+        middle  app.BookRepository
+        end     app.BookApi : fetch
+
+        arrows
+        app.BookFragment -> app.BookRepository
+        app.BookRepository -> app.BookApi
+
+        labels
+        app.BookRepository : app.booksModule
+        """,
+    )
+
     fun `test navigation that is generated from an annotation`() = check(
         """
         // file: app/Members.kt

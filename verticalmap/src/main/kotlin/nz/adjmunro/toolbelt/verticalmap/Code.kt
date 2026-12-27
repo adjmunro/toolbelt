@@ -723,11 +723,10 @@ internal class Code(
     // Dependency injection
 
     suspend fun definitions(place: Place): List<Definition> = remember("definitions", place) {
-        val words = libraries.flatMap { it.definitionWords }.distinct()
         val names = namesOf(place)
         val files = read {
             val named = names.flatMapTo(HashSet()) { filesWithWord(it) }
-            words.flatMapTo(LinkedHashSet()) { word -> filesWithWord(word).filter { it in named } }.toList()
+            definitionWords.flatMapTo(LinkedHashSet()) { word -> filesWithWord(word).filter { it in named } }.toList()
         }
         coroutineScope { files.map { file -> async { possibleDefinitions(file).filter { possible -> names.any { it in possible.names } }.mapNotNull { definition(it) } } }.awaitAll() }
             .flatten().filter { place in it.provides }
@@ -746,10 +745,13 @@ internal class Code(
     }
 
     /** Whether [member] says how DI provides things. */
-    private suspend fun isDefinition(member: Member): Boolean {
-        val possible = possibleDefinitions(member.code.virtualFile ?: return false)
-        return read { possible.any { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
+    suspend fun isDefinition(member: Member): Boolean = remember("isDefinition", member) {
+        val file = member.code.virtualFile?.takeIf { fileMentions(it, definitionWords) } ?: return@remember false
+        val possible = possibleDefinitions(file)
+        read { possible.any { definition -> definition.code.element?.let(::codeAround) == member.code.element } }
     }
+
+    private val definitionWords = libraries.flatMap { it.definitionWords }.distinct()
 
     private suspend fun definition(possible: PossibleDefinition): Definition? = remember("definition", possible) {
         ask(possible.code, null) { possible.library.definition(it) }
