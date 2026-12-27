@@ -77,10 +77,19 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
             .filterKeys { (from, to) -> from in shown && to in shown }
             .map { (ends, isDashed) -> MapArrow(ends.first, ends.second, isDashed.all { it }) }
         val states = drawing.steps.filter { walk.part(it.place) == Part.VIEW_MODEL }.mapNotNullTo(HashSet()) { code.stateOf(it.member) }
-        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }.flatMap { code.data(it) }
-            .filter { it.isCertain || it.link.name !in states }.map { it.link }.distinctBy { it.name }
-        return VerticalMap(name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name })
+        val data = drawing.steps.filter { walk.part(it) >= Part.MIDDLE }.flatMap { step -> code.data(step).map { it to step.spot() } }
+            .filter { (passed, _) -> passed.isCertain || passed.link.name !in states }.groupBy({ it.first.link.name }, { it.first.link to it.second })
+            .map { (type, uses) -> MapData(type, uses.first().first.code, uses.map { it.second }.distinct().sortedWith(SPOTS)) }
+        return VerticalMap(
+            name, boxes, arrows.sortedWith(compareBy({ it.from }, { it.to })), data.sortedBy { it.name },
+            calls = drawing.calls.map { (from, to) -> MapCall(from.spot(), to.spot()) }.filter { it.from != it.to && it.from.box in shown && it.to.box in shown }
+                .distinct().sortedWith(compareBy<MapCall, MapSpot>(SPOTS) { it.from }.thenBy(SPOTS) { it.to }),
+            startsAt = steps.map { step -> if (definition != null || start.member.isInit) MapSpot(step.place.name, null) else step.spot() }.distinct(),
+            leadsNowhere = drawing.leadsNowhere,
+        )
     }
+
+    private fun Step.spot() = MapSpot(place.name, member.name?.takeIf { place.isClass })
 
     /** A class starts from everything it has. An interface stands for whatever implements it. */
     private suspend fun startSteps(member: Member): Set<Step> {
@@ -112,6 +121,7 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
             MapBox(
                 name = name,
                 part = steps.map { walk.part(it) }.minOrNull() ?: walk.part(box.first()),
+                isNetwork = box.any { walk.reach(it) == Reach.NETWORK },
                 interfaces = (interfaces.intersect(byDi).ifEmpty { byDi }.ifEmpty { interfaces } - name).sorted(),
                 functions = steps.filter { it.place.isClass && !it.member.isInit }.groupBy({ it.member.name!! }, { it.member.code })
                     .map { (function, code) -> MapFunction(function, code.distinct()) }.sortedBy { it.name },
@@ -132,5 +142,9 @@ private class MapMaker(private val code: Code, private val walk: Walk) {
     private fun labels(definitions: List<Definition>): List<CodeLink> {
         val known = definitions.filterNot { it.passesOn }.ifEmpty { definitions }
         return known.filter { it.isMaker }.ifEmpty { known }.map { it.label }.distinctBy { it.name }.sortedBy { it.name }
+    }
+
+    private companion object {
+        val SPOTS = compareBy<MapSpot>({ it.box }, { it.function.orEmpty() })
     }
 }

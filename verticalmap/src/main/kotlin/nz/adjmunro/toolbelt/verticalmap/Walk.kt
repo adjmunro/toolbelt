@@ -45,14 +45,20 @@ internal class Walk(
     class Drawing {
         val steps = LinkedHashSet<Step>()
         val arrows = LinkedHashMap<Pair<Place, Place>, Boolean>()
+
+        /** Each step with where it leads, inside a class as well. */
+        val calls = LinkedHashSet<Pair<Step, Step>>()
+        var leadsNowhere = false
         val interfaces = HashMap<Place, MutableSet<Place>>()
         val notes = HashMap<Place, MutableSet<MapNote>>()
         val openedBy = HashMap<Place, List<CodeLink>>()
         val reach = HashMap<Step, Set<Reach>>()
 
-        fun add(from: Step, to: Step, isDashed: Boolean) {
+        fun add(from: Step, to: Step, isDashed: Boolean, via: List<Step> = emptyList()) {
             steps += from
             steps += to
+            steps += via
+            calls += (listOf(from) + via + to).zipWithNext()
             if (from.place.name != to.place.name) arrows.merge(from.place to to.place, isDashed) { old, new -> old && new }
         }
     }
@@ -126,8 +132,7 @@ internal class Walk(
             for (link in links.to) {
                 if (link.step !in kept) continue
                 val (from, to) = if (isUp) link.step to step else step to link.step
-                drawing.add(from, to, link.isDashed)
-                drawing.steps += link.via
+                drawing.add(from, to, link.isDashed, link.via)
                 if (link.through != null && link.through != to.place) drawing.interfaces.getOrPut(to.place, ::LinkedHashSet) += link.through
             }
         }
@@ -214,7 +219,7 @@ internal class Walk(
 
     private val standIns = ConcurrentHashMap<Place, Reach>()
 
-    private suspend fun reach(place: Place): Reach? = standIns[place] ?: code.reach(place)
+    suspend fun reach(place: Place): Reach? = standIns[place] ?: code.reach(place)
 
     // Down
 
@@ -647,6 +652,7 @@ internal class Walk(
 
     /** Nothing leads to an end, so this is only to show what is around the start. */
     private suspend fun showNeighbours(start: Set<Step>, drawing: Drawing) {
+        drawing.leadsNowhere = true
         for (step in start) {
             for (link in below(step).to) drawing.add(step, link.step, link.isDashed)
             // For the function with the navigation in it, those are its screens.
