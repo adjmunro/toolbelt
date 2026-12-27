@@ -26,7 +26,7 @@ Point at a function or select it, and its path stands out from the screen to the
 
 It is a tool window like any other, so it can sit in a [palette](../palette/README.md), on another screen if you like.
 
-![A palette with the Vertical Map above the Module Map](images/in-a-palette.png)
+![A palette with the Vertical Map on the left and the Module Map on the right. The pointer is on fetchStamps() of AccountRepository, and its path is blue](images/in-a-palette.png)
 
 ## Using it
 
