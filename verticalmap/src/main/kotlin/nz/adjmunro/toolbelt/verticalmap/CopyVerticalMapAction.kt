@@ -53,7 +53,7 @@ internal class CopyVerticalMapAction : DumbAwareAction() {
 @Service(Service.Level.PROJECT)
 internal class MapCopier(private val project: Project, private val scope: CoroutineScope) {
     fun copy(editor: Editor, file: VirtualFile, offset: Int): Job = scope.launch {
-        val map = withBackgroundProgress(project, "Drawing the vertical map", cancellable = true) { verticalMap(project, file, offset) }
+        val map = withBackgroundProgress(project, "Drawing the vertical map", cancellable = true) { Start.at(project, file, offset)?.find()?.let { (at, corrected) -> verticalMap(project, at, corrected) } }
         withContext(Dispatchers.EDT) {
             if (map != null) CopyPasteManager.getInstance().setContents(StringSelection(map.asText()))
             if (editor.isDisposed) return@withContext
