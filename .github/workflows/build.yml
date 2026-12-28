@@ -29,6 +29,12 @@ jobs:
         run: echo "version=$(sed -n 's/^version = //p' gradle.properties)" >> "$GITHUB_OUTPUT"
       - name: Install Android Studio
         run: tools/ci/install-studio.sh
+      # The machine has 7 GB. The compilers keep 4 GB between them until they are stopped, and the tests need that.
+      - name: Compile
+        run: |
+          ./gradlew testClasses --max-workers=2
+          ./gradlew --stop
+          pkill -f KotlinCompileDaemon || true
       # Two at a time, because each module's tests start an IDE of their own.
       - name: Test, verify and package
         run: ./gradlew check verifyPlugin releaseFiles --max-workers=2
