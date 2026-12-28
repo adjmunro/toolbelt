@@ -7,6 +7,10 @@ plugins {
     id("org.jetbrains.intellij.platform")
 }
 
+val oldestBuild = "262"
+val toolbeltVersion = project.version.toString()
+val changelog = providers.fileContents(layout.projectDirectory.file("CHANGELOG.md")).asText
+
 dependencies {
     intellijPlatform {
         pluginVerifier()
@@ -19,10 +23,11 @@ intellijPlatform {
 
     pluginConfiguration {
         ideaVersion {
-            sinceBuild = "262"
+            sinceBuild = oldestBuild
             // No upper limit.
             untilBuild = provider { null }
         }
+        changeNotes = changeNotesOf(changelog, toolbeltVersion)
     }
 
     pluginVerification {
@@ -46,4 +51,15 @@ tasks.test {
 tasks.runIde {
     // Keeps the sandbox IDE out of ~/.android.
     environment("ANDROID_USER_HOME", layout.projectDirectory.dir(".intellijPlatform/android-user-home").asFile.path)
+}
+
+tasks.register<ReleaseFiles>("releaseFiles") {
+    group = "distribution"
+    description = "Puts the zip, its change notes and the update list for a GitHub release in build/release."
+    archive = tasks.buildPlugin.flatMap { it.archiveFile }
+    changelog = layout.projectDirectory.file("CHANGELOG.md")
+    version = toolbeltVersion
+    sinceBuild = oldestBuild
+    repository = "https://github.com/adjmunro/toolbelt"
+    outputDirectory = layout.buildDirectory.dir("release")
 }
