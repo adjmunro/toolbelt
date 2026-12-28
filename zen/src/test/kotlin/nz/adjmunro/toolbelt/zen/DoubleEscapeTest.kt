@@ -60,6 +60,7 @@ import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.jediterm.terminal.ui.JediTermWidget
 import com.maddyhome.idea.vim.KeyHandler
 import com.maddyhome.idea.vim.action.VimShortcutKeyAction
+import com.maddyhome.idea.vim.state.mode.Mode
 import com.jediterm.terminal.ui.settings.DefaultSettingsProvider
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
@@ -424,6 +425,17 @@ class DoubleEscapeTest : ZenTestCase() {
 
     /** The IDE's chain is asked first, and says it has nothing to do. */
     fun `test one that another action uses in an editor`() {
+        val used = withAnotherActionOnEsc {
+            bothWays {
+                repeat(3) { assertTrue(escape().isConsumed) }
+                assertStays()
+            }
+        }
+        assertEquals("or this tests nothing", 6, used)
+    }
+
+    /** Runs [block] with an action of another's on Esc. Returns how often it ran. */
+    private fun withAnotherActionOnEsc(block: () -> Unit): Int {
         var used = 0
         val action = object : DumbAwareAction() {
             override fun actionPerformed(e: AnActionEvent) {
@@ -435,15 +447,12 @@ class DoubleEscapeTest : ZenTestCase() {
         ActionManager.getInstance().registerAction(id, action)
         keymap.addShortcut(id, KeyboardShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), null))
         try {
-            bothWays {
-                repeat(3) { assertTrue(escape().isConsumed) }
-                assertStays()
-            }
-            assertEquals("or this tests nothing", 6, used)
+            block()
         } finally {
             keymap.removeAllActionShortcuts(id)
             ActionManager.getInstance().unregisterAction(id)
         }
+        return used
     }
 
     /** A stand-in for IdeaVim that takes Esc in the editor. */
@@ -471,6 +480,42 @@ class DoubleEscapeTest : ZenTestCase() {
             vim.isBusy = true
             escape()
             assertFalse("Esc still does its job", vim.isBusy)
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    /** The one press leaves insert mode and then runs the IDE's Esc as well. */
+    fun `test one that leaves insert mode with Esc mapped to two of them`() {
+        val vim = useVim()
+        vim.isEscDoubled = true
+        bothWays {
+            vim.mode = Mode.INSERT()
+            escape()
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    /** After Ctrl-O it is normal mode, but Esc still has something to leave. */
+    fun `test one in a normal mode that returns to insert or replace, with Esc mapped to two of them`() {
+        val vim = useVim()
+        vim.isEscDoubled = true
+        bothWays {
+            for (mode in listOf(Mode.NORMAL(isInsertPending = true), Mode.NORMAL(isReplacePending = true))) {
+                pause()
+                vim.mode = mode
+                escape()
+                assertOnlyTheNextTwoCount()
+            }
+        }
+    }
+
+    fun `test one that leaves insert mode while something else asks about the IDE's Esc`() {
+        val vim = useVim()
+        val handler = EditorActionManager.getInstance().getActionHandler(IdeActions.ACTION_EDITOR_ESCAPE)
+        vim.onLeaving = { handler.isEnabled(editor, null, DataContext.EMPTY_CONTEXT) }
+        bothWays {
+            vim.mode = Mode.INSERT()
+            escape()
             assertOnlyTheNextTwoCount()
         }
     }
@@ -509,6 +554,40 @@ class DoubleEscapeTest : ZenTestCase() {
             escape()
             assertFalse("Esc still does its job", vim.command.isHalfTyped)
             assertOnlyTheNextTwoCount()
+        }
+    }
+
+    /** The IDE's chain runs for the bulb, and finds nothing to do, though Vim had already used the key. */
+    fun `test one that cancels a half-typed Vim command with a light bulb showing`() {
+        val vim = useVim()
+        useLightBulb()
+        bothWays {
+            LightBulb.isShowing = true
+            vim.command.isHalfTyped = true
+            escape()
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    fun `test what Vim did with one press says nothing about the next`() {
+        val vim = useVim()
+        bothWays {
+            vim.isEnabled = true
+            vim.command.isHalfTyped = true
+            escape()
+            vim.isEnabled = false
+            assertTheNextPairSwitches()
+
+            vim.isEnabled = true
+            pause()
+            escape()
+            vim.isEnabled = false
+            withAnotherActionOnEsc {
+                escape()
+                assertStays("something else used the second")
+            }
+            pause()
+            assertTheNextPairSwitches()
         }
     }
 

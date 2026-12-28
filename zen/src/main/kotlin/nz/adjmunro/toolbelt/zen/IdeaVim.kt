@@ -12,17 +12,27 @@ internal object IdeaVim {
     fun takesKeysWith(action: AnAction): Boolean = unwrapped(action).javaClass.name == "$PACKAGE.action.VimShortcutKeyAction"
 
     /**
-     * Whether no mapping, and no command such as `gg`, is half typed. Esc cancels one and then goes on to the IDE as if
-     * it hadn't. Anything else that Vim cancels keeps the key from the IDE.
+     * Whether Vim is in plain normal mode, with no mapping and no command such as `gg` half typed. Ask before Vim acts.
+     * Esc drops something half typed and goes on to the IDE as if it hadn't, and a mapping can send it on from any mode.
      */
     fun isIdle(action: AnAction): Boolean = try {
-        val handler = Class.forName("$PACKAGE.KeyHandler", true, unwrapped(action).javaClass.classLoader)
+        val loader = unwrapped(action).javaClass.classLoader
+        val handler = Class.forName("$PACKAGE.KeyHandler", true, loader)
         val state = handler.getMethod("getInstance").invoke(null)["getKeyHandlerState"]
-        state["getMappingState"]["getHasKeys"] == false && state["getCommandBuilder"]["isBuildingMultiKeyCommand"] == false
+        state["getMappingState"]["getHasKeys"] == false && state["getCommandBuilder"]["isBuildingMultiKeyCommand"] == false &&
+            isNormalMode(loader)
     } catch (_: ReflectiveOperationException) {
         false
     } catch (_: LinkageError) {
         false
+    }
+
+    /** After Ctrl-O it is normal mode too, with a return to insert or replace pending, which Esc calls off. */
+    private fun isNormalMode(loader: ClassLoader?): Boolean {
+        val injector = Class.forName("$PACKAGE.api.VimInjectorKt", true, loader).getMethod("getInjector").invoke(null)
+        val mode = injector["getVimState"]["getMode"] ?: return false
+        return mode.javaClass.name == "$PACKAGE.state.mode.Mode\$NORMAL" &&
+            mode.javaClass.methods.none { it.name in PENDING && it.invoke(mode) == true }
     }
 
     private operator fun Any?.get(getter: String): Any? = this?.javaClass?.getMethod(getter)?.invoke(this)
@@ -30,4 +40,5 @@ internal object IdeaVim {
     private fun unwrapped(action: AnAction): AnAction = (action as? AnActionWrapper)?.delegate ?: action
 
     private const val PACKAGE = "com.maddyhome.idea.vim"
+    private val PENDING = setOf("isInsertPending", "isReplacePending")
 }

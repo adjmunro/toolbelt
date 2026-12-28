@@ -63,8 +63,8 @@ internal class ZenKeys(private val zen: ZenMode) {
     /** The one that is being dealt with now. Null if it can't count, or if the key is only being held down. */
     private var current: Press? = null
 
-    /** Whether IdeaVim took the current one with nothing of its own to cancel. */
-    private var isVimIdle = false
+    /** Whether IdeaVim had nothing of its own to cancel when it took the current one. Null if it didn't take it. */
+    private var isVimIdle: Boolean? = null
 
     /** A test can't show a window, so it says which one is a project's main window. */
     var mainWindow: (Project) -> Window? = { WindowManager.getInstance().getFrame(it) }
@@ -98,7 +98,7 @@ internal class ZenKeys(private val zen: ZenMode) {
                 last = e.`when`
                 if (e.id == KeyEvent.KEY_PRESSED) {
                     current = if (down || !zen.listensForEscape) null else press()
-                    isVimIdle = false
+                    isVimIdle = null
                     EscapeWithNothingToDo.forget()
                 }
                 down = e.id == KeyEvent.KEY_PRESSED
@@ -131,9 +131,12 @@ internal class ZenKeys(private val zen: ZenMode) {
         val untaken = press.isStranded || !e.isConsumed
         // Not consumed is too weak a sign in an editor: some things take the key and leave it like that. Such a key
         // never gets to the IDE's chain. Hiding a light bulb consumes it, which is no job.
-        // IdeaVim consumes it too, and asks the chain only if it had no use for the key itself.
-        return if (press.editor == null) untaken
-        else EscapeWithNothingToDo.happened || EscapeWithNothingToDo.found && (untaken || isVimIdle)
+        // IdeaVim consumes it too. It can use the key and still run the chain, so what the chain says isn't enough then.
+        return when {
+            press.editor == null -> untaken
+            isVimIdle == false -> false
+            else -> EscapeWithNothingToDo.happened || EscapeWithNothingToDo.found && (untaken || isVimIdle == true)
+        }
     }
 
     /** Null if something else gets it: a popup, a dialog or another window, a tool window or a terminal. */

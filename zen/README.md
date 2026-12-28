@@ -48,7 +48,8 @@ Files are read and written off the EDT, except when the plugin is being removed.
 
 - In a terminal or console, Esc belongs to the program running there. Click into the editor first, or use the menu, which is the way out when a terminal is all that is open.
 - A balloon that closes on any key and then passes the key on still counts.
-- If you map Esc to something else in Vim's normal mode, it always has a job and never counts. End the mapping with `<Esc>` and it does.
+- If you map Esc to something else in Vim's normal mode, it always has a job and never counts. End the mapping with `<Esc>` and it does. With `nnoremap <Esc> :nohlsearch<CR><Esc>`, the press that clears the highlights counts too.
+- If `sethandler` gives Esc to the IDE, Vim never sees it, so a half-typed command isn't noticed.
 - Zen mode looks up a few things inside IdeaVim by name. If a new version changes them, double Esc may stop working in Vim until Toolbelt catches up. It was tried with 2.50.
 - The Emacs keymap uses Esc as a prefix, so double Esc doesn't work there.
 - Updating or removing Toolbelt ends zen mode. A project that was closed in zen mode may then open with its tool windows hidden. Their buttons bring them back.
