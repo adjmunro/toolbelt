@@ -87,7 +87,8 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-27 | agent: review 13 | The joined vertical map, without test-quality, which Adam paused to save usage. Probes on `review-vertical-final`. 1 must-fix: the fix for `single { }` made real Koin definitions of a library's type count as uses. 3 smaller ones. All fixed on `vertical-map-fixes`. A second look, with 400 random maps, found one more small one, fixed too | done |
 | 2026-12-27 | agent: a look off screen | The vertical map on AnkiDroid, Now in Android and the sample, in light and dark. Found that the keyboard's menu lost the selection on a map zoomed far out. Fixed and seen again. No log entry has a stack with the plugin in it. New pictures for the README | done |
 | 2026-12-28 | main | Merged the vertical map. Final run on `main`: 1,635 tests pass, verifier Compatible, zip built. The 14 maps drawn once more: of 144 boxes 2 are missing and 3 wrong. Everything on the list is done. Pushed later that day, on Adam's word | done |
-| 2026-12-28 | agent: map zoom | Adam found that a huge Vertical Map, fitted in, couldn't be zoomed back into: there were no zoom buttons, and pinches never reached either map. Fixed both, with buttons and ⌘+ and ⌘-. Branch `map-zoom`, not yet merged | done |
+| 2026-12-28 | agent: map zoom | Adam found that a huge Vertical Map, fitted in, couldn't be zoomed back into: there were no zoom buttons, and pinches never reached either map. Fixed both, with buttons and ⌘+ and ⌘-. A review with 3,000 random maps found five small points, all fixed. Tried off screen on a map of 53 boxes. Branches `map-zoom` and `map-zoom-fixes` | merged |
+| 2026-12-28 | agent: double Esc | Adam pressed double Esc to turn zen mode on, and it only worked inside it. He decided that it is a full switch, both ways. A review and a try off screen found that it couldn't leave with all files closed, and that IdeaVim, which he uses, takes every Esc. Both fixed, and tried with IdeaVim 2.50.0, which he allowed to be downloaded for it. Also fixed: a late write could bring zen mode back at the next start. Branches `zen-enter`, `zen-enter-fixes` and `zen-vim` | merged |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
@@ -102,10 +103,11 @@ Tests and the scripted sandbox runs can't press keys or click, so nobody has see
 - **Expect and actual:** the tool window on a real project. With Room, the database constructor should say "optional" before the first build.
 - **Checked exceptions:** how much it warns about in your own apps.
 - **Bongo cat:** all of it, with your own keyboard layout or input method.
-- **Zen mode:** whether double Esc feels right on a real keyboard, full screen, the title bar, and Run staying hidden when you start an app.
+- **Zen mode:** whether double Esc feels right on a real keyboard, with your own `.ideavimrc`, and whether it ever switches when you didn't mean it, full screen, the title bar, and Run staying hidden when you start an app.
 - **Palettes:** everything with a real mouse. The tabs next to the red, yellow and green buttons, dragging by the strip, snapping a window the IDE floats by its own title bar, more than one screen, and any window tiling tool.
 - **Gradle files:** the icon at its real size, the right-click menu, and whether following the editor feels right.
-- **Module map:** scrolling, ⌘ scroll and pinching on a real trackpad, in the main window and in a palette. Whether the speeds feel right, the icon at its real size, the tooltips, and VoiceOver reading the boxes. And your own projects: does each dashed arrow have a reason?
+- **Both maps:** pinching on a real trackpad, in the main window and in a palette. It never worked before 2026-12-28.
+- **Module map:** scrolling and ⌘ scroll on a real trackpad, in the main window and in a palette. Whether the speeds feel right, the icon at its real size, the tooltips, and VoiceOver reading the boxes. And your own projects: does each dashed arrow have a reason?
 - **Vertical map:** your own apps first of all: is anything missing, or there for no reason? Then the same as for the module map: the trackpad, the icon, the tooltips and VoiceOver. The context menu from the keyboard, and whether the faded boxes of a selected path are still readable in the dark theme.
 - **The plugin:** installing and removing it without a restart.
 
