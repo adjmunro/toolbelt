@@ -376,6 +376,20 @@ class ZenModeTest : ZenTestCase() {
         waitFor("the record to go") { !Files.exists(ZenFile.path) }
     }
 
+    fun `test a write that was held up until zen mode was called off leaves no record`() {
+        synchronized(ZenFile) {
+            // Waiting for the lock that we have.
+            zen.set(true)
+            giveItTime()
+            // Gone for good, so nobody would be left to delete what is written after.
+            unloadPlugin()
+        }
+        giveItTime()
+
+        assertFalse(Files.exists(ZenFile.path))
+        assertFalse(zen.isOn)
+    }
+
     fun `test zen mode can start after a failure to write the record`() {
         val inTheWay = ZenFile.path.resolve("in the way")
         Files.createDirectories(inTheWay)
