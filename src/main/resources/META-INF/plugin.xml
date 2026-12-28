@@ -1,35 +1,39 @@
-<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude" url="https://github.com/adjmunro/toolbelt">
   <id>nz.adjmunro.toolbelt</id>
   <name>Toolbelt</name>
-  <vendor>Adam</vendor>
+  <vendor url="https://github.com/adjmunro">Adam Munro</vendor>
+
   <description><![CDATA[
-    Small editor, Git, Gradle and Kotlin helpers in one plugin. Each feature can be switched off in
-    Settings, Tools, Toolbelt.
+    <p>Small editor, Git, Gradle and Kotlin helpers in one plugin, made for Android Studio.</p>
+    <ul>
+      <li><b>Editor:</b> rainbow brackets and indent guides, short type mismatch hints, checked exceptions, a zen mode on double Esc, and a bongo cat</li>
+      <li><b>Git:</b> blame at the end of the line, and a diff base that marks what you changed since any commit or branch</li>
+      <li><b>Gradle:</b> version catalogue hints and updates, project paths, and every build script in one list</li>
+      <li><b>Multiplatform:</b> which <code>expect</code> declarations still miss an <code>actual</code></li>
+      <li><b>Windows and maps:</b> palettes that hold several tool windows, a map of your Gradle modules, and a map of what a function connects to from network to UI</li>
+    </ul>
+    <p>Each feature can be switched off in Settings, Tools, Toolbelt. No action takes a keyboard shortcut unless you give it one, apart from double Esc.</p>
+    <p>Android Studio and IntelliJ IDEA get every feature. Other JetBrains IDEs get blame, the diff base, zen mode, palettes and the cat.</p>
   ]]></description>
+  <!-- The change notes come from CHANGELOG.md, put in by the build. -->
 
   <!-- Bundled plugins a module needs are declared in that module's own XML. -->
   <depends>com.intellij.modules.platform</depends>
-  <depends>org.jetbrains.kotlin</depends>
 
   <extensions defaultExtensionNs="org.jetbrains.kotlin">
     <supportsKotlinPluginMode supportsK2="true"/>
   </extensions>
 
+  <!-- These run in any JetBrains IDE. -->
   <xi:include href="/META-INF/toolbelt-core.xml"/>
-  <xi:include href="/META-INF/toolbelt-gradlemodel.xml"/>
-
-  <xi:include href="/META-INF/toolbelt-brackets.xml"/>
-  <xi:include href="/META-INF/toolbelt-blame.xml"/>
-  <xi:include href="/META-INF/toolbelt-diffbase.xml"/>
-  <xi:include href="/META-INF/toolbelt-catalogs.xml"/>
-  <xi:include href="/META-INF/toolbelt-projectpaths.xml"/>
-  <xi:include href="/META-INF/toolbelt-expectactual.xml"/>
-  <xi:include href="/META-INF/toolbelt-mismatch.xml"/>
   <xi:include href="/META-INF/toolbelt-bongocat.xml"/>
-  <xi:include href="/META-INF/toolbelt-exceptions.xml"/>
   <xi:include href="/META-INF/toolbelt-zen.xml"/>
   <xi:include href="/META-INF/toolbelt-palette.xml"/>
-  <xi:include href="/META-INF/toolbelt-gradlefiles.xml"/>
-  <xi:include href="/META-INF/toolbelt-modulemap.xml"/>
-  <xi:include href="/META-INF/toolbelt-verticalmap.xml"/>
+
+  <!-- These only load in an IDE that has what they need. Git is in all of them. The others are in Android Studio and
+       IntelliJ IDEA. -->
+  <depends optional="true" config-file="with-git.xml">Git4Idea</depends>
+  <depends optional="true" config-file="with-java.xml">com.intellij.java</depends>
+  <depends optional="true" config-file="with-kotlin.xml">org.jetbrains.kotlin</depends>
+  <depends optional="true" config-file="with-android.xml">org.jetbrains.android</depends>
 </idea-plugin>

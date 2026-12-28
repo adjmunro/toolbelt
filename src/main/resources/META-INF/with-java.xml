@@ -1,0 +1,3 @@
+<!-- Empty on purpose. Some features in with-kotlin.xml use Java classes, and the plugin verifier only accepts that if
+     plugin.xml names Java itself. The Kotlin plugin never loads without it. -->
+<idea-plugin/>

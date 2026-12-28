@@ -1,0 +1,4 @@
+<!-- What only Android Studio has, or IntelliJ IDEA with the Android plugin. -->
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="/META-INF/toolbelt-diffbase-android.xml"/>
+</idea-plugin>

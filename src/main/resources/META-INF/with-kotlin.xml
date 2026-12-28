@@ -1,0 +1,13 @@
+<!-- Features for an IDE with the Kotlin plugin. Most need Gradle, Java, Groovy or TOML too. -->
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="/META-INF/toolbelt-gradlemodel.xml"/>
+  <xi:include href="/META-INF/toolbelt-brackets.xml"/>
+  <xi:include href="/META-INF/toolbelt-catalogs.xml"/>
+  <xi:include href="/META-INF/toolbelt-projectpaths.xml"/>
+  <xi:include href="/META-INF/toolbelt-expectactual.xml"/>
+  <xi:include href="/META-INF/toolbelt-mismatch.xml"/>
+  <xi:include href="/META-INF/toolbelt-exceptions.xml"/>
+  <xi:include href="/META-INF/toolbelt-gradlefiles.xml"/>
+  <xi:include href="/META-INF/toolbelt-modulemap.xml"/>
+  <xi:include href="/META-INF/toolbelt-verticalmap.xml"/>
+</idea-plugin>

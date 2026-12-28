@@ -1,7 +1,5 @@
 package nz.adjmunro.toolbelt.diffbase
 
-import com.android.tools.idea.navigator.nodes.FileGroupNode
-import com.android.tools.idea.navigator.nodes.FolderGroupNode
 import com.intellij.ide.projectView.PresentationData
 import com.intellij.ide.projectView.ProjectView
 import com.intellij.ide.projectView.ProjectViewNode
@@ -53,9 +51,8 @@ object ProjectTree {
 
     private fun foldersOnDisk(node: AbstractTreeNode<*>): List<String> = when (node) {
         is PsiDirectoryNode -> listOfNotNull(node.virtualFile?.path)
-        is PsiFileNode, is FileGroupNode -> emptyList()
-        is FolderGroupNode -> node.folders.filterNotNull().map { it.virtualFile.path }
-        else -> emptyList()
+        is PsiFileNode -> emptyList()
+        else -> NodeGroups.EP_NAME.extensionList.firstNotNullOfOrNull { it.folders(node) }.orEmpty()
     }
 }
 
@@ -129,11 +126,11 @@ class DiffBaseTreeStructureProvider(private val project: Project) : TreeStructur
     private fun tintGroup(node: AbstractTreeNode<*>, changes: TreeChanges) {
         val hasChanges = when (node) {
             is PsiDirectoryNode, is PsiFileNode, is GhostNode -> false
-            is FileGroupNode -> node.files.any { file -> file.virtualFile?.let { changes[it.path] } != null }
-            is FolderGroupNode -> ProjectTree.folders(node).any(changes::hasChangesUnder)
             is ProjectViewModuleNode -> node.value?.takeIf { !it.isDisposed }
                 ?.let { module -> ModuleRootManager.getInstance(module).contentRoots.any { changes.hasChangesUnder(it.path) } } == true
-            else -> false
+            else -> NodeGroups.EP_NAME.extensionList.any { groups ->
+                groups.files(node).orEmpty().any { changes[it] != null } || groups.folders(node).orEmpty().any(changes::hasChangesUnder)
+            }
         }
         if (hasChanges) node.presentation.forcedTextForeground = DiffColors.treeColor(DiffColors.CHANGED_FOLDER)
     }

@@ -1,0 +1,5 @@
+<!-- Features for any IDE with the Git plugin. -->
+<idea-plugin xmlns:xi="http://www.w3.org/2001/XInclude">
+  <xi:include href="/META-INF/toolbelt-blame.xml"/>
+  <xi:include href="/META-INF/toolbelt-diffbase.xml"/>
+</idea-plugin>

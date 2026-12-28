@@ -11,3 +11,7 @@ dependencies {
         )
     }
 }
+
+tasks.named<WriteTestPluginXml>("writeTestPluginXml") {
+    includes.add("diffbase-android")
+}

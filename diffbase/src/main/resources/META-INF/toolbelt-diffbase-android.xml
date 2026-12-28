@@ -1,0 +1,8 @@
+<!-- Loads only in an IDE with the Android plugin. The rest of the feature is in toolbelt-diffbase.xml. -->
+<idea-plugin>
+  <depends>org.jetbrains.android</depends>
+
+  <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
+    <nodeGroups implementation="nz.adjmunro.toolbelt.diffbase.AndroidNodeGroups"/>
+  </extensions>
+</idea-plugin>

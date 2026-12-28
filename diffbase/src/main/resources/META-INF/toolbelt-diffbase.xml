@@ -1,6 +1,10 @@
 <idea-plugin>
   <depends>Git4Idea</depends>
-  <depends>org.jetbrains.android</depends>
+
+  <extensionPoints>
+    <!-- Filled by toolbelt-diffbase-android.xml, where there is an Android plugin. -->
+    <extensionPoint name="nodeGroups" interface="nz.adjmunro.toolbelt.diffbase.NodeGroups" dynamic="true"/>
+  </extensionPoints>
 
   <extensions defaultExtensionNs="nz.adjmunro.toolbelt">
     <feature
