@@ -3,7 +3,11 @@ package nz.adjmunro.toolbelt.zen
 import com.intellij.codeInsight.daemon.impl.IntentionsUI
 import com.intellij.ide.IdeEventQueue
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.ex.AnActionListener
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.Caret
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -37,12 +41,14 @@ import javax.swing.SwingUtilities
  *
  * With a file open it doesn't count in a tool window either. Without one there is no code to go back to, so there it
  * can leave, or you could be stuck.
+ *
+ * IdeaVim takes every Esc in an editor. When Vim has no use for it either, it asks for the IDE's own Esc. That one counts.
  */
 internal class ZenKeys(private val zen: ZenMode) {
     /** An Esc that may count, as things were before the IDE dealt with it. */
     private class Press(
         val focus: Component?,
-        val isInEditor: Boolean,
+        val editor: Editor?,
         /** Whether it was pressed in a main window that zen mode would leave an open file in. */
         val canTurnOn: Boolean,
         /** Whether it was pressed in a main window with no file open, where it can only be for leaving. */
@@ -57,6 +63,9 @@ internal class ZenKeys(private val zen: ZenMode) {
     /** The one that is being dealt with now. Null if it can't count, or if the key is only being held down. */
     private var current: Press? = null
 
+    /** Whether IdeaVim took the current one with nothing of its own to cancel. */
+    private var isVimIdle = false
+
     /** A test can't show a window, so it says which one is a project's main window. */
     var mainWindow: (Project) -> Window? = { WindowManager.getInstance().getFrame(it) }
 
@@ -65,6 +74,18 @@ internal class ZenKeys(private val zen: ZenMode) {
         // Not a dispatcher, because an open popup gets its keys before those.
         queue.addPreprocessor({ before(it); false }, parent)
         queue.addPostprocessor({ after(it); false }, parent)
+        ApplicationManager.getApplication().messageBus.connect(parent).subscribe(AnActionListener.TOPIC, object : AnActionListener {
+            override fun beforeActionPerformed(action: AnAction, event: AnActionEvent) = taken(action)
+        })
+    }
+
+    /** What the IDE's chain said while the IDE was still choosing an action is no sign of what that action does. */
+    private fun taken(action: AnAction) {
+        val editor = current?.editor ?: return
+        if (!IdeaVim.takesKeysWith(action)) return
+        EscapeWithNothingToDo.forget()
+        // It clears some selections itself before it asks the IDE.
+        isVimIdle = !editor.selectionModel.hasSelection(true) && IdeaVim.isIdle(action)
     }
 
     private fun before(e: AWTEvent) {
@@ -77,6 +98,7 @@ internal class ZenKeys(private val zen: ZenMode) {
                 last = e.`when`
                 if (e.id == KeyEvent.KEY_PRESSED) {
                     current = if (down || !zen.listensForEscape) null else press()
+                    isVimIdle = false
                     EscapeWithNothingToDo.forget()
                 }
                 down = e.id == KeyEvent.KEY_PRESSED
@@ -109,7 +131,9 @@ internal class ZenKeys(private val zen: ZenMode) {
         val untaken = press.isStranded || !e.isConsumed
         // Not consumed is too weak a sign in an editor: some things take the key and leave it like that. Such a key
         // never gets to the IDE's chain. Hiding a light bulb consumes it, which is no job.
-        return if (press.isInEditor) EscapeWithNothingToDo.happened || EscapeWithNothingToDo.found && untaken else untaken
+        // IdeaVim consumes it too, and asks the chain only if it had no use for the key itself.
+        return if (press.editor == null) untaken
+        else EscapeWithNothingToDo.happened || EscapeWithNothingToDo.found && (untaken || isVimIdle)
     }
 
     /** Null if something else gets it: a popup, a dialog or another window, a tool window or a terminal. */
@@ -122,8 +146,8 @@ internal class ZenKeys(private val zen: ZenMode) {
         val project = window?.let { ProjectManager.getInstance().openProjects.firstOrNull { mainWindow(it) === window } }
         // A dialog, a palette, a diff or anything else with a window of its own.
         if (project == null && (focus != null || window != null)) return null
-        if (project == null) return Press(null, isInEditor = false, canTurnOn = false, isStranded = false)
-        if (focus == null) return Press(null, isInEditor = false, canTurnOn = false, isStranded = !showsAFile(project, window))
+        if (project == null) return Press(null, editor = null, canTurnOn = false, isStranded = false)
+        if (focus == null) return Press(null, editor = null, canTurnOn = false, isStranded = !showsAFile(project, window))
         val editor = EditorFactory.getInstance().allEditors.firstOrNull { it.contentComponent === focus }
         // A terminal can also sit in an editor tab.
         if (editor?.editorKind == EditorKind.CONSOLE) return null
@@ -136,7 +160,7 @@ internal class ZenKeys(private val zen: ZenMode) {
             val searching = (focus as? JComponent)?.let(SpeedSearchSupply::getSupply)?.isPopupActive == true
             if (searching || toolWindow == TERMINAL || isTerminal(focus)) return null
         }
-        return Press(focus, editor != null, canTurnOn = showsAFile, isStranded = !showsAFile)
+        return Press(focus, editor, canTurnOn = showsAFile, isStranded = !showsAFile)
     }
 
     /** By name, because the plugin's class loader may not reach the terminal widget's library. */

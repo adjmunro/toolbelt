@@ -27,6 +27,7 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.EditorKind
 import com.intellij.openapi.editor.actionSystem.EditorActionHandler
 import com.intellij.openapi.editor.actionSystem.EditorActionHandlerBean
+import com.intellij.openapi.editor.actionSystem.EditorActionManager
 import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.editor.ex.EditorEx
 import com.intellij.openapi.editor.markup.RangeHighlighter
@@ -49,12 +50,16 @@ import com.intellij.openapi.wm.IdeFrame
 import com.intellij.openapi.wm.WindowManager
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.AnActionWrapper
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.CustomShortcutSet
 import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.keymap.KeymapManager
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.ui.speedSearch.SpeedSearchSupply
 import com.jediterm.terminal.ui.JediTermWidget
+import com.maddyhome.idea.vim.KeyHandler
+import com.maddyhome.idea.vim.action.VimShortcutKeyAction
 import com.jediterm.terminal.ui.settings.DefaultSettingsProvider
 import java.beans.PropertyChangeListener
 import javax.swing.JComponent
@@ -439,6 +444,123 @@ class DoubleEscapeTest : ZenTestCase() {
             keymap.removeAllActionShortcuts(id)
             ActionManager.getInstance().unregisterAction(id)
         }
+    }
+
+    /** A stand-in for IdeaVim that takes Esc in the editor. */
+    private fun useVim(): VimShortcutKeyAction {
+        val vim = VimShortcutKeyAction(editor)
+        AnActionWrapper(vim).registerCustomShortcutSet(
+            CustomShortcutSet(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)), editor.contentComponent, testRootDisposable,
+        )
+        return vim
+    }
+
+    fun `test twice in Vim's normal mode`() {
+        useVim()
+        bothWays {
+            assertTrue("or this tests nothing", escape().isConsumed)
+            assertStays("once isn't enough")
+            assertTrue(escape().isConsumed)
+            assertSwitches()
+        }
+    }
+
+    fun `test one that leaves another Vim mode or cancels a command`() {
+        val vim = useVim()
+        bothWays {
+            vim.isBusy = true
+            escape()
+            assertFalse("Esc still does its job", vim.isBusy)
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    /** The IDE may look at its own Esc too before it gives the key to Vim. That says nothing about what Vim does. */
+    fun `test one that leaves another Vim mode, after the IDE looked at its own Esc`() {
+        val vim = useVim()
+        val escape = EditorActionManager.getInstance().getActionHandler(IdeActions.ACTION_EDITOR_ESCAPE)
+        var looks = 0
+        vim.onUpdate = {
+            assertFalse("or this tests nothing", escape.isEnabled(editor, null, it))
+            looks++
+        }
+        bothWays {
+            vim.isBusy = true
+            escape()
+            assertOnlyTheNextTwoCount()
+        }
+        assertTrue(looks > 0)
+    }
+
+    fun `test one that cancels a half-typed Vim mapping`() {
+        val vim = useVim()
+        bothWays {
+            vim.mapping.hasKeys = true
+            escape()
+            assertFalse("Esc still does its job", vim.mapping.hasKeys)
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    fun `test one that cancels a half-typed Vim command`() {
+        val vim = useVim()
+        bothWays {
+            vim.command.isHalfTyped = true
+            escape()
+            assertFalse("Esc still does its job", vim.command.isHalfTyped)
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    fun `test one that clears a selection, by Vim or by the IDE`() {
+        val vim = useVim()
+        bothWays {
+            for (own in listOf(true, false)) {
+                pause()
+                vim.hasOwnSelection = own
+                editor.selectionModel.setSelection(0, 5)
+                escape()
+                assertFalse("Esc still does its job", editor.selectionModel.hasSelection())
+                escape()
+                assertStays("Vim's own: $own")
+            }
+            pause()
+            assertTheNextPairSwitches()
+        }
+    }
+
+    fun `test one in Vim that closes something of the IDE's`() {
+        useVim()
+        bothWays {
+            EditorSearchSession.start(editor, project)
+            escape()
+            assertNull("Esc still does its job", EditorSearchSession.get(editor))
+            assertOnlyTheNextTwoCount()
+        }
+    }
+
+    fun `test Vim installed but switched off`() {
+        useVim().isEnabled = false
+        bothWays {
+            assertFalse(escape().isConsumed)
+            escape()
+            assertSwitches()
+        }
+    }
+
+    fun `test an IdeaVim that has changed inside`() {
+        useVim()
+        for (failure in listOf(IllegalStateException(), NoSuchMethodError())) {
+            KeyHandler.failure = failure
+            try {
+                repeat(3) { escape() }
+                assertStays("doesn't count, and doesn't fail")
+            } finally {
+                KeyHandler.failure = null
+            }
+        }
+        pause()
+        assertTheNextPairSwitches()
     }
 
     fun `test twice in a file that can't be changed`() {
