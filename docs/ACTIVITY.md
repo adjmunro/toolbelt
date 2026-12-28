@@ -89,6 +89,7 @@ Living record for resuming work. Newest at the bottom. The main session owns thi
 | 2026-12-28 | main | Merged the vertical map. Final run on `main`: 1,635 tests pass, verifier Compatible, zip built. The 14 maps drawn once more: of 144 boxes 2 are missing and 3 wrong. Everything on the list is done. Pushed later that day, on Adam's word | done |
 | 2026-12-28 | agent: map zoom | Adam found that a huge Vertical Map, fitted in, couldn't be zoomed back into: there were no zoom buttons, and pinches never reached either map. Fixed both, with buttons and ⌘+ and ⌘-. A review with 3,000 random maps found five small points, all fixed. Tried off screen on a map of 53 boxes. Branches `map-zoom` and `map-zoom-fixes` | merged |
 | 2026-12-28 | agent: double Esc | Adam pressed double Esc to turn zen mode on, and it only worked inside it. He decided that it is a full switch, both ways. A review and a try off screen found that it couldn't leave with all files closed, and that IdeaVim, which he uses, takes every Esc. Both fixed, and tried with IdeaVim 2.50.0, which he allowed to be downloaded for it. Also fixed: a late write could bring zen mode back at the next start. Branches `zen-enter`, `zen-enter-fixes` and `zen-vim` | merged |
+| 2026-12-28 | main | Merged both. Final run on `main`: 1,703 tests pass, verifier Compatible, zip built. The joined build tried off screen: the zoom buttons on the big map, and double Esc in 82 cases with IdeaVim | done |
 
 The reviewers' probes are on branches named after the worktrees above. They were never meant to be merged.
 
