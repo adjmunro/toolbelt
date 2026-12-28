@@ -10,7 +10,7 @@ internal enum class Frame(val file: String) {
 
 /**
  * Which picture to show when. Knows only the times of key events. All times are in milliseconds, from any
- * clock that never goes backwards. The numbers are the original plugin's, see docs/bongo-cat-vetting.md.
+ * clock that never goes backwards. The numbers are Typing Bongo Cat's.
  */
 internal class Drumming {
     /** Null when the cat is gone. */

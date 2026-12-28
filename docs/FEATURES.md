@@ -1,6 +1,6 @@
 # Feature list
 
-What I asked for, what was left out, and what may come later. Numbers 1 to 10 are from the list agreed on 2026-11-18 and 19, and the design uses them too. [DESIGN.md](DESIGN.md) says how each one should behave, and [NOTICE.md](../NOTICE.md) credits the plugins that had the ideas first.
+What is in Toolbelt, what was left out, and what may come later. The design uses the same numbers. [DESIGN.md](DESIGN.md) says how each one should behave, and [NOTICE.md](../NOTICE.md) credits the plugins that had the ideas first.
 
 **Done** is in Toolbelt. **Later** is wanted, but not now. **No** was turned down or isn't needed.
 

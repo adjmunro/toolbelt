@@ -1,6 +1,6 @@
 # Toolbelt design
 
-One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTICE.md) with only the features Adam uses. Feature numbers (1.1, 3.4) refer to [FEATURES.md](FEATURES.md). Items marked **decided 2026-12-24** were open and Claude settled them under Adam's "full control of all decisions".
+One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTICE.md) with only the features I use. Feature numbers (1.1, 3.4) refer to [FEATURES.md](FEATURES.md). **decided** and a date mark a choice that was open before then.
 
 ## Platform
 
@@ -8,7 +8,8 @@ One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTI
 - Kotlin plugin runs in K2 mode. Declare K2 support. Use the Analysis API, never K1 descriptors.
 - Plugin ID `nz.adjmunro.toolbelt`, name "Toolbelt". The name "Rainbow Brackets" can't be used.
 - Kotlin, IntelliJ Platform Gradle Plugin 2.x.
-- Not published anywhere. Install from disk with the zip from `buildPlugin`.
+- On GitHub, not on JetBrains Marketplace. Its guidelines forbid internal API, and palettes can't work without it.
+- Android Studio comes first. The Android plugin, Git, and Kotlin with everything it brings are optional, so other JetBrains IDEs load the features they have the plugins for. **decided 2026-12-28**
 
 ## Repo layout
 
@@ -55,7 +56,7 @@ Rules that keep modules independent:
 - Toolbelt is GPL-3.0-or-later, with extra permission for the IDEs it runs in. Apache-2.0 and MIT code may be added to it. **decided 2026-12-25**
 - Rainbow Brackets, GitToolBox, Commit Spotlight, Kotlin Mismatch Hints: write from scratch. Do not open, clone or decompile them.
 - CatalogLens, Gradle Version Catalogs, Expect/Actual Tracker (Apache-2.0), Gradle Project Paths, Csense (MIT): reading the source is fine. If you copy code, keep the notice in the file and add an entry to `NOTICE.md`.
-- Bongo Cat: the code is our own. The pictures are not ours, and Toolbelt's licence doesn't cover them. Adam chose to keep them. See `NOTICE.md`.
+- Bongo Cat: the code is our own. The pictures are not ours, and Toolbelt's licence doesn't cover them. They stay anyway. See `NOTICE.md`.
 
 ## Brackets
 
@@ -122,7 +123,7 @@ Local and remote branches are both listed. Never fetch. Re-resolve moving refs w
 - TOML completion: version refs, library refs in bundles, groups and artifacts where a local or cached source has them.
 - Not now: flagging unused entries. The IDE does that.
 
-The rest was left for later and planned on 2026-12-27, when Adam asked for everything on the list. **decided 2026-12-27**
+The rest was left for later and planned on 2026-12-27. **decided 2026-12-27**
 
 **Sorting (4.3)**
 - "Sort Catalogue Entries", in the context menu of a catalogue. It sorts the entries by name, inside each section, in every table. With a selection, only in the tables it touches. One undo takes it back.
@@ -165,15 +166,14 @@ The rest was left for later and planned on 2026-12-27, when Adam asked for every
 ## Bongo cat
 
 - Same cat, same art. The code must not store, log or send which keys were typed. It counts key events and nothing else.
-- `docs/bongo-cat-vetting.md` records what the original does before any of it is reused.
 
 ## Checked exceptions
 
-Follow [exceptions-deep-dive.md](exceptions-deep-dive.md), sections Design to Tests. Deferred by Adam on 2026-11-18, brought into this build on 2026-12-24 once the dive showed the false positives share one fixable cause. **decided 2026-12-24**
+Follow [exceptions-deep-dive.md](exceptions-deep-dive.md), sections Design to Tests. Put off on 2026-11-18, and built on 2026-12-24 once the dive showed the false positives share one fixable cause. **decided 2026-12-24**
 
 ## Zen mode
 
-Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reacts to the mouse. He first suggested caps lock, then chose double Esc as a toggle. The details are **decided 2026-12-25**.
+Nothing here reacts to the mouse, because hover zones are a nuisance. Double Esc is the switch. Caps lock was the first idea. The details are **decided 2026-12-25**.
 
 **What it hides**
 - The tool windows docked in the main window, the strips of tool window buttons, the main toolbar, the navigation bar and the status bar. What is left is the editors, splits included, and the macOS title bar.
@@ -181,10 +181,10 @@ Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reac
 - Tool windows that float, have their own window or sit in a palette stay where they are. That is the point of using the two together.
 
 **Double Esc** **decided 2026-12-28**
-- Twice turns zen mode on, and twice again turns it off, the same as "Toolbelt Zen Mode" in the menu. Adam pressed it to turn zen mode on, nothing happened, and he asked for a full switch.
+- Twice turns zen mode on, and twice again turns it off, the same as "Toolbelt Zen Mode" in the menu. At first it only turned it off, which nobody would guess.
 - Each Esc still does its normal job, and both presses must have nothing at all to do. One that closed a popup, a completion list, a search bar or a selection doesn't count, nor does one that takes the focus from a tool window to the editor.
 - It counts only in a project's main window, outside tool windows and terminals. Turning on also needs an open file. Leaving doesn't, or you could be stuck, so with no file open in the window it can be left from a tool window too, though never from a terminal.
-- Adam uses IdeaVim, which takes every Esc in an editor. An Esc in normal mode with nothing pending counts, and one that leaves another mode or cancels anything doesn't.
+- IdeaVim takes every Esc in an editor. An Esc in normal mode with nothing pending counts, and one that leaves another mode or cancels anything doesn't.
 - A second pair while zen mode is still being turned on calls it off.
 - A setting turns it off.
 
@@ -204,7 +204,7 @@ Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reac
 
 ## Palettes
 
-Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets a window of its own and lining them up is a chore. A palette is one separate window that holds several. First called the control panel, renamed the same day when he asked for more than one. The details are **decided 2026-12-25**.
+The IDE can float tool windows, but each gets a window of its own and lining them up is a chore. A palette is one separate window that holds several. The details are **decided 2026-12-25**.
 
 **A palette**
 - Holds only tool windows, no editor. They share the space, with dividers between them, in any arrangement of splits. With one visible, it fills the window.
@@ -227,7 +227,7 @@ Adam asked for this on 2026-12-25: the IDE can float tool windows, but each gets
 
 ## Gradle files view
 
-Adam asked for this on 2026-12-25: a file browser for only the Gradle files and `libs.versions.toml`, each `build.gradle.kts` labelled with its module so you can tell them apart. The details are **decided 2026-12-26**.
+A file browser for only the Gradle files and `libs.versions.toml`, each `build.gradle.kts` labelled with its module so you can tell them apart. The details are **decided 2026-12-26**.
 
 **Where it is**
 - A tool window of its own, "Gradle Files", on the left. Not another mode of the Project view, so both can be open at once and it can sit in a palette. The IDE's own "Gradle" tool window lists tasks, which is a different thing.
@@ -251,7 +251,7 @@ Adam asked for this on 2026-12-25: a file browser for only the Gradle files and 
 
 ## Module map
 
-Adam asked for this on 2026-12-25: the Gradle modules and how they depend on each other, on a canvas, where clicking a module opens its build file. The details are **decided 2026-12-26**.
+The Gradle modules and how they depend on each other, on a canvas, where clicking a module opens its build file. The details are **decided 2026-12-26**.
 
 **Where it is**
 - A tool window of its own, "Module Map", at the bottom, so it is wide. It can sit in a palette, on another screen for instance. An editor tab would be hidden by the build file that a click opens.
@@ -285,7 +285,7 @@ Adam asked for this on 2026-12-25: the Gradle modules and how they depend on eac
 
 ## Vertical map
 
-Adam asked for this on 2026-12-25: pick a class or function and see everything it connects to, from network and storage up to the UI, with unrelated code left out. You can move from one to the next, and open the exact line. Drafted on 2026-12-26, built on 2026-12-27. Most rules come from 19 starting points traced through three real apps. Compared with 14 maps listed by hand, 144 boxes in all, 2 are missing and 3 are wrong. The [study](vertical-map-study.md) has the numbers, and what the IDE can and can't answer.
+Pick a class or function and see everything it connects to, from network and storage up to the UI, with unrelated code left out. You can move from one to the next, and open the exact line. Drafted on 2026-12-26, built on 2026-12-27. Most rules come from 19 starting points traced through three real apps. Compared with 14 maps listed by hand, 144 boxes in all, 2 are missing and 3 are wrong. The [study](vertical-map-study.md) has the numbers, and what the IDE can and can't answer.
 
 A sketch of what `TopicsRepository` in Google's Now in Android would give, shortened, for its prod variant:
 
@@ -376,7 +376,7 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 **Libraries with a rule**
 - Hilt and Koin, also together. Retrofit, and other interfaces annotated the same way. Ktor, Room, DataStore, SharedPreferences and WorkManager. Compose Navigation, also when its code is generated from annotations. **decided 2026-12-27**
 
-**For Adam to decide**
+**Still open**
 - Is a snapshot all right, or should the map redraw itself when you come back to it?
 
 ## Definition of done

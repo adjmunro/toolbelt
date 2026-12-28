@@ -12,7 +12,7 @@ Toolbelt only runs inside an IDE, and not every part of those IDEs is free softw
 
 ## Bongo cat pictures
 
-**The licence above does not cover these.** They aren't ours, and we don't have the artist's permission. If you share Toolbelt or something based on it, take them out or ask the artist first.
+**The licence above does not cover these.** They aren't ours, and we don't have the artist's permission. If you are the artist and want them gone, open an issue and we'll take them out. If you share something based on Toolbelt, take them out or ask the artist first.
 
 Files: `bongo_left.png`, `bongo_right.png`, `bongo_middle.png` and `bongo_bam.png` in `bongocat/src/main/resources/nz/adjmunro/toolbelt/bongocat/`. The screenshots in `bongocat/images/` show them too.
 

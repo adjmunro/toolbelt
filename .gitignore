@@ -6,4 +6,4 @@ build/
 *.iml
 .DS_Store
 local.properties
-.claude/worktrees/
+.claude/

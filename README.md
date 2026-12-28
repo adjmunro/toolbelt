@@ -1,37 +1,45 @@
+<img src="src/main/resources/META-INF/pluginIcon.svg" width="80" alt="A tool belt with a screwdriver, a spanner and a pencil">
+
 # Toolbelt
+
+[![Build](https://github.com/adjmunro/toolbelt/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/adjmunro/toolbelt/actions/workflows/build.yml)
+[![Newest version](https://img.shields.io/github/v/release/adjmunro/toolbelt?label=version)](https://github.com/adjmunro/toolbelt/releases/latest)
 
 One plugin for Android Studio that replaces ten others with only the features I use, and adds five of its own: zen mode, palettes, a list of Gradle files, a map of the Gradle modules, and a map of what a function or class connects to. All of its code is in this repo.
 
-It is built for Android Studio 2026.2.3 (build 262).
-
-## Build
-
-You need JDK 25 and Android Studio in `~/Applications`. The build compiles and tests against that copy of Android Studio.
-
-```zsh
-./gradlew buildPlugin
-```
-
-The plugin ends up in `build/distributions/toolbelt-0.1.0.zip`. If Android Studio is somewhere else, add `-Ptoolbelt.androidStudio="/path/to/Android Studio.app"`.
-
-To try it in a separate IDE with its own settings first:
-
-```zsh
-./gradlew runIde
-```
-
-That IDE keeps its settings in `.intellijPlatform/sandbox`, with one exception. If Google's usage statistics question comes up, the answer goes into your own `~/.android`.
-
-To run every check, which takes a few minutes:
-
-```zsh
-./gradlew check buildPlugin verifyPlugin
-```
+![A vertical map: two screens, their ViewModels, the repositories behind them, and the network and database at the end](verticalmap/images/map.png)
 
 ## Install
 
-1. In Settings, Plugins, uninstall the plugins below. If you keep one, its features show up twice.
-2. In the same place, click the cog, then "Install Plugin from Disk…", and pick the zip.
+It isn't on JetBrains Marketplace, so your IDE may warn you about a plugin from somewhere else. There are three ways to install it. Only the first one also brings you new versions.
+
+**With updates**
+
+1. In Settings, Plugins, click the cog, then "Manage Plugin Repositories…".
+2. Add this address:
+   ```
+   https://github.com/adjmunro/toolbelt/releases/latest/download/updatePlugins.xml
+   ```
+3. Search for "Toolbelt" in the Marketplace tab and install it.
+
+**From a terminal on a Mac**, with the IDE closed:
+
+```zsh
+"/Applications/Android Studio.app/Contents/MacOS/studio" installPlugins nz.adjmunro.toolbelt https://github.com/adjmunro/toolbelt/releases/latest/download/updatePlugins.xml
+```
+
+For another IDE, change the path, for example to `"/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"`.
+
+**From a file**
+
+1. Download `toolbelt-….zip` from the [newest release](https://github.com/adjmunro/toolbelt/releases/latest). Don't unpack it.
+2. In Settings, Plugins, click the cog, then "Install Plugin from Disk…", and pick the zip.
+
+Safari may unpack it for you. Then pick the `.jar` in the `lib` folder instead.
+
+### Plugins it replaces
+
+If you have any of these, uninstall them, or their features show up twice.
 
 | Uninstall | Toolbelt has instead |
 |---|---|
@@ -45,7 +53,23 @@ To run every check, which takes a few minutes:
 | Csense Kotlin Checked Exceptions | Checked exceptions |
 | Typing Bongo Cat | Bongo cat |
 
-After a new Android Studio version, run `verifyPlugin` against it before you rely on the plugin. A few features use parts of the IDE that JetBrains may change without notice, and comments in the code say where.
+## Which IDEs it works in
+
+| IDE | Version | Features | Checked by |
+|---|---|---|---|
+| Android Studio | 2026.2.3 | All 14 | Every build runs all tests in it. Used on a Mac |
+| Android Studio | 2026.2.1, 2026.2.2, 2026.3 | All 14 | Starting 2026.2.1 and a 2026.3 preview |
+| IntelliJ IDEA | 2026.2 and newer | All 14 | Starting the newest |
+| PyCharm, WebStorm and other JetBrains IDEs | 2026.2 and newer | 5: Git blame, diff base, zen mode, palettes and bongo cat | Starting the newest PyCharm and WebStorm |
+| Any of them | 2026.1 and older | None, it won't install | |
+
+"Starting" means that each build checks the plugin against that IDE's code, starts it on Linux and counts the features. Nobody has worked in those yet. The [latest build](https://github.com/adjmunro/toolbelt/actions/workflows/build.yml?query=branch%3Amain) says which of them passed.
+
+Nine features need Kotlin and Gradle, so they stay away in an IDE without them.
+
+It is made on a Mac, and this page uses Mac keys. Windows is untested.
+
+A few features use parts of the IDE that JetBrains may change without notice, palettes most of all. If a new IDE version breaks something, switch that feature off and [open an issue](https://github.com/adjmunro/toolbelt/issues).
 
 ## Settings
 
@@ -89,12 +113,12 @@ Three things only happen when you click:
 
 ## Work on it
 
-Each feature is a module that depends only on [`core`](core/README.md), on [`gradlemodel`](gradlemodel/README.md) if it needs to know the Gradle modules, and on [`canvas`](canvas/README.md) if it draws a map. To remove one, delete its folder and its lines in `settings.gradle.kts`, `build.gradle.kts` and `plugin.xml`.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and release it.
 
+- [CHANGELOG.md](CHANGELOG.md) says what changed in each version.
 - [docs/FEATURES.md](docs/FEATURES.md) lists every feature that was asked for, and what is left for later.
 - [docs/DESIGN.md](docs/DESIGN.md) says what each feature should do, and why.
-- [docs/MODULES.md](docs/MODULES.md) has the rules for writing one.
-- [docs/exceptions-deep-dive.md](docs/exceptions-deep-dive.md) explains how checked exceptions are found.
+- [docs/exceptions-deep-dive.md](docs/exceptions-deep-dive.md) explains how checked exceptions are found, and [docs/vertical-map-study.md](docs/vertical-map-study.md) what the vertical map rests on.
 
 ## Licence and credits
 

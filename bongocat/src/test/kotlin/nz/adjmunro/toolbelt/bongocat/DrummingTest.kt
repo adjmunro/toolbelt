@@ -4,7 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** The rhythm, against the timings in docs/bongo-cat-vetting.md. */
+/** The rhythm, against Typing Bongo Cat's timings. */
 class DrummingTest {
     private val drumming = Drumming()
     private var bam = true
