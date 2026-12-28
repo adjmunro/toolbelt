@@ -71,9 +71,9 @@ class ZenModeTest : ZenTestCase() {
         enter()
         assertEquals(setOf("In the panel", "Own window"), visible())
 
-        doubleEscape()
+        showOrHide()
         settle()
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(setOf("In the panel", "Own window"), visible())
     }
@@ -364,6 +364,32 @@ class ZenModeTest : ZenTestCase() {
         settle()
     }
 
+    fun `test a change still being written down as zen mode ends leaves no record`() {
+        enter()
+        synchronized(ZenFile) {
+            // As when writing down a change is slow: it has the lock, and has seen zen mode on.
+            zen.set(false)
+            giveItTime()
+            ZenFile.write(bars)
+        }
+
+        waitFor("the record to go") { !Files.exists(ZenFile.path) }
+    }
+
+    fun `test a write that was held up until zen mode was called off leaves no record`() {
+        synchronized(ZenFile) {
+            // Waiting for the lock that we have.
+            zen.set(true)
+            giveItTime()
+            // Gone for good, so nobody would be left to delete what is written after.
+            unloadPlugin()
+        }
+        giveItTime()
+
+        assertFalse(Files.exists(ZenFile.path))
+        assertFalse(zen.isOn)
+    }
+
     fun `test zen mode can start after a failure to write the record`() {
         val inTheWay = ZenFile.path.resolve("in the way")
         Files.createDirectories(inTheWay)
@@ -545,9 +571,9 @@ class ZenModeTest : ZenTestCase() {
         UISettings.getInstance().showStatusBar = true
         UISettings.getInstance().fireUISettingsChanged()
 
-        doubleEscape()
+        showOrHide()
         settle()
-        doubleEscape()
+        showOrHide()
         settle()
         assertTrue(bars.statusBar)
 
@@ -560,7 +586,7 @@ class ZenModeTest : ZenTestCase() {
         enter()
         UISettings.getInstance().editorTabPlacement = SwingConstants.LEFT
 
-        doubleEscape()
+        showOrHide()
         settle()
         leave()
 
@@ -571,13 +597,13 @@ class ZenModeTest : ZenTestCase() {
         enter()
         settings.change { it.copy(hideTabs = true) }
         assertEquals(UISettings.TABS_NONE, bars.tabs)
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals("only the button strips so far", everythingHidden.copy(buttonStrips = true, tabs = UISettings.TABS_NONE), bars)
 
         settings.change { it.copy(revealBars = true) }
         assertEquals(Bars(toolbar = true, navigationBar = true, statusBar = true, buttonStrips = true, tabs = UISettings.TABS_NONE), bars)
-        doubleEscape()
+        showOrHide()
         settle()
         assertEquals(everythingHidden.copy(tabs = UISettings.TABS_NONE), bars)
 

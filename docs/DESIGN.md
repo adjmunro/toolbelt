@@ -47,7 +47,7 @@ Rules that keep modules independent:
 - No network calls except the ones listed under a feature here. No telemetry.
 - Public platform API where it exists. If only an internal API works, say so in a comment that names the reason.
 - Respect dumb mode. Mark extensions `DumbAware` only if they really are.
-- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is the reveal key in zen mode, double Esc, and it only works while zen mode is on.
+- No default keyboard shortcuts. Register actions so Keymap can assign them. The one exception is double Esc, which turns zen mode on and off. **decided 2026-12-28**
 - Dispose listeners, highlighters and inlays with the editor or project. The plugin must load and unload without a restart where the platform allows it.
 
 ## Licences
@@ -180,16 +180,22 @@ Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reac
 - Editor tabs stay, because they say which file you are in. A setting hides them too. Gutter and line numbers don't change.
 - Tool windows that float, have their own window or sit in a palette stay where they are. That is the point of using the two together.
 
-**Double Esc**
-- Twice shows the hidden tool windows and their button strips, exactly as they were. Twice again hides them.
-- Each Esc still does its normal job. One that closed a popup, a completion list, a search bar or a selection doesn't count towards the pair.
-- A setting turns it off. "Show or Hide Tool Windows in Zen Mode" is also an action, so Keymap can give it any shortcut.
-- A second setting brings back the toolbar and status bar as well. Off by default.
+**Double Esc** **decided 2026-12-28**
+- Twice turns zen mode on, and twice again turns it off, the same as "Toolbelt Zen Mode" in the menu. Adam pressed it to turn zen mode on, nothing happened, and he asked for a full switch.
+- Each Esc still does its normal job, and both presses must have nothing at all to do. One that closed a popup, a completion list, a search bar or a selection doesn't count, nor does one that takes the focus from a tool window to the editor.
+- It counts only in a project's main window, outside tool windows and terminals. Turning on also needs an open file. Leaving doesn't, or you could be stuck, so with no file open in the window it can be left from a tool window too, though never from a terminal.
+- Adam uses IdeaVim, which takes every Esc in an editor. An Esc in normal mode with nothing pending counts, and one that leaves another mode or cancels anything doesn't.
+- A second pair while zen mode is still being turned on calls it off.
+- A setting turns it off.
+
+**Showing the tool windows without leaving**
+- "Show or Hide Tool Windows in Zen Mode" shows the hidden tool windows and their button strips, exactly as they were, and hides them again. It has no shortcut until Keymap gives it one.
+- A setting brings back the toolbar and status bar as well. Off by default.
 - Hiding moves the focus back to the editor if it was in a tool window. Showing leaves it alone.
 
 **Tool windows that open while hidden**
 - One that takes the focus shows, because you asked for it, as with ⌘1 or Find Usages.
-- One that opens without the focus, such as Run when you start the app, waits for double Esc. If that can't be done without a visible flicker, let it show and say so in the README.
+- One that opens without the focus, such as Run when you start the app, waits until zen mode ends or the tool windows are shown. If that can't be done without a visible flicker, let it show and say so in the README.
 
 **Getting in and out**
 - "Toolbelt Zen Mode" in View, Appearance and in Find Action. The IDE's own "Zen Mode" is a different thing, so the names must differ.
@@ -268,7 +274,7 @@ Adam asked for this on 2026-12-25: the Gradle modules and how they depend on eac
 - Click a module to select it and open its build file. The map keeps the focus. Double click or Enter goes to the editor.
 - Pointing at a module, or selecting one, brings out its arrows and the modules at the other ends, and fades the rest.
 - "Show Only Connected" leaves the selected module, everything it depends on and everything that depends on it, near or far.
-- Drag the background or scroll to move around. ⌘ scroll or pinch to zoom where the pointer is. A button fits everything in.
+- Drag the background or scroll to move around. ⌘ scroll or pinch to zoom where the pointer is. Buttons at the top zoom out and in, go to actual size and fit everything in, and ⌘+ and ⌘- zoom while the map has the focus. They keep the selected box where it is while its centre is in sight, and otherwise the middle, so that nobody gets lost far out. **decided 2026-12-28**
 - Type to jump to a module. The arrow keys go from box to box.
 - Right-click has "Open Build File", "Copy Module Path" and "Show Only Connected".
 - It is right before the first sync too, from the scripts, and keeps up with edits, syncs and files that come and go. The zoom, the place and the selection survive an update.
@@ -345,7 +351,7 @@ Following everything from one function in AnkiDroid reaches 11,794 declarations,
 - Where an interface shares a box, a click opens the implementation, and right-click has "Open Interface".
 - Point at a function or select it, and its path stands out from the screen to the table. The left and right arrow keys follow it.
 - "Start Here", on any function or class, draws the map from there. Back and Forward return to earlier maps.
-- Moving, zooming and typing to find something work as in the Module Map.
+- Moving, zooming and typing to find something work as in the Module Map. Unless the centre of a selected box is in sight, the zoom buttons keep the box the map starts at in place, if its centre is in sight below the headings. **decided 2026-12-28**
 
 **Keeping up**
 - A map is a snapshot. Once any Kotlin file changes, it says "May be out of date", and a click draws it again. Drawing one means searching the project, which shouldn't happen while you type.

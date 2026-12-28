@@ -7,6 +7,8 @@ import com.intellij.openapi.ide.CopyPasteManager
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.wm.ToolWindowManager
+import nz.adjmunro.toolbelt.canvas.Zoom
+import nz.adjmunro.toolbelt.canvas.ZoomAction
 import java.awt.datatransfer.StringSelection
 
 /** The map the event came from. The buttons at the top of the tool window aren't in it, and neither is a shortcut elsewhere. */
@@ -92,3 +94,9 @@ internal class FitModuleMapAction : DumbAwareAction() {
         panel(e)?.canvas?.fit()
     }
 }
+
+internal class ZoomOutModuleMapAction : ZoomAction(Zoom.OUT, { panel(it)?.canvas })
+
+internal class ZoomInModuleMapAction : ZoomAction(Zoom.IN, { panel(it)?.canvas })
+
+internal class ActualSizeModuleMapAction : ZoomAction(Zoom.ACTUAL_SIZE, { panel(it)?.canvas })

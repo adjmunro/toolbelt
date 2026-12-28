@@ -11,6 +11,7 @@ import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.AnActionEvent
 import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.KeyboardShortcut
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.Toggleable
 import com.intellij.openapi.actionSystem.ex.ActionUtil
@@ -21,17 +22,22 @@ import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileNavigator
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.keymap.KeymapManager
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.SystemInfoRt
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.replaceService
 import com.intellij.ui.ComponentUtil
 import com.intellij.ui.PopupHandler
+import com.intellij.ui.components.ZoomableViewport
 import com.intellij.ui.speedSearch.SpeedSearchSupply
+import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.forceRespectIsShowingClientProperty
 import com.intellij.util.ui.withShowingChanged
 import nz.adjmunro.toolbelt.canvas.Bounds
 import nz.adjmunro.toolbelt.canvas.MapView
+import nz.adjmunro.toolbelt.canvas.Zoom
+import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.gradlemodel.testing.SyncedModule
 import java.awt.Component
 import java.awt.DefaultKeyboardFocusManager
@@ -44,13 +50,16 @@ import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.geom.Point2D
 import java.awt.image.BufferedImage
 import javax.accessibility.AccessibleRole
 import javax.accessibility.AccessibleState
 import javax.swing.KeyStroke
+import javax.swing.SwingUtilities
 import javax.swing.UIManager
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** The map as someone uses it, kept up to date by the real events. */
 class ModuleMapPanelTest : ModuleMapTestCase() {
@@ -243,16 +252,191 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     }
 
     fun `test a pinch zooms from where it started`() {
+        // Not in the corner of what the IDE asks, so that the point has to become one of the canvas.
+        panel.border = JBUI.Borders.empty(30, 40, 0, 0)
+        panel.doLayout()
         val at = middleOf(":app")
-        canvas.magnificationStarted(at)
-        canvas.magnify(0.3)
-        canvas.magnify(1.0)
-        canvas.magnificationFinished(1.0)
+        pinch(at, 0.3, 1.0)
         assertEquals(2.0, canvas.view.scale, 0.001)
         assertTrue(middleOf(":app").distance(at) <= 1.0)
-        canvas.magnificationStarted(at)
-        canvas.magnify(-1.0)
+        pinch(at, -1.0)
         assertEquals("as far out as it was in", 1.0, canvas.view.scale, 0.001)
+    }
+
+    // The buttons and keys for zooming
+
+    fun `test two clicks on Zoom In double the zoom, and Actual Size goes back`() {
+        assertEquals(1.0, canvas.view.scale)
+        assertFalse("already at actual size", isPossible("ActualSize"))
+        zoom("ZoomIn")
+        zoom("ZoomIn")
+        assertEquals(2.0, canvas.view.scale, 0.001)
+        zoom("ZoomOut")
+        assertEquals(sqrt(2.0), canvas.view.scale, 0.001)
+        zoom("ActualSize")
+        assertEquals(1.0, canvas.view.scale)
+        assertFalse(isPossible("ActualSize"))
+    }
+
+    fun `test the zoom buttons keep the selected module where it is`() {
+        select(":app")
+        val at = middleOf(":app")
+        for (button in listOf("ZoomIn", "ZoomIn", "ZoomOut", "ActualSize")) {
+            zoom(button)
+            assertTrue("$button moved it from $at to ${middleOf(":app")}", middleOf(":app").distance(at) <= 1.0)
+        }
+    }
+
+    fun `test with nothing selected in sight Zoom In and Zoom Out keep the middle`() {
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        // Selected, but dragged out of sight.
+        select(":app")
+        canvas.moveTo(canvas.view.movedBy(-onScreen(":app").right - 10, 0.0))
+        assertFalse(onScreen(":app").right > 0)
+        val before = middle()
+        for (button in listOf("ZoomIn", "ZoomOut")) {
+            zoom(button)
+            assertTrue("$button moved the middle from $before to ${middle()}", middle().distance(before) <= 1.0)
+        }
+    }
+
+    fun `test with only the edge of the selected module in sight Zoom In keeps the middle`() {
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        select(":app")
+        canvas.moveTo(canvas.view.movedBy(5 - onScreen(":app").right, 0.0))
+        val before = middle()
+        zoom("ZoomIn")
+        assertTrue("the middle moved from $before to ${middle()}", middle().distance(before) <= 1.0)
+    }
+
+    fun `test Zoom In never leaves less than a few pixels of a module to see`() {
+        resize(80, 40)
+        canvas.zoom(1 / canvas.view.scale, Point(40, 20))
+        // The app at the left edge and the gap after it filling the rest, so that zooming about the middle would leave half a pixel.
+        canvas.moveTo(canvas.view.movedBy(40 - 39.5 / sqrt(2.0) - onScreen(":app").right, 20 - onScreen(":app").centerY))
+        assertEquals(40 - 39.5 / sqrt(2.0), onScreen(":app").right, 0.5)
+        zoom("ZoomIn")
+        val seen = labels().maxOf { onScreen(it).run { minOf(minOf(right, 80.0) - maxOf(x, 0.0), minOf(bottom, 40.0) - maxOf(y, 0.0)) } }
+        assertTrue("$seen pixels to see", seen >= JBUI.scale(4))
+    }
+
+    fun `test zooming about the middle ends fitted, so a new size keeps the zoom`() {
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        perform(action("Fit"))
+        val before = middle()
+        zoom("ZoomIn")
+        assertTrue("about the middle", middle().distance(before) <= 1.0)
+        val scale = canvas.view.scale
+        resize(700, 300)
+        assertEquals(scale, canvas.view.scale)
+    }
+
+    fun `test with no width or height there is nothing to zoom, and a fitted map stays fitted`() {
+        for ((width, height) in listOf(0 to 400, 900 to 0)) {
+            resize(900, 400)
+            perform(action("Fit"))
+            resize(width, height)
+            for (button in ZOOM_BUTTONS) assertFalse("$button at $width by $height", isPossible(button))
+            Zoom.entries.forEach(canvas::zoom)
+            assertTrue("still fitted at $width by $height", canvas.isFitted)
+        }
+    }
+
+    fun `test from a huge map that was fitted in, Actual Size shows the module nearest the middle`() {
+        resize(400, 300)
+        // Long names, so that a box is wider than what is left in sight of a map that is only just on screen.
+        chain(61, ":a-module-with-rather-a-long-name-")
+        perform(action("Fit"))
+        assertTrue("fitted at ${canvas.view.scale}", canvas.view.scale < MapView.SMALLEST / 1.5)
+        assertFalse("further out than the buttons go", isPossible("ZoomOut"))
+        val fitted = canvas.view.scale
+        fun middle() = canvas.view.run { Point2D.Double(toMapX(canvas.width / 2.0), toMapY(canvas.height / 2.0)) }
+        val before = middle()
+        zoom("ZoomIn")
+        assertEquals(fitted * sqrt(2.0), canvas.view.scale, 0.0001)
+        assertTrue("boxes of less than a few pixels are still something to see", middle().distance(before) * canvas.view.scale <= 1.0)
+        zoom("ZoomOut")
+        assertEquals(fitted, canvas.view.scale, 0.0001)
+
+        perform(action("Fit"))
+        val nearest = labels().minBy { middleOf(it).distance(200.0, 150.0) }
+        zoom("ActualSize")
+        assertEquals(1.0, canvas.view.scale)
+        assertTrue("$nearest is at ${onScreen(nearest)}", isInSight(nearest))
+
+        // Dragged so far to the side that there is nothing in the middle.
+        perform(action("Fit"))
+        val first = labels().minBy { onScreen(it).x }
+        canvas.moveTo(canvas.view.movedBy(390 - onScreen(first).x, 0.0))
+        zoom("ActualSize")
+        assertTrue("$first is at ${onScreen(first)}", isInSight(first))
+    }
+
+    fun `test Zoom In on the gap between two modules still shows one`() {
+        fun isAnythingSeen() = labels().any { onScreen(it).run { right > 0 && x < canvas.width && bottom > 0 && y < canvas.height } }
+        resize(100, 60)
+        canvas.zoom(1 / canvas.view.scale, Point(50, 30))
+        // Halfway from the app to what it needs, which is above and below.
+        val gap = (onScreen(":app").right + onScreen(":feature:login").x) / 2
+        canvas.moveTo(canvas.view.movedBy(50 - gap, 30 - onScreen(":app").centerY))
+        repeat(3) {
+            zoom("ZoomIn")
+            assertTrue("nothing to see at ${canvas.view.scale}", isAnythingSeen())
+        }
+    }
+
+    fun `test the zoom buttons stop at the limits, and never leave only the background`() {
+        fun isAnythingSeen() = labels().any { onScreen(it).run { right > 0 && x < canvas.width && bottom > 0 && y < canvas.height } }
+        for ((button, limit) in listOf("ZoomIn" to MapView.LARGEST, "ZoomOut" to MapView.SMALLEST)) {
+            var clicks = 0
+            while (isPossible(button)) {
+                zoom(button)
+                assertTrue("nothing to see after $button at ${canvas.view.scale}", isAnythingSeen())
+                assertTrue("$button never goes grey", ++clicks < 20)
+            }
+            assertEquals(limit, canvas.view.scale)
+        }
+        assertTrue(isPossible("ZoomIn") && isPossible("ActualSize"))
+        canvas.show(MapDrawing.EMPTY)
+        for (button in ZOOM_BUTTONS) assertFalse("$button with nothing on the map", isPossible(button))
+    }
+
+    fun `test switched off the zoom buttons are grey`() {
+        zoom("ZoomIn")
+        ToolbeltSettings.getInstance().setEnabled(ModuleMapFeature.id, false)
+        for (button in ZOOM_BUTTONS) assertFalse(button, isPossible(button))
+        assertFalse(isPossible("Fit"))
+    }
+
+    fun `test the keys for zooming work on the map, and are in no keymap`() {
+        for ((key, modifiers) in listOf(KeyEvent.VK_PLUS to menuKey, KeyEvent.VK_EQUALS to menuKey, KeyEvent.VK_EQUALS to (menuKey or InputEvent.SHIFT_DOWN_MASK), KeyEvent.VK_ADD to menuKey)) {
+            val before = canvas.view.scale
+            perform(checkNotNull(keyed(key, modifiers)) { "nothing at ${KeyStroke.getKeyStroke(key, modifiers)}" })
+            assertEquals("${KeyStroke.getKeyStroke(key, modifiers)}", before * sqrt(2.0), canvas.view.scale, 0.001)
+            perform(checkNotNull(keyed(KeyEvent.VK_MINUS, menuKey)))
+            assertEquals(before, canvas.view.scale, 0.001)
+        }
+        perform(checkNotNull(keyed(KeyEvent.VK_SUBTRACT, menuKey)))
+        assertEquals(1 / sqrt(2.0), canvas.view.scale, 0.001)
+
+        for (button in ZOOM_BUTTONS) assertEmpty(KeymapManager.getInstance().activeKeymap.getShortcuts("nz.adjmunro.toolbelt.modulemap.$button"))
+        Disposer.dispose(panel)
+        assertNull("they go with the panel", keyed(KeyEvent.VK_PLUS, menuKey))
+    }
+
+    fun `test plain plus and minus are still for typing to find`() {
+        focus()
+        for (key in listOf(KeyEvent.VK_PLUS, KeyEvent.VK_EQUALS, KeyEvent.VK_ADD, KeyEvent.VK_MINUS, KeyEvent.VK_SUBTRACT)) {
+            assertNull(keyed(key, 0))
+            assertNull(keyed(key, InputEvent.SHIFT_DOWN_MASK))
+        }
+        for (char in listOf('+', '-')) {
+            val typed = KeyEvent(canvas, KeyEvent.KEY_TYPED, System.currentTimeMillis(), 0, KeyEvent.VK_UNDEFINED, char)
+            // Nothing is showing, so the focus manager wouldn't pass it on by itself, and no box for what is typed can come up.
+            focusManager.redispatchEvent(canvas, typed)
+            assertTrue("typing to find takes $char", typed.isConsumed)
+        }
+        assertEquals(1.0, canvas.view.scale)
     }
 
     fun `test scrolling moves the map, but never out of sight`() {
@@ -466,6 +650,38 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         waitFor("the editor") { edited() == "app/build.gradle.kts" }
     }
 
+    /** The IDE asks what each component at the pointer is inside, and never the component itself. */
+    private fun pinch(at: Point, vararg steps: Double) {
+        val viewport = checkNotNull(SwingUtilities.getAncestorOfClass(ZoomableViewport::class.java, canvas)) { "no pinch can reach the map" }
+        val zoomable = viewport as ZoomableViewport
+        assertNotNull(zoomable.magnificator)
+        zoomable.magnificationStarted(SwingUtilities.convertPoint(canvas, at, viewport))
+        steps.forEach(zoomable::magnify)
+        zoomable.magnificationFinished(steps.last())
+    }
+
+    private fun isPossible(button: String) = update(action(button)).presentation.isEnabled
+
+    private fun zoom(button: String) {
+        assertTrue("$button is possible", isPossible(button))
+        perform(action(button))
+    }
+
+    /** What the IDE finds on the canvas for a key. */
+    private fun keyed(key: Int, modifiers: Int): AnAction? = ActionUtil.getActions(canvas).firstOrNull { action ->
+        action.shortcutSet.shortcuts.any { it is KeyboardShortcut && it.firstKeyStroke == KeyStroke.getKeyStroke(key, modifiers) }
+    }
+
+    private val menuKey = if (SystemInfoRt.isMac) InputEvent.META_DOWN_MASK else InputEvent.CTRL_DOWN_MASK
+
+    /** [count] modules in a row, each of which needs the next, in place of the others. */
+    private fun chain(count: Int, name: String) {
+        val names = (1..count).map { "$name$it" }
+        names.forEachIndexed { index, name -> write("${name.drop(1)}/build.gradle.kts", names.getOrNull(index + 1)?.let { script(it) }.orEmpty()) }
+        include(*names.toTypedArray())
+        waitFor("the long map") { labels().size == count && arrows().size == count - 1 }
+    }
+
     private fun include(vararg paths: String) = save("settings.gradle.kts", paths.joinToString("\n") { "include(\"$it\")" })
 
     private fun labels(): List<String> = canvas.drawing.modules.map { it.module.label }
@@ -567,5 +783,9 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     private fun settle() {
         val end = System.nanoTime() + (panel.updateDelay * 3).inWholeNanoseconds
         PlatformTestUtil.waitWithEventsDispatching("", { System.nanoTime() > end }, 10)
+    }
+
+    private companion object {
+        val ZOOM_BUTTONS = listOf("ZoomOut", "ZoomIn", "ActualSize")
     }
 }

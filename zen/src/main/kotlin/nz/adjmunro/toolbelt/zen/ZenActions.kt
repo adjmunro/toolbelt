@@ -19,7 +19,7 @@ internal class ToggleZenModeAction : DumbAwareToggleAction() {
     override fun setSelected(e: AnActionEvent, state: Boolean) = ZenMode.getInstance().set(state)
 }
 
-/** What double Esc does, for anyone who would rather give it a shortcut in Keymap. */
+/** Brings the tool windows back without leaving zen mode. It has no shortcut of its own, but Keymap can give it one. */
 internal class RevealToolWindowsAction : DumbAwareAction() {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 

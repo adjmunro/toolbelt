@@ -1,5 +1,8 @@
 package nz.adjmunro.toolbelt.modulemap
 
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.Separator
+import com.intellij.openapi.keymap.KeymapUtil
 import com.intellij.openapi.wm.ToolWindowManager
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.toolWindow.ToolWindowHeadlessManagerImpl.MockToolWindow
@@ -21,6 +24,28 @@ class ModuleMapToolWindowTest : ModuleMapTestCase() {
         assertTrue(factory.shouldBeAvailable(project))
         ToolbeltSettings.getInstance().setEnabled(ModuleMapFeature.id, false)
         assertFalse(factory.shouldBeAvailable(project))
+    }
+
+    fun `test the title bar has the zoom buttons after the others, and Fit at the end`() {
+        val title = ArrayList<AnAction>()
+        val toolWindow = object : MockToolWindow(project) {
+            override fun setTitleActions(actions: List<AnAction>) {
+                title += actions
+            }
+        }
+        factory.createToolWindowContent(project, toolWindow)
+        try {
+            assertEquals(
+                listOf("Show Test Dependencies", "Show Only Connected", "|", "Zoom Out of Module Map", "Zoom In on Module Map", "Module Map at Actual Size", "Fit Module Map"),
+                title.map { if (it is Separator) "|" else it.templatePresentation.text },
+            )
+            // A tooltip takes the key from here.
+            for (name in listOf("Zoom Out of Module Map", "Zoom In on Module Map")) {
+                assertFalse(name, KeymapUtil.getFirstKeyboardShortcutText(title.first { it.templatePresentation.text == name }).isEmpty())
+            }
+        } finally {
+            toolWindow.contentManager.removeAllContents(true)
+        }
     }
 
     fun `test it comes and goes with Gradle and with the feature`() {

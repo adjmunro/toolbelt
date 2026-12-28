@@ -24,6 +24,12 @@
         text="Show Test Dependencies" description="Show what only tests need in the Module Map, with dotted arrows" icon="AllIcons.Nodes.TestSourceFolder"/>
     <action id="nz.adjmunro.toolbelt.modulemap.ShowOnlyConnected" class="nz.adjmunro.toolbelt.modulemap.ShowOnlyConnectedAction"
         text="Show Only Connected" description="Leave the selected module, all it depends on and all that depends on it" icon="AllIcons.General.Filter"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.ZoomOut" class="nz.adjmunro.toolbelt.modulemap.ZoomOutModuleMapAction"
+        text="Zoom Out of Module Map" description="Make everything on the Module Map smaller" icon="AllIcons.General.ZoomOut"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.ZoomIn" class="nz.adjmunro.toolbelt.modulemap.ZoomInModuleMapAction"
+        text="Zoom In on Module Map" description="Make everything on the Module Map bigger" icon="AllIcons.General.ZoomIn"/>
+    <action id="nz.adjmunro.toolbelt.modulemap.ActualSize" class="nz.adjmunro.toolbelt.modulemap.ActualSizeModuleMapAction"
+        text="Module Map at Actual Size" description="Show the Module Map at 100%" icon="AllIcons.General.ActualZoom"/>
     <action id="nz.adjmunro.toolbelt.modulemap.Fit" class="nz.adjmunro.toolbelt.modulemap.FitModuleMapAction"
         text="Fit Module Map" description="Fit the whole Module Map into its window" icon="AllIcons.General.FitContent"/>
     <action id="nz.adjmunro.toolbelt.modulemap.OpenBuildFile" class="nz.adjmunro.toolbelt.modulemap.OpenBuildFileAction"

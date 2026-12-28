@@ -9,6 +9,8 @@ import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.wm.ToolWindowManager
+import nz.adjmunro.toolbelt.canvas.Zoom
+import nz.adjmunro.toolbelt.canvas.ZoomAction
 import nz.adjmunro.toolbelt.verticalmap.picture.Aim
 import nz.adjmunro.toolbelt.verticalmap.picture.Folds
 import nz.adjmunro.toolbelt.verticalmap.picture.countOf
@@ -66,6 +68,12 @@ internal class BackAction : MapAction({ it.canGoBack }, { it.go(-1) })
 internal class ForwardAction : MapAction({ it.canGoForward }, { it.go(1) })
 
 internal class FitVerticalMapAction : MapAction({ it.map != null }, { it.canvas.fit() })
+
+internal class ZoomOutVerticalMapAction : ZoomAction(Zoom.OUT, { panel(it)?.canvas })
+
+internal class ZoomInVerticalMapAction : ZoomAction(Zoom.IN, { panel(it)?.canvas })
+
+internal class ActualSizeVerticalMapAction : ZoomAction(Zoom.ACTUAL_SIZE, { panel(it)?.canvas })
 
 internal class OpenCodeAction : MapAction({ it.canvas.selectedItem()?.aim is Aim.Code }, { it.openSelected() })
 

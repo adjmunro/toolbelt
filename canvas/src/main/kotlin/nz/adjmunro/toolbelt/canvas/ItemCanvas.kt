@@ -1,8 +1,6 @@
 package nz.adjmunro.toolbelt.canvas
 
 import com.intellij.openapi.util.SystemInfoRt
-import com.intellij.ui.components.Magnificator
-import com.intellij.ui.components.ZoomableViewport
 import com.intellij.ui.popup.PopupOwner
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.ComponentWithEmptyText
@@ -23,6 +21,7 @@ import java.awt.event.KeyEvent
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
+import java.awt.geom.Point2D
 import java.awt.image.BufferedImage
 import javax.accessibility.Accessible
 import javax.accessibility.AccessibleContext
@@ -39,13 +38,14 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.math.sqrt
 
 /**
  * Shows a [Drawing] and lets you move around in it. What the items look like and what they do is up to each map. [title] is
- * what a screen reader calls it.
+ * what a screen reader calls it. Pinches only reach it through a [PinchZoom].
  */
 abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String, empty: D) :
-    JComponent(), Accessible, ZoomableViewport, ComponentWithEmptyText, PopupOwner {
+    JComponent(), Accessible, ComponentWithEmptyText, PopupOwner {
     var drawing: D = empty
         private set
     var view = MapView()
@@ -82,6 +82,9 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
 
     /** How much at the top is under something that stays there. */
     protected open val coveredAtTop: Double get() = 0.0
+
+    /** The item that the zoom buttons keep where it is, if the middle of nothing selected is in sight. */
+    protected open val home: Int? get() = null
 
     abstract fun fillOf(item: I): Color
 
@@ -198,10 +201,87 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     }
 
     fun zoom(factor: Double, at: Point) {
-        val map = drawing.bounds ?: return
-        // A big map fitted in can be smaller than what is useful, and from there you can only zoom in.
-        val smallest = min(MapView.SMALLEST, MapView.fitting(map, width, height, JBUI.scale(MARGIN)).scale)
-        moveTo(view.scaledTo((view.scale * factor).coerceIn(smallest, MapView.LARGEST), at))
+        if (drawing.bounds != null) moveTo(view.scaledTo(limited(view.scale * factor), at))
+    }
+
+    private fun limited(scale: Double): Double {
+        val map = drawing.bounds ?: return view.scale
+        // A big map fitted in can be smaller than what is useful, and from there you can only zoom in. The window may have
+        // grown since, and then zooming out mustn't zoom in.
+        val smallest = minOf(MapView.SMALLEST, MapView.fitting(map, width, height, JBUI.scale(MARGIN)).scale, view.scale)
+        return scale.coerceIn(smallest, MapView.LARGEST)
+    }
+
+    // The buttons
+
+    fun canZoom(step: Zoom): Boolean =
+        // With no width or height there is nothing to see, and moving would stop a fitted map from fitting again.
+        drawing.items.isNotEmpty() && width > 0 && height > 0 && abs(scaleAfter(step) - view.scale) > ROUNDING * view.scale
+
+    private fun scaleAfter(step: Zoom): Double {
+        val wanted = when (step) {
+            Zoom.OUT -> view.scale / BUTTON_STEP
+            Zoom.IN -> view.scale * BUTTON_STEP
+            Zoom.ACTUAL_SIZE -> 1.0
+        }
+        // Back at 100% after a step each way it has to be exactly that, or the button for it wouldn't go grey.
+        return if (abs(wanted - 1) < ROUNDING) 1.0 else limited(wanted)
+    }
+
+    /**
+     * Zooms about the selected item if its middle is in sight, or else about [home], or else about the middle. Less than that
+     * would let a sliver at the edge take what you were looking at out of the window. From far out the middle can be between
+     * the items, with nothing but background around it, so then it is about the nearest one.
+     */
+    fun zoom(step: Zoom) {
+        if (!canZoom(step)) return
+        val scale = scaleAfter(step)
+        val middle = Point2D.Double(width / 2.0, height / 2.0)
+        val staying = drawing.indexOf(selected)?.takeIf(::isMiddleInSight) ?: home?.takeIf(::isMiddleInSight)
+        if (staying != null) return zoomAbout(staying, scale, isJump = step == Zoom.ACTUAL_SIZE)
+        val aboutMiddle = view.scaledTo(scale, middle)
+        if (step != Zoom.ACTUAL_SIZE && drawing.items.indices.any { isEnoughSeen(it, aboutMiddle) }) return moveTo(aboutMiddle)
+        val nearest = drawing.items.indices.minBy { view.toScreen(drawing.items[it].box).let { box -> hypot(box.centerX - middle.x, box.centerY - middle.y) } }
+        zoomAbout(nearest, scale, isJump = step == Zoom.ACTUAL_SIZE)
+    }
+
+    /** Zooms so that what is in sight of the item at [index] stays where it is. */
+    private fun zoomAbout(index: Int, scale: Double, isJump: Boolean) {
+        val box = drawing.items[index].box
+        val seen = seenPart(index)
+        val at = seen ?: view.toScreen(box)
+        val wasWhole = seen == view.toScreen(box)
+        moveTo(view.scaledTo(scale, Point2D.Double(at.centerX, at.centerY)))
+        // A box near an edge can grow over it. It only moves for that if all of it can be seen, or if the jump is so big that
+        // there is no telling where one was.
+        val now = view.toScreen(box)
+        val fits = now.width <= width && now.height <= height - coveredAtTop
+        if (!isEnoughSeen(index)) scrollTo(index) else if (wasWhole && (fits || isJump)) scrollTo(index, margin = 0.0)
+    }
+
+    private fun isMiddleInSight(index: Int): Boolean {
+        val box = view.toScreen(drawing.items[index].box)
+        return box.centerX > 0 && box.centerX < width && box.centerY > coveredAtTop && box.centerY < height
+    }
+
+    /** Whether there is enough of the item at [index] in sight to notice, which is all of one that is smaller than that. */
+    private fun isEnoughSeen(index: Int, at: MapView = view): Boolean {
+        val box = at.toScreen(drawing.items[index].box)
+        val seen = seenPart(index, at) ?: return false
+        val least = JBUI.scale(GLIMPSE).toDouble()
+        return seen.width >= min(least, box.width - ROUNDING) && seen.height >= min(least, box.height - ROUNDING)
+    }
+
+    /** The part of the item at [index] that can be seen in [at], below whatever covers the top. Null if none of it can. */
+    private fun seenPart(index: Int, at: MapView = view): Bounds? {
+        val box = at.toScreen(drawing.items[index].box)
+        // That is as high as the map is zoomed in.
+        val top = coveredAtTop * at.scale / view.scale
+        val (left, upper) = max(box.x, 0.0) to max(box.y, top)
+        val (right, lower) = min(box.right, width.toDouble()) to min(box.bottom, height.toDouble())
+        if (right <= left || lower <= upper) return null
+        // The same box if all of it can be seen, without rounding.
+        return if (left == box.x && upper == box.y && right == box.right && lower == box.bottom) box else Bounds(left, upper, right - left, lower - upper)
     }
 
     // Not a listener, which would only hear of it after the map has been painted in the wrong place.
@@ -213,34 +293,16 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
         if (isFitted) fit() else moveTo(view)
     }
 
-    fun scrollTo(index: Int) {
+    fun scrollTo(index: Int) = scrollTo(index, JBUI.scale(MARGIN).toDouble())
+
+    /** Moves as little as it takes to have the item [margin] inside the edges, or to have its start in sight if it is bigger. */
+    private fun scrollTo(index: Int, margin: Double) {
         val box = view.toScreen(drawing.items[index].box)
-        val margin = JBUI.scale(MARGIN).toDouble()
         fun shift(start: Double, end: Double, size: Int, first: Double = margin): Double =
             if (start < first) first - start else if (end > size - margin) max(size - margin - end, first - start) else 0.0
         val (dx, dy) = shift(box.x, box.right, width) to shift(box.y, box.bottom, height, margin + coveredAtTop)
         if (dx != 0.0 || dy != 0.0) moveTo(view.movedBy(dx, dy))
     }
-
-    // The trackpad. The IDE looks for a component with this interface under the pointer.
-
-    private var pinchedAt = Point()
-    private var pinchedFrom = MapView()
-
-    override fun getMagnificator(): Magnificator = Magnificator { _, at -> at }
-
-    override fun magnificationStarted(at: Point) {
-        pinchedAt = at
-        pinchedFrom = view
-    }
-
-    override fun magnify(magnification: Double) {
-        // Counted from the start of the gesture. As the IDE does it, so that in and out are the same distance.
-        val factor = if (magnification < 0) 1 / (1 - magnification) else 1 + magnification
-        zoom(pinchedFrom.scale * factor / view.scale, pinchedAt)
-    }
-
-    override fun magnificationFinished(magnification: Double) = Unit
 
     // The selection
 
@@ -512,9 +574,14 @@ abstract class ItemCanvas<I : MapItem, D : Drawing<I>>(private val title: String
     companion object {
         private const val MARGIN = 24
         private const val INSIDE = 6
+        private const val GLIMPSE = 6
         private const val DRAG_DISTANCE = 4
         private const val SCROLL_STEP = 16
         private const val ZOOM_STEP = 1.1
         private const val REST_MILLIS = 150
+        private const val ROUNDING = 1e-9
+
+        /** Two clicks of a button double the size. */
+        private val BUTTON_STEP = sqrt(2.0)
     }
 }
