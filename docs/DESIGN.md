@@ -184,6 +184,7 @@ Adam asked for this on 2026-12-25. He dislikes hover zones, so nothing here reac
 - Twice turns zen mode on, and twice again turns it off, the same as "Toolbelt Zen Mode" in the menu. Adam pressed it to turn zen mode on, nothing happened, and he asked for a full switch.
 - Each Esc still does its normal job, and both presses must have nothing at all to do. One that closed a popup, a completion list, a search bar or a selection doesn't count, nor does one that takes the focus from a tool window to the editor.
 - It counts only in a project's main window, outside tool windows and terminals. Turning on also needs an open file. Leaving doesn't, or you could be stuck, so with no file open in the window it can be left from a tool window too, though never from a terminal.
+- Adam uses IdeaVim, which takes every Esc in an editor. An Esc in normal mode with nothing pending counts, and one that leaves another mode or cancels anything doesn't.
 - A second pair while zen mode is still being turned on calls it off.
 - A setting turns it off.
 

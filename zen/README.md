@@ -13,6 +13,7 @@ Zen mode hides the docked tool windows, their buttons, the toolbar, the navigati
 - **Esc twice** turns zen mode on. Twice again turns it off, and everything comes back.
 - Each Esc still does its normal job, and both must have nothing to do. One that closes something, such as a popup or the search bar, doesn't count. Nor does one that takes the focus from a tool window back to your code.
 - It counts in a project's main window, outside tool windows and terminals. Turning it on also needs an open file.
+- With IdeaVim it works from normal mode. An Esc that leaves another mode or cancels something half typed doesn't count, so from insert mode it takes three.
 - With no file open it counts in a tool window too, so you can always get out, though never in a terminal.
 - A tool window that takes the focus shows, because you asked for it. One that opens in the background, such as Run, stays hidden until you leave.
 - Palettes and floating tool windows stay where they are.
@@ -47,6 +48,8 @@ Files are read and written off the EDT, except when the plugin is being removed.
 
 - In a terminal or console, Esc belongs to the program running there. Click into the editor first, or use the menu, which is the way out when a terminal is all that is open.
 - A balloon that closes on any key and then passes the key on still counts.
+- If you map Esc to something else in Vim's normal mode, it always has a job and never counts. End the mapping with `<Esc>` and it does.
+- Zen mode looks up a few things inside IdeaVim by name. If a new version changes them, double Esc may stop working in Vim until Toolbelt catches up. It was tried with 2.50.
 - The Emacs keymap uses Esc as a prefix, so double Esc doesn't work there.
 - Updating or removing Toolbelt ends zen mode. A project that was closed in zen mode may then open with its tool windows hidden. Their buttons bring them back.
 
