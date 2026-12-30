@@ -143,7 +143,9 @@ class ExceptionFixesTest : CheckedExceptionsTestCase() {
     fun `test surround is not offered where a try cannot help`() {
         val broken = "class A { @Throws(java.io.IOException::class) operator fun component1() = 1 }\n"
         assertDoesntContain(fixNames("${broken}fun f(a: A) { val (x) = a }"), surround)
-        assertDoesntContain(fixNames("class B : java.io.FileInputStream(\"x\")"), surround)
+        // In a file of its own. The Kotlin plugin would go on taking it for the class before it, and the IDE checks at random
+        // for caches like that and fails the test.
+        assertDoesntContain(fixNames("class B : java.io.FileInputStream(\"x\")", "B.kt"), surround)
     }
 
     fun `test add catch goes after the last catch and before finally`() = applyFix(

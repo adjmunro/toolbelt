@@ -112,8 +112,8 @@ abstract class CheckedExceptionsTestCase : BasePlatformTestCase() {
     }
 
     /** What the fixes at the first warning are called, without the platform's own. */
-    protected fun fixNames(code: String): List<String> {
-        open(code)
+    protected fun fixNames(code: String, fileName: String = "Test.kt"): List<String> {
+        open(code, fileName)
         myFixture.editor.caretModel.moveToOffset(warnings().first().startOffset)
         return myFixture.availableIntentions.map { it.text }.filter { name -> OURS.any(name::startsWith) }
     }
