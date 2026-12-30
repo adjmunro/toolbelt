@@ -2,14 +2,24 @@ package nz.adjmunro.toolbelt.catalogs
 
 import com.intellij.codeInsight.daemon.GutterMark
 import com.intellij.codeInsight.daemon.LineMarkerInfo
+import com.intellij.codeInsight.daemon.LineMarkerProvider
+import com.intellij.codeInsight.daemon.LineMarkerProviders
+import com.intellij.ide.plugins.PluginManagerCore
+import com.intellij.lang.LanguageExtensionPoint
 import com.intellij.openapi.actionSystem.AnAction
 import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.command.WriteCommandAction
+import com.intellij.openapi.extensions.LoadingOrder
 import com.intellij.openapi.ide.CopyPasteManager
+import com.intellij.openapi.progress.ProgressManager
 import com.intellij.psi.PsiDocumentManager
+import com.intellij.psi.PsiElement
 import com.intellij.testFramework.TestActionEvent
+import org.toml.lang.TomlLanguage
 import org.toml.lang.psi.TomlFile
 import java.awt.datatransfer.DataFlavor
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class UpdateGutterTest : NetworkTestCase() {
     /** Line number to tooltip of our icons. */
@@ -75,6 +85,33 @@ class UpdateGutterTest : NetworkTestCase() {
         settings.change { it.copy(preReleases = true) }
         lookUp()
         assertEquals(mapOf(2 to "Version 2.0-beta1 is available, 1.0 is declared"), icons())
+    }
+
+    fun `test an answer that comes while the gutter icons are being collected still shows`() {
+        server.publish("central", "a:b", "1.0", "1.1")
+        val gate = CountDownLatch(1)
+        server.gate = gate
+        // The IDE asks for what is in sight and then for the rest, and this one last. After that it no longer checks whether to stop.
+        var calls = 0
+        val last = object : LineMarkerProvider {
+            override fun getLineMarkerInfo(element: PsiElement): LineMarkerInfo<*>? = null
+
+            override fun collectSlowLineMarkers(elements: List<PsiElement>, result: MutableCollection<in LineMarkerInfo<*>>) {
+                if (++calls != 2) return
+                gate.countDown()
+                val indicator = ProgressManager.getInstance().progressIndicator
+                val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (!indicator.isCanceled && System.nanoTime() < end) Thread.onSpinWait()
+                assertTrue("the answer restarts the highlighting", indicator.isCanceled)
+            }
+        }
+        val extension = LanguageExtensionPoint<LineMarkerProvider>("", last).apply { pluginDescriptor = PluginManagerCore.getPlugin(PluginManagerCore.CORE_ID)!! }
+        LineMarkerProviders.EP_NAME.point.registerExtension(extension, LoadingOrder.LAST, testRootDisposable)
+        assertSame("or this tests nothing", last, LineMarkerProviders.getInstance().allForLanguageOrAny(TomlLanguage).last())
+        openCatalog("[libraries]\nb = \"a:b:1.0\"")
+        lookUp()
+        assertTrue("the answer came while the icons were being collected", calls >= 2)
+        assertEquals(setOf(2), icons().keys)
     }
 
     fun `test one click sets the version and one undo puts it back`() {

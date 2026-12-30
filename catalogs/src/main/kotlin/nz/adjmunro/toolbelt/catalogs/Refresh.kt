@@ -3,6 +3,7 @@ package nz.adjmunro.toolbelt.catalogs
 import com.intellij.codeInsight.hints.declarative.impl.DeclarativeInlayHintsPassFactory
 import com.intellij.ide.trustedProjects.TrustedProjectsListener
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.runWriteAction
 import com.intellij.openapi.components.service
 import com.intellij.openapi.externalSystem.service.project.manage.ProjectDataImportListener
 import com.intellij.openapi.fileEditor.FileEditorManager
@@ -23,11 +24,16 @@ internal fun settingsChanged() {
 /** Redraws hints and gutter icons in every open catalogue and build script. */
 internal fun refreshOpenEditors(project: Project) {
     ApplicationManager.getApplication().invokeLater({
-        for (editor in FileEditorManager.getInstance(project).allEditors) {
-            val name = editor.file?.name ?: continue
-            if (editor !is TextEditor || !CatalogFiles.isCatalog(editor.file) && !name.endsWith(".gradle") && !name.endsWith(".gradle.kts")) continue
+        val editors = FileEditorManager.getInstance(project).allEditors.filterIsInstance<TextEditor>().filter { editor ->
+            val name = editor.file?.name.orEmpty()
+            CatalogFiles.isCatalog(editor.file) || name.endsWith(".gradle") || name.endsWith(".gradle.kts")
+        }
+        if (editors.isEmpty()) return@invokeLater
+        // Gutter icons may be on their way right now, from what was known before. The IDE takes them for up to date once they
+        // are there, even after a restart, and wouldn't look again until the next edit. A write action waits for them first.
+        runWriteAction {
             // A plain daemon restart skips the hints as long as no file has changed.
-            DeclarativeInlayHintsPassFactory.scheduleRecompute(editor.editor, project)
+            for (editor in editors) DeclarativeInlayHintsPassFactory.scheduleRecompute(editor.editor, project)
         }
     }, project.disposed)
 }
