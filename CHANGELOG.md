@@ -2,6 +2,10 @@
 
 What changed in each version of Toolbelt. The IDE shows the newest part under "What's New", and it is the text of the release on GitHub.
 
+## 0.2.1 - 2026-12-31
+
+The features are the same as in 0.2.0. This is the first version that arrives as an update.
+
 ## 0.2.0 - 2026-12-30
 
 The first public release.
