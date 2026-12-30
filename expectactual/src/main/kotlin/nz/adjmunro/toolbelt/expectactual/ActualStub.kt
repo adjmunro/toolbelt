@@ -5,12 +5,12 @@ import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.analyze
 import org.jetbrains.kotlin.analysis.api.renderer.types.impl.KaTypeRendererForSource
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaNamedFunctionSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaPropertySymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaSymbolModality
-import org.jetbrains.kotlin.analysis.api.symbols.typeParameters
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.symbol
 import org.jetbrains.kotlin.idea.references.mainReference
@@ -131,6 +131,13 @@ internal class ActualStubWriter(private val forJvm: Boolean, private val names: 
         append("\n}")
     }
 
+    /** The `typeParameters` that every declaration has in 2026.2 is gone in 2026.3. The ones on these classes are in both. */
+    private fun isGeneric(member: KaCallableSymbol): Boolean = when (member) {
+        is KaNamedFunctionSymbol -> member.typeParameters.isNotEmpty()
+        is KaPropertySymbol -> member.typeParameters.isNotEmpty()
+        else -> false
+    }
+
     /**
      * Overrides for what a concrete class inherits without a body. An expect class may leave them out, the
      * actual one may not. Generic members are left to the IDE's own "Implement members" fix.
@@ -142,7 +149,7 @@ internal class ActualStubWriter(private val forJvm: Boolean, private val names: 
         return analyze(owner) {
             val symbol = owner.symbol as? KaClassSymbol ?: return@analyze emptyList()
             symbol.memberScope.callables
-                .filter { it.modality == KaSymbolModality.ABSTRACT && it.typeParameters.isEmpty() }
+                .filter { it.modality == KaSymbolModality.ABSTRACT && !isGeneric(it) }
                 .mapNotNull { member ->
                     val receiver = member.receiverParameter?.let { "${sourceOf(it.returnType)}." }.orEmpty()
                     when (member) {

@@ -4,9 +4,11 @@ import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
 import org.jetbrains.kotlin.analysis.api.KaSession
 import org.jetbrains.kotlin.analysis.api.symbols.KaAnonymousObjectSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassLikeSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaClassifierSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaNamedClassSymbol
+import org.jetbrains.kotlin.analysis.api.symbols.KaTypeAliasSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaTypeParameterSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.markers.KaNamedSymbol
-import org.jetbrains.kotlin.analysis.api.symbols.typeParameters
 import org.jetbrains.kotlin.analysis.api.types.KaCapturedType
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
 import org.jetbrains.kotlin.analysis.api.types.KaDefinitelyNotNullType
@@ -70,7 +72,7 @@ private fun KaSession.classNode(type: KaClassType): ClassNode {
     // An inner class carries its outer class's arguments too.
     val arguments = type.qualifiers.flatMap { it.typeArguments }
     val parameters = type.qualifiers.flatMap { qualifier ->
-        qualifier.symbol.typeParameters.map { Parameter(it.name.asString(), it.variance.toVariance()) }.take(qualifier.typeArguments.size)
+        parametersOf(qualifier.symbol).map { Parameter(it.name.asString(), it.variance.toVariance()) }.take(qualifier.typeArguments.size)
     }
     return ClassNode(
         name = type.classId.toName(),
@@ -81,6 +83,13 @@ private fun KaSession.classNode(type: KaClassType): ClassNode {
         label = (type.symbol as? KaAnonymousObjectSymbol)?.let { objectLabel(it) },
         superTypes = superTypes(type),
     )
+}
+
+/** The `typeParameters` that every declaration has in 2026.2 is gone in 2026.3. The ones on these classes are in both. */
+private fun parametersOf(symbol: KaClassifierSymbol): List<KaTypeParameterSymbol> = when (symbol) {
+    is KaNamedClassSymbol -> symbol.typeParameters
+    is KaTypeAliasSymbol -> symbol.typeParameters
+    else -> emptyList()
 }
 
 /** `kotlin.collections.ArrayList` is an alias of `java.util.ArrayList`. Nobody needs to know, so that kind is left out. */
