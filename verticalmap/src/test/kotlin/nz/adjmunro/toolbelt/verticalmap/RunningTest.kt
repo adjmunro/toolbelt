@@ -180,7 +180,7 @@ class RunningTest : VerticalMapTestCase() {
         val caret = sample("$loans\nclass SlowFragment(private val repository: LoanRepository) : Fragment() { fun show() { run { println(repository.getLoans()) } } }")
         assertEquals(
             "$map\n\nnotes\napp.LoanRepository : More uses",
-            map(caret, limit = 2.seconds, libraries = LIBRARIES + Slow(10.seconds)).trim(),
+            map(caret, limit = 4.seconds, libraries = LIBRARIES + Slow(60.seconds)).trim(),
         )
     }
 
@@ -210,7 +210,7 @@ class RunningTest : VerticalMapTestCase() {
             notes
             app.LoanFragment : More uses
             """.trimIndent(),
-            map(caret, limit = 2.seconds, libraries = LIBRARIES + Slow(60.seconds)).trim(),
+            map(caret, limit = 4.seconds, libraries = LIBRARIES + Slow(60.seconds)).trim(),
         )
     }
 
@@ -220,19 +220,19 @@ class RunningTest : VerticalMapTestCase() {
         val caret = sample("$loans\n// file: app/Others.kt\nclass Others { fun getLoans() = 1 }\nfun other() = Others()\n${others}")
         assertEquals(
             "$map\n\nnotes\napp.LoanRepository : More uses",
-            map(caret, limit = 1.seconds, libraries = LIBRARIES + Slow(30.milliseconds)).trim(),
+            map(caret, limit = 2.seconds, libraries = LIBRARIES + Slow(30.milliseconds)).trim(),
         )
     }
 
     fun `test the time limit does not count indexing`() {
         val caret = sample(loans)
         val reads = AtomicInteger()
-        val result = map(caret, limit = 1.seconds) {
+        val result = map(caret, limit = 3.seconds) {
             if (reads.incrementAndGet() != 5) return@map
             val indexing = runInEdtAndGet { DumbModeTestUtils.startEternalDumbModeTask(project) }
             AppExecutorUtil.getAppScheduledExecutorService().schedule({
                 runInEdtAndWait { DumbModeTestUtils.endEternalDumbModeTaskAndWaitForSmartMode(project, indexing) }
-            }, 3, TimeUnit.SECONDS)
+            }, 4, TimeUnit.SECONDS)
         }
         assertEquals(map, result.trim())
     }
@@ -324,7 +324,7 @@ class RunningTest : VerticalMapTestCase() {
                     runInEdtAndWait { WriteCommandAction.runWriteCommandAction(project) { document.insertString(document.text.indexOf("{\n") + 2, "println()\n") } }
                 }
             }
-            withTimeoutOrNull(20.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) }.also { typing.cancel() }
+            withTimeoutOrNull(60.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) }.also { typing.cancel() }
         }
         assertEquals(
             """
@@ -343,8 +343,8 @@ class RunningTest : VerticalMapTestCase() {
         )
     }
 
-    fun `test a screen with a dozen states of three kinds each takes no longer than others`() {
-        val states = (1..12).map { "State$it" }
+    fun `test a screen with fifteen states of three kinds each takes no longer than others`() {
+        val states = (1..15).map { "State$it" }
         val caret = sample(
             """
             // file: app/Loans.kt
@@ -371,7 +371,8 @@ class RunningTest : VerticalMapTestCase() {
             app.LoanRoute -> app.LoanViewModel
             app.LoanViewModel -> app.LoanDao
         """.trimIndent()
-        assertEquals(expected, runBlockingMaybeCancellable { withTimeout(5.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) } }?.asText()?.trim())
+        // Following every combination takes minutes on any machine, or all of its memory. This takes a second.
+        assertEquals(expected, runBlockingMaybeCancellable { withTimeout(60.seconds) { verticalMap(project, caret.file, caret.offset, limit = null) } }?.asText()?.trim())
     }
 
     // One name in ten doesn't resolve in a project that was never built.

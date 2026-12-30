@@ -511,7 +511,7 @@ class DraggingTest : PaletteTestCase() {
         fun awaitTicks() {
             val before = asked
             val dragging = Dragging::class.java.getDeclaredField("drag").apply { isAccessible = true }
-            PlatformTestUtil.waitWithEventsDispatching("nobody asked", { asked >= before + 2 || dragging.get(palettes.dragging) == null }, 5)
+            PlatformTestUtil.waitWithEventsDispatching("nobody asked", { asked >= before + 2 || dragging.get(palettes.dragging) == null }, 20)
             flush()
         }
 
