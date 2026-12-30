@@ -58,8 +58,8 @@ internal class GradleFilesPanel(
     private val copyPaste = CopyPasteDelegator(project, list)
     private var builds: List<BuildFiles>? = null
 
-    /** How long to wait for more changes. A branch switch or a sync comes as many of them. */
-    internal var updateDelay = 300.milliseconds
+    /** Waits for more changes. A branch switch or a sync comes as many of them. */
+    internal var beforeUpdate: suspend () -> Unit = { delay(300.milliseconds) }
 
     /** Set while this moves the selection itself, which must not open a file. */
     private var isSelecting = false
@@ -124,7 +124,7 @@ internal class GradleFilesPanel(
             var isFirst = true
             GradleChanges.getInstance(project).changes.collect {
                 // The first list can't wait.
-                if (!isFirst) delay(updateDelay)
+                if (!isFirst) beforeUpdate()
                 isFirst = false
                 val read = withContext(Dispatchers.Default) { files.read() }
                 withContext(Dispatchers.EDT) { show(read) }

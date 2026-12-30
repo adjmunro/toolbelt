@@ -54,7 +54,7 @@ import javax.swing.JViewport
 import javax.swing.KeyStroke
 import javax.swing.event.ListDataEvent
 import javax.swing.event.ListDataListener
-import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 
 /** The list as someone uses it, kept up to date by the real events. */
 class GradleFilesPanelTest : GradleFilesTestCase() {
@@ -229,13 +229,16 @@ class GradleFilesPanelTest : GradleFilesTestCase() {
     }
 
     fun `test changes that come close together are one update`() {
-        panel.updateDelay = 1.seconds
+        // The update waits for the last change here, however long this machine takes for all of them.
+        val changed = CompletableDeferred<Unit>()
+        panel.beforeUpdate = { changed.await() }
         for (n in 1..5) {
             // Each one would change the list by itself.
             delete("m$n")
             PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue()
             Thread.sleep(20)
         }
+        changed.complete(Unit)
         waitFor("the new list") { ":m5" !in labels() }
         settle()
         assertFalse(":m1 is gone from disk", ":m1" in labels())
