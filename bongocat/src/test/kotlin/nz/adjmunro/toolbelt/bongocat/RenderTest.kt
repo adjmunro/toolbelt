@@ -28,16 +28,15 @@ class RenderTest : BongoCatTestCase() {
             pass(500)
             shoot("middle-$theme")
             pass(500)
-            val empty = paint()
 
             press("a".repeat(20))
             pass(500)
-            shoot("bam-shake-$theme")
+            val empty = shoot("bam-shake-$theme")
             pass(700)
             shoot("bam-grow-$theme")
             pass(800)
             assertNull(cat())
-            assertTrue("the last picture is gone", differences(empty, paint()) < 5000)
+            assertTrue("the last picture is gone", differences(empty, paint()) < 500)
         }
     }
 
@@ -95,8 +94,8 @@ class RenderTest : BongoCatTestCase() {
         }.toDouble()
     }
 
-    /** Takes the picture, and checks that the cat is what makes it differ from the bare editor. */
-    private fun shoot(name: String) {
+    /** Takes the picture, and checks that the cat is what makes it differ from the bare editor, which it returns. */
+    private fun shoot(name: String): BufferedImage {
         val cat = cat()!!
         val with = paint()
         cat.isVisible = false
@@ -106,6 +105,7 @@ class RenderTest : BongoCatTestCase() {
         Files.createDirectories(path.parent)
         ImageIO.write(with, "png", path.toFile())
         assertTrue("$name shows a cat", differences(with, without) > 500)
+        return without
     }
 
     private fun differences(a: BufferedImage, b: BufferedImage): Int =

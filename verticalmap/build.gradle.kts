@@ -14,7 +14,7 @@ val standInsJar = tasks.register<Jar>("standInsJar") {
 // The Kotlin and coroutines that come with the IDE.
 val kotlinLibraries = files(
     listOf("kotlin-stdlib.jar", "kotlinx-coroutines-core-jvm.jar").map { name ->
-        androidStudio.map { "$it/Contents/plugins/Kotlin/kotlinc/lib/$name" }
+        androidStudioHome.map { "$it/plugins/Kotlin/kotlinc/lib/$name" }
     },
 )
 

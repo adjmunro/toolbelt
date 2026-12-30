@@ -36,7 +36,7 @@ jobs:
         run: tools/ci/install-studio.sh
       # Two at a time, because each module's tests start an IDE of their own. Xvfb is a screen for the ones that need one.
       - name: Test, verify and package
-        run: xvfb-run --auto-servernum ./gradlew check verifyPlugin releaseFiles --max-workers=2
+        run: xvfb-run --auto-servernum ./gradlew check verifyPlugin releaseFiles --max-workers=2 --continue
       - name: Unpack the zip, because GitHub zips what it stores
         run: unzip -q "build/release/toolbelt-$VERSION.zip" -d build/plugin
         env:
@@ -63,7 +63,7 @@ jobs:
             **/build/reports/tests
             build/reports/pluginVerifier
 
-  # The table in the README rests on this. A release doesn't wait for it, because main has run it on the same commit.
+  # The table in the README rests on this. A release doesn't wait for it, because the push to main runs it too.
   ides:
     name: ${{ matrix.ide }}
     needs: build

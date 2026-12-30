@@ -7,6 +7,10 @@ val Project.androidStudio: Provider<String>
     get() = providers.gradleProperty("toolbelt.androidStudio")
         .orElse(providers.systemProperty("user.home").map(::installedStudio))
 
+/** The folder in it that holds `lib` and `plugins`. */
+val Project.androidStudioHome: Provider<String>
+    get() = androidStudio.map { if (File(it, "Contents").isDirectory) "$it/Contents" else it }
+
 /** Where the installers and the installation guide put it, on macOS and then on Linux. */
 private fun installedStudio(home: String): String {
     val places = listOf(
