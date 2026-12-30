@@ -30,7 +30,10 @@ jobs:
       # One at a time, because each module's tests start an IDE of their own, and that needs all four cores.
       # Xvfb is a screen for the ones that need one.
       - name: Test, verify and package
-        run: xvfb-run --auto-servernum ./gradlew check verifyPlugin releaseFiles --max-workers=1 --continue
+        run: |
+          tools/ci/watch-tests.sh > /dev/null 2>&1 &
+          trap "kill $!" EXIT
+          xvfb-run --auto-servernum ./gradlew check verifyPlugin releaseFiles --max-workers=1 --continue
       - name: Unpack the zip, because GitHub zips what it stores
         run: unzip -q "build/release/toolbelt-$VERSION.zip" -d build/plugin
         env:
@@ -52,9 +55,13 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: reports
+          include-hidden-files: true
           path: |
             **/build/reports/tests
+            **/build/test-results/test/*.xml
+            build/reports/hangs
             build/reports/pluginVerifier
+            .intellijPlatform/sandbox/*/*/log-test/idea.log
 
   # The table in the README rests on this. It doesn't hold back a release, which is built and tested against Android Studio.
   ides:
