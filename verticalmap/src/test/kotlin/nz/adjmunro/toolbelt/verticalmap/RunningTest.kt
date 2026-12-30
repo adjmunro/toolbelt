@@ -220,7 +220,7 @@ class RunningTest : VerticalMapTestCase() {
         val caret = sample("$loans\n// file: app/Others.kt\nclass Others { fun getLoans() = 1 }\nfun other() = Others()\n${others}")
         assertEquals(
             "$map\n\nnotes\napp.LoanRepository : More uses",
-            map(caret, limit = 2.seconds, libraries = LIBRARIES + Slow(30.milliseconds)).trim(),
+            map(caret, limit = 2.seconds, libraries = LIBRARIES + Slow(1.seconds)).trim(),
         )
     }
 
