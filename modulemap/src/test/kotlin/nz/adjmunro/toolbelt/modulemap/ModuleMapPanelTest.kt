@@ -243,12 +243,13 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
 
     fun `test zooming keeps what is under the pointer there`() {
         val at = middleOf(":core:net")
+        val before = onMap(at)
         zoomIn(times = 5, at = at)
         assertTrue(canvas.view.scale > 1.3)
-        assertTrue(middleOf(":core:net").distance(at) <= 1.0)
+        assertEquals(0.0, onMap(at).distance(before), 0.01)
         zoomIn(times = -9, at = at)
         assertTrue(canvas.view.scale < 1)
-        assertTrue(middleOf(":core:net").distance(at) <= 1.0)
+        assertEquals(0.0, onMap(at).distance(before), 0.01)
     }
 
     fun `test a pinch zooms from where it started`() {
@@ -256,9 +257,10 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
         panel.border = JBUI.Borders.empty(30, 40, 0, 0)
         panel.doLayout()
         val at = middleOf(":app")
+        val before = onMap(at)
         pinch(at, 0.3, 1.0)
         assertEquals(2.0, canvas.view.scale, 0.001)
-        assertTrue(middleOf(":app").distance(at) <= 1.0)
+        assertEquals(0.0, onMap(at).distance(before), 0.01)
         pinch(at, -1.0)
         assertEquals("as far out as it was in", 1.0, canvas.view.scale, 0.001)
     }
@@ -698,6 +700,9 @@ class ModuleMapPanelTest : ModuleMapTestCase() {
     private fun onScreen(label: String): Bounds = canvas.view.toScreen(canvas.drawing.modules[labels().indexOf(label)].box)
 
     private fun middleOf(label: String) = onScreen(label).let { Point(it.centerX.roundToInt(), it.centerY.roundToInt()) }
+
+    /** Which place on the map is at [point], from the first module. Whole pixels would be off by more, the further it is zoomed in. */
+    private fun onMap(point: Point) = onScreen(labels().first()).let { Point2D.Double((point.x - it.x) / canvas.view.scale, (point.y - it.y) / canvas.view.scale) }
 
     private fun boxTop(label: String) = onScreen(label).y.toInt()
 
