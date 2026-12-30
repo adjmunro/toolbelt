@@ -70,9 +70,12 @@ class OptionKeyTest : GitBlameTestCase() {
     }
 
     fun `test a shortcut with Option never flashes the other style`() {
-        send(altDown())
-        send(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK))
-        send(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK))
+        // In one go, or a slow machine can take longer than the hold delay between the two keys.
+        runInEdtAndWait {
+            send(altDown())
+            send(key(KeyEvent.KEY_PRESSED, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK))
+            send(key(KeyEvent.KEY_RELEASED, KeyEvent.VK_LEFT, InputEvent.ALT_DOWN_MASK))
+        }
         assertStaysRelative()
         send(altUp())
         assertStaysRelative()

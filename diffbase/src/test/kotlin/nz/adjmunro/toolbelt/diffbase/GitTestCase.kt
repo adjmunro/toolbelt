@@ -67,7 +67,10 @@ abstract class GitTestCase : HeavyPlatformTestCase() {
     protected fun register(vararg roots: TestRepository = arrayOf(repo)): List<GitRepository> {
         val folders = roots.map { file(it.path) }
         ProjectLevelVcsManager.getInstance(project).setDirectoryMappings(folders.map { VcsDirectoryMapping(it.path, GitVcs.NAME) })
-        return inBackground { folders.map { GitRepositoryManager.getInstance(project).getRepositoryForRoot(it)!! } }
+        return inBackground {
+            // The news of a new repository would make a session look again, in the middle of a test that counts its commands.
+            folders.map { GitRepositoryManager.getInstance(project).getRepositoryForRoot(it)!! }.also { waitForGitNews() }
+        }
     }
 
     protected val repository: GitRepository get() = GitRepositoryManager.getInstance(project).repositories.first()
