@@ -11,29 +11,39 @@ One plugin for Android Studio that replaces ten others with only the features I 
 
 ## Install
 
-It isn't on JetBrains Marketplace, so your IDE may warn you about a plugin from somewhere else. There are three ways to install it. Only the first one also brings you new versions.
+Toolbelt isn't on JetBrains Marketplace, so your IDE shows a notice about third-party plugins. You don't have to restart it.
 
-**With updates**
+### With updates
 
 1. In Settings, Plugins, click the cog, then "Manage Plugin Repositories…".
-2. Add this address:
+
+   <img src="docs/images/repositories-menu.png" width="700" alt="The menu of the cog at the top of the Plugins page, with Manage Plugin Repositories selected">
+
+2. Click +, add this address and click OK:
+
    ```
    https://github.com/adjmunro/toolbelt/releases/latest/download/updatePlugins.xml
    ```
-3. Search for "Toolbelt" in the Marketplace tab and install it.
 
-**From a terminal on a Mac**, with the IDE closed:
+   <img src="docs/images/repositories-dialog.png" width="500" alt="The list of plugin repositories with Toolbelt's address in it">
 
-```zsh
-"/Applications/Android Studio.app/Contents/MacOS/studio" installPlugins nz.adjmunro.toolbelt https://github.com/adjmunro/toolbelt/releases/latest/download/updatePlugins.xml
-```
+3. In the Marketplace tab, search for "Toolbelt" and click Install.
 
-For another IDE, change the path, for example to `"/Applications/IntelliJ IDEA.app/Contents/MacOS/idea"`.
+   <img src="docs/images/marketplace-search.png" width="700" alt="Toolbelt as the only search result, with an Install button">
 
-**From a file**
+4. Accept the notice, then click OK in Settings. Toolbelt only loads after that.
+
+New versions turn up in the Installed tab, as they do for any other plugin:
+
+<img src="docs/images/update.png" width="700" alt="Toolbelt in the Installed tab, with an Update button that goes from 0.2.0 to 0.2.1">
+
+### From a file
+
+This way you don't hear about new versions.
 
 1. Download `toolbelt-….zip` from the [newest release](https://github.com/adjmunro/toolbelt/releases/latest). Don't unpack it.
-2. In Settings, Plugins, click the cog, then "Install Plugin from Disk…", and pick the zip.
+2. In Settings, Plugins, click the cog, then "Install Plugin from Disk", and pick the zip.
+3. Accept the notice, then click OK in Settings.
 
 Safari may unpack it for you. Then pick the `.jar` in the `lib` folder instead.
 
@@ -67,7 +77,7 @@ If you have any of these, uninstall them, or their features show up twice.
 
 Nine features need Kotlin and Gradle, so they stay away in an IDE without them.
 
-It is made on a Mac, and this page uses Mac keys. Windows is untested.
+It is made on a Mac and tested on Linux, and this page uses Mac keys. Windows is untested.
 
 A few features use parts of the IDE that JetBrains may change without notice, palettes most of all. If a new IDE version breaks something, switch that feature off and [open an issue](https://github.com/adjmunro/toolbelt/issues).
 
