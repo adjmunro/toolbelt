@@ -104,9 +104,15 @@ Code comments and docs are short and plain, in British spelling, without em dash
    git push origin v0.2.1
    ```
 
-[release.yml](.github/workflows/release.yml) stops if the tag, `gradle.properties` and the changelog don't agree, if the commit isn't on `main`, or if a higher version is out. Then it tests and packages the tagged commit, and makes the release with the zip and the `updatePlugins.xml` that IDEs update from. Nothing else publishes: a push to `main` only runs the tests. `./gradlew releaseFiles` makes the same files in `build/release`.
+[release.yml](.github/workflows/release.yml) makes the release from the zip and the `updatePlugins.xml` that the build on `main` made of that commit, so what people get is what was tested. IDEs update from that `updatePlugins.xml`. It stops if:
 
-If it fails before the release is out, fix it on `main` and move the tag there: `git tag -f v0.2.1`, then `git push -f origin v0.2.1`. Once a version is out, leave its tag alone and use a new number.
+- the tag, `gradle.properties` and the changelog don't agree
+- the commit isn't on `main`, or its tests haven't passed there
+- the same or a higher version is out
+
+Nothing else publishes: a push to `main` only runs the tests. `./gradlew releaseFiles` makes the same files in `build/release`.
+
+If it stops before the release is out, fix that and move the tag: `git tag -f v0.2.1`, then `git push -f origin v0.2.1`. Once a version is out, leave its tag alone and use a new number.
 
 [build.yml](.github/workflows/build.yml) runs on every push to `main` and every pull request. It also starts five other IDEs with the plugin and counts the features. When one of those fails, change the table in the README or fix the plugin.
 
