@@ -23,6 +23,7 @@ import org.jetbrains.kotlin.cli.common.arguments.K2JVMCompilerArguments
 import org.jetbrains.kotlin.config.KotlinModuleKind
 import org.jetbrains.kotlin.idea.facet.getOrCreateFacet
 import org.jetbrains.kotlin.idea.facet.initializeIfNeeded
+import org.jetbrains.kotlin.idea.framework.KotlinSdkType
 import org.jetbrains.kotlin.platform.TargetPlatform
 import org.jetbrains.kotlin.platform.jvm.JvmPlatforms
 import org.jetbrains.kotlin.platform.konan.NativePlatforms
@@ -36,6 +37,9 @@ object MultiplatformProjectDescriptor : DefaultLightProjectDescriptor() {
 
     override fun setUpProject(project: Project, handler: SetupHandler) {
         super.setUpProject(project, handler)
+        // The Kotlin plugin adds its own SDK for modules like these, from the background. One that turns up in the middle of a
+        // test counts as a leak. Here before the modules are, it has nothing left to add.
+        KotlinSdkType.setUpIfNeeded()
         // The saved file system can still list folders from an earlier run.
         VfsUtil.markDirtyAndRefresh(false, true, true, root())
         WriteAction.run<Throwable> {
