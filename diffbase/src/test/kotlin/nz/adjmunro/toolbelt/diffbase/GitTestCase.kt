@@ -18,6 +18,7 @@ import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.testFramework.HeavyPlatformTestCase
 import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.TestApplicationManager
+import com.intellij.vfs.AsyncVfsEventsPostProcessorImpl
 import git4idea.GitVcs
 import git4idea.config.GitVcsApplicationSettings
 import git4idea.repo.GitRepository
@@ -25,6 +26,7 @@ import git4idea.repo.GitRepositoryManager
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 
 /** A project whose folder is a real Git repository with one commit. */
@@ -73,8 +75,20 @@ abstract class GitTestCase : HeavyPlatformTestCase() {
     /** What the IDE does by itself a moment after files or refs changed outside of it. */
     protected fun refresh() {
         VfsUtil.markDirtyAndRefresh(false, true, true, *GitRepositoryManager.getInstance(project).repositories.map { it.root }.toTypedArray())
-        inBackground { GitRepositoryManager.getInstance(project).repositories.forEach { it.update() } }
+        inBackground {
+            // The IDE updates the repository for these events on another thread. Whoever is second sees no change
+            // and has nothing to tell, so that thread has to be done first.
+            AsyncVfsEventsPostProcessorImpl.waitEventsProcessed()
+            GitRepositoryManager.getInstance(project).repositories.forEach { it.update() }
+            waitForGitNews()
+        }
         settle()
+    }
+
+    /** An update only queues GIT_REPO_CHANGE for another thread. The queue runs in order, and nothing public waits for it. */
+    private fun waitForGitNews() {
+        val queue = GitRepositoryManager::class.java.getDeclaredField("myUpdateExecutor").apply { isAccessible = true }
+        (queue.get(GitRepositoryManager.getInstance(project)) as ExecutorService).submit {}.get()
     }
 
     protected fun pick(base: Base?, on: GitRepository = repository) {
