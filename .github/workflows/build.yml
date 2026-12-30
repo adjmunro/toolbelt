@@ -1,4 +1,4 @@
-# Builds and tests every push and pull request. A new version number on main becomes a release.
+# Builds and tests every push to main and every pull request. release.yml runs it too, before it publishes a version.
 name: Build
 
 on:
@@ -6,6 +6,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    outputs:
+      version:
+        description: The version that was built. Its files are in the artifact "release".
+        value: ${{ jobs.build.outputs.version }}
 
 permissions:
   contents: read
@@ -13,8 +18,8 @@ permissions:
 jobs:
   build:
     name: Build and test
-    runs-on: macos-latest
-    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -29,15 +34,9 @@ jobs:
         run: echo "version=$(sed -n 's/^version = //p' gradle.properties)" >> "$GITHUB_OUTPUT"
       - name: Install Android Studio
         run: tools/ci/install-studio.sh
-      # The machine has 7 GB. The compilers keep 4 GB between them until they are stopped, and the tests need that.
-      - name: Compile
-        run: |
-          ./gradlew testClasses --max-workers=2
-          ./gradlew --stop
-          pkill -f KotlinCompileDaemon || true
-      # Two at a time, because each module's tests start an IDE of their own.
+      # Two at a time, because each module's tests start an IDE of their own. Xvfb is a screen for the ones that need one.
       - name: Test, verify and package
-        run: ./gradlew check verifyPlugin releaseFiles --max-workers=2
+        run: xvfb-run --auto-servernum ./gradlew check verifyPlugin releaseFiles --max-workers=2
       - name: Unpack the zip, because GitHub zips what it stores
         run: unzip -q "build/release/toolbelt-$VERSION.zip" -d build/plugin
         env:
@@ -48,7 +47,7 @@ jobs:
           name: toolbelt-${{ steps.version.outputs.version }}
           path: build/plugin
           if-no-files-found: error
-      - name: Keep the release files for the jobs below
+      - name: Keep the release files for other jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -64,10 +63,11 @@ jobs:
             **/build/reports/tests
             build/reports/pluginVerifier
 
-  # The table in the README rests on this. It doesn't hold back a release, which is built and tested against Android Studio.
+  # The table in the README rests on this. A release doesn't wait for it, because main has run it on the same commit.
   ides:
     name: ${{ matrix.ide }}
     needs: build
+    if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -114,28 +114,3 @@ jobs:
       - name: Start the IDE and count the features
         if: success() || failure()
         run: python3 tools/ci/load.py ide release/toolbelt-*.zip ${{ matrix.features }}
-
-  release:
-    name: Release
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release
-          path: release
-      - name: Publish the version, if it is a new one
-        run: |
-          if gh release view "v$VERSION" > /dev/null 2>&1; then
-            echo "v$VERSION is out already. A new number in gradle.properties makes a new release."
-          else
-            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Toolbelt $VERSION" \
-              --notes-file release/notes.md "release/toolbelt-$VERSION.zip" release/updatePlugins.xml
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.build.outputs.version }}

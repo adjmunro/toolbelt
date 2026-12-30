@@ -95,11 +95,17 @@ Code comments and docs are short and plain, in British spelling, without em dash
 ## Release a version
 
 1. Add a `## <version> - <date>` section to the top of [CHANGELOG.md](CHANGELOG.md). It becomes the "What's New" text in the IDE and the text of the release.
-2. Put the same number in `gradle.properties`.
-3. Push to `main`.
+2. Put the same number in `gradle.properties`. IDEs only offer a higher number as an update.
+3. Commit, push to `main`, and wait for [the build](https://github.com/adjmunro/toolbelt/actions/workflows/build.yml) to pass.
+4. Tag that commit and push the tag:
 
-[The workflow](.github/workflows/build.yml) tests and packages every push. If there is no release for that number yet, it makes one, with the zip and the `updatePlugins.xml` that IDEs update from. If the number stays the same, nothing is released. `./gradlew releaseFiles` makes the same files in `build/release`.
+   ```zsh
+   git tag v0.2.1
+   git push origin v0.2.1
+   ```
 
-It also starts five other IDEs with the plugin and counts the features. When one of those fails, change the table in the README or fix the plugin.
+[release.yml](.github/workflows/release.yml) stops if the tag, `gradle.properties` and the changelog don't agree. Then it tests and packages the tagged commit, and makes the release with the zip and the `updatePlugins.xml` that IDEs update from. Nothing else publishes: a push to `main` only runs the tests. `./gradlew releaseFiles` makes the same files in `build/release`.
+
+[build.yml](.github/workflows/build.yml) runs on every push to `main` and every pull request. It also starts five other IDEs with the plugin and counts the features. When one of those fails, change the table in the README or fix the plugin.
 
 For a new Android Studio, change the address and checksum in `tools/ci/install-studio.sh`, and the version here.
