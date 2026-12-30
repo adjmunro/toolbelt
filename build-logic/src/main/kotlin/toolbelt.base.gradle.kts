@@ -54,6 +54,12 @@ tasks.withType<PrepareSandboxTask>().configureEach {
     disabledPlugins.add("com.google.tools.ij.aiplugin")
 }
 
+tasks.prepareTestSandbox {
+    // The C++ plugins all need this one. Some time after a project opens, the NDK plugin starts dumb mode. If a test is
+    // highlighting a file by then, the test framework throws, the project stays dumb, and the next wait never ends.
+    disabledPlugins.add("com.intellij.cidr.base")
+}
+
 tasks.test {
     // A test that waits for ever should fail the build, not block it.
     timeout = Duration.ofMinutes(10)
