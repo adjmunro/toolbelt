@@ -12,7 +12,8 @@ project=$1 file=$2 limit=$3
 shift 3
 
 build=$root/build/offscreen
-java=${TOOLBELT_STUDIO:-$HOME/Applications/Android Studio.app}/Contents/jbr/Contents/Home/bin
+studios=($TOOLBELT_STUDIO {$HOME,}/Applications/Android\ Studio.app(N))
+java=$studios[1]/Contents/jbr/Contents/Home/bin
 mkdir -p $build
 if [[ ! $build/agent.jar -nt $here/OffscreenAgent.java ]]; then
   $java/javac -d $build/classes $here/OffscreenAgent.java

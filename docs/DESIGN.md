@@ -4,7 +4,7 @@ One plugin that replaces the third-party plugins credited in [NOTICE.md](../NOTI
 
 ## Platform
 
-- Target: Android Studio 2026.2.3, build 262.10968.63, at `~/Applications/Android Studio.app`. `sinceBuild` is 262. Leave `untilBuild` open.
+- Target: Android Studio 2026.2.3, build 262.10968.63. `sinceBuild` is 262. Leave `untilBuild` open.
 - Kotlin plugin runs in K2 mode. Declare K2 support. Use the Analysis API, never K1 descriptors.
 - Plugin ID `nz.adjmunro.toolbelt`, name "Toolbelt". The name "Rainbow Brackets" can't be used.
 - Kotlin, IntelliJ Platform Gradle Plugin 2.x.

@@ -4,13 +4,13 @@
 
 ## Build it
 
-You need JDK 25 and Android Studio 2026.2.3 in `~/Applications`. The build compiles and tests against that copy, because it is the exact IDE the plugin runs in.
+You need macOS or Linux, JDK 25 and Android Studio 2026.2.3. The build compiles and tests against that copy, because it is the exact IDE the plugin runs in. It looks in `Applications` and `~/Applications` on macOS, and in `~/android-studio`, `/opt` and `/usr/local` on Linux.
 
 ```zsh
 ./gradlew buildPlugin
 ```
 
-The zip ends up in `build/distributions`. If Android Studio is somewhere else, add `-Ptoolbelt.androidStudio="/path/to/Android Studio.app"`.
+The zip ends up in `build/distributions`. If Android Studio is somewhere else, add `-Ptoolbelt.androidStudio="/path/to/it"`.
 
 To run every check, which takes a few minutes:
 

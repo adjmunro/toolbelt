@@ -90,7 +90,7 @@ It does not walk call graphs.
 | `@Suppress("CheckedExceptionsKotlin")` | Inspection ID | Honoured through `alternativeId` |
 | `CsenseCheckedExceptionKotlinV2` + `ignoreRuntimeExceptions`, `ignoreTestExceptions`, `ignoreDeprecated` | Application `PropertiesComponent`, stored only when not the default (`true`) | First two read once on first use. The third is dropped |
 
-This machine has no changed Csense settings, and I found neither dotfile directly under `~/Developer/*`. We keep the dotfiles as our own format: they can be committed, and Csense users need no migration.
+We keep the dotfiles as our own format: they can be committed, and Csense users need no migration.
 
 ## Design
 
