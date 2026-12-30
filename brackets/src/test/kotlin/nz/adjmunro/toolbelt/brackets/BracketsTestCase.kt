@@ -7,10 +7,16 @@ import com.intellij.openapi.editor.impl.DocumentMarkupModel
 import com.intellij.openapi.editor.markup.RangeHighlighter
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /** Reads what the user sees in the open editor. Everything goes through the real daemon pass. */
 abstract class BracketsTestCase : BasePlatformTestCase() {
     protected val settings: BracketsSettings get() = BracketsSettings.getInstance()
+
+    override fun setUp() {
+        super.setUp()
+        settleProjectSystem(project)
+    }
 
     override fun tearDown() {
         try {

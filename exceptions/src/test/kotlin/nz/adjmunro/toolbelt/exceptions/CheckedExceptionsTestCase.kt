@@ -21,6 +21,7 @@ import com.intellij.util.concurrency.AppExecutorUtil
 import java.io.File
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.core.testing.JvmProjectDescriptor
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /** The JDK and stdlib of [JvmProjectDescriptor], plus coroutines, OkHttp, Okio, kotlin.test and JUnit. */
 object LibrariesProjectDescriptor : DefaultLightProjectDescriptor() {
@@ -43,6 +44,7 @@ abstract class CheckedExceptionsTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        settleProjectSystem(project)
         // The inspection reads the source of project functions that take a lambda.
         (myFixture as CodeInsightTestFixtureImpl).allowTreeAccessForAllFiles()
         myFixture.enableInspections(CheckedExceptionsInspection())

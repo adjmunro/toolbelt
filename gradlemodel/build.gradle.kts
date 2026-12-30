@@ -10,6 +10,7 @@ plugins {
 dependencies {
     // The plugin that its tests run in has core's XML too.
     testImplementation(project(":core"))
+    testFixturesImplementation(testFixtures(project(":core")))
     testFixturesCompileOnly(libs.junit)
     intellijPlatform {
         bundledPlugins(

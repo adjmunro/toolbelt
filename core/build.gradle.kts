@@ -7,8 +7,8 @@ plugins {
 
 dependencies {
     intellijPlatform {
-        // For the test fixtures only. core itself must not use Java or Kotlin plugin classes.
-        bundledPlugin("com.intellij.java")
+        // For the test fixtures only. core itself must not use Java, Kotlin or Android plugin classes.
+        bundledPlugins("com.intellij.java", "org.jetbrains.android")
         testFramework(TestFrameworkType.Bundled, configurationName = "testFixturesCompileOnly")
     }
 }

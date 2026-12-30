@@ -11,6 +11,7 @@ import com.intellij.testFramework.PlatformTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import java.awt.event.KeyEvent
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 abstract class BongoCatTestCase : BasePlatformTestCase() {
     internal val cats get() = BongoCats.getInstance()
@@ -21,6 +22,7 @@ abstract class BongoCatTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        settleProjectSystem(project)
         // Without this the test data context has no editor in it, and the listener gets nothing.
         HeadlessDataManager.fallbackToProductionDataManager(testRootDisposable)
         cats.now = { time }

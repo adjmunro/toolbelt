@@ -25,6 +25,7 @@ import com.intellij.testFramework.fixtures.DefaultLightProjectDescriptor
 import com.intellij.testFramework.runInEdtAndWait
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.core.testing.JvmProjectDescriptor
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 import org.jetbrains.jps.model.java.JavaSourceRootType
 import org.jetbrains.kotlin.config.KotlinModuleKind
 import org.jetbrains.kotlin.idea.facet.getOrCreateFacet
@@ -141,6 +142,11 @@ abstract class KmpTestCase : BasePlatformTestCase() {
 
     // The Analysis API refuses to run on the EDT, so the test body runs off it.
     override fun runInDispatchThread() = false
+
+    override fun setUp() {
+        super.setUp()
+        settleProjectSystem(project)
+    }
 
     override fun tearDown() {
         try {

@@ -25,6 +25,7 @@ import com.intellij.testFramework.builders.EmptyModuleFixtureBuilder
 import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import com.intellij.testFramework.fixtures.impl.TempDirTestFixtureImpl
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 import org.jetbrains.plugins.gradle.model.data.GradleSourceSetData
 import org.jetbrains.plugins.gradle.settings.GradleProjectSettings
 import org.jetbrains.plugins.gradle.settings.GradleSettings
@@ -49,6 +50,7 @@ abstract class LinkedGradleTestCase : UsefulTestCase() {
         fixture = factory.createCodeInsightFixture(builder.fixture, TempDirTestFixtureImpl())
         builder.addModule(EmptyModuleFixtureBuilder::class.java).addContentRoot(fixture.tempDirPath)
         fixture.setUp()
+        settleProjectSystem(project)
         fixture.tempDirFixture.findOrCreateDir("sandbox")
         link(rootPath)
     }

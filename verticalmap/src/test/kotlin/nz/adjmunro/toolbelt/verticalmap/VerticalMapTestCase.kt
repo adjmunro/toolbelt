@@ -19,6 +19,7 @@ import java.util.zip.CRC32
 import kotlin.time.Duration
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.core.testing.JvmProjectDescriptor
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 import nz.adjmunro.toolbelt.verticalmap.library.LIBRARIES
 import nz.adjmunro.toolbelt.verticalmap.library.LibraryRule
 import org.jetbrains.kotlin.analysis.api.KaExperimentalApi
@@ -64,6 +65,7 @@ abstract class VerticalMapTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        settleProjectSystem(project)
         addComposePlugin()
     }
 

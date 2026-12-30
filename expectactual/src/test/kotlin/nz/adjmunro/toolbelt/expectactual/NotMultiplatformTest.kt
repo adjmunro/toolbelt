@@ -5,11 +5,17 @@ import com.intellij.openapi.application.runReadActionBlocking
 import com.intellij.testFramework.common.timeoutRunBlocking
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import nz.adjmunro.toolbelt.core.testing.JvmProjectDescriptor
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /** An Android-only or plain JVM project should not notice the feature. */
 class NotMultiplatformTest : BasePlatformTestCase() {
     override fun getProjectDescriptor() = JvmProjectDescriptor
     override fun runInDispatchThread() = false
+
+    override fun setUp() {
+        super.setUp()
+        settleProjectSystem(project)
+    }
 
     fun `test no source sets, no warning and no icon`() {
         myFixture.enableInspections(MissingActualInspection())

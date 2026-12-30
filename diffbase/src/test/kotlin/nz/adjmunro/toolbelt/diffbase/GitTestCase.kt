@@ -28,6 +28,7 @@ import java.nio.file.Path
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutorService
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /** A project whose folder is a real Git repository with one commit. */
 abstract class GitTestCase : HeavyPlatformTestCase() {
@@ -42,6 +43,7 @@ abstract class GitTestCase : HeavyPlatformTestCase() {
         TestApplicationManager.getInstance()
         EditorMouseHoverPopupManager.getInstance()
         super.setUp()
+        settleProjectSystem(project)
         repo = TestRepository(Files.createDirectories(Path.of(project.basePath!!)).toRealPath())
         repo.write(".gitignore", "*.iml\n.idea/\nignored/\n")
         repo.commit("Initial")

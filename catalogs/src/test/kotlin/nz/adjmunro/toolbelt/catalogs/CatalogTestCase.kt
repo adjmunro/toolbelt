@@ -12,6 +12,7 @@ import com.intellij.openapi.util.io.FileUtil
 import com.intellij.testFramework.ExtensionTestUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /**
  * The developer's own Gradle cache, init scripts and local repository, which no test may look at. They stay hidden after a
@@ -31,6 +32,7 @@ abstract class CatalogTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        settleProjectSystem(project)
         // Kotlin refuses to highlight a build script outside a real Gradle project.
         ExtensionTestUtil.maskExtensions(ProblemHighlightFilter.EP_NAME, emptyList(), testRootDisposable)
         OwnCaches.hide()

@@ -46,6 +46,7 @@ import kotlin.io.path.readLines
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /**
  * A project whose root is a real Git repository in a temporary folder. The IDE is told to use a small wrapper
@@ -63,6 +64,7 @@ abstract class GitBlameTestCase : HeavyPlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        settleProjectSystem(project)
         val temp = Files.createTempDirectory("toolbelt-blame").toRealPath()
         VfsRootAccess.allowRootAccess(testRootDisposable, temp.toString())
         repo = Files.createDirectory(temp.resolve("repo"))

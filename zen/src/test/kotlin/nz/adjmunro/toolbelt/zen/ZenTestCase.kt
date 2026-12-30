@@ -20,6 +20,7 @@ import com.intellij.testFramework.replaceService
 import com.intellij.toolWindow.ToolWindowPane
 import com.intellij.util.ui.UIUtil
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +56,7 @@ abstract class ZenTestCase : BasePlatformTestCase() {
         // A run that was killed may have left one, and then the IDE under test starts in zen mode.
         ZenFile.path.toFile().deleteRecursively()
         super.setUp()
+        settleProjectSystem(project)
         before = Bars.current()
         setBars(shownAtFirst)
         project.getService(ZenToolWindows::class.java).loadState(ZenToolWindows.Data())

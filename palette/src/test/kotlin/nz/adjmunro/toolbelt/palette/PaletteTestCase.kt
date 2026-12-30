@@ -19,6 +19,7 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.intellij.testFramework.replaceService
 import com.intellij.toolWindow.ToolWindowPane
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -50,6 +51,7 @@ abstract class PaletteTestCase : BasePlatformTestCase() {
 
     override fun setUp() {
         super.setUp()
+        settleProjectSystem(project)
         scope = CoroutineScope(SupervisorJob())
         project.replaceService(ToolWindowManager::class.java, ToolWindowManagerImpl(project, scope), testRootDisposable)
         manager = ToolWindowManager.getInstance(project) as ToolWindowManagerImpl

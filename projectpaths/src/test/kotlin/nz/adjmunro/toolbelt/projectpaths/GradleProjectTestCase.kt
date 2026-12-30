@@ -23,6 +23,7 @@ import com.intellij.testFramework.fixtures.CodeInsightTestFixture
 import com.intellij.testFramework.fixtures.IdeaTestFixtureFactory
 import com.intellij.testFramework.fixtures.impl.TempDirTestFixtureImpl
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 import org.jetbrains.plugins.gradle.util.GradleConstants
 import org.jetbrains.plugins.gradle.util.gradleIdentityPath
 import org.jetbrains.plugins.gradle.util.gradlePath
@@ -44,6 +45,7 @@ abstract class GradleProjectTestCase : UsefulTestCase() {
         fixture = factory.createCodeInsightFixture(builder.fixture, TempDirTestFixtureImpl())
         builder.addModule(EmptyModuleFixtureBuilder::class.java).addContentRoot(fixture.tempDirPath)
         fixture.setUp()
+        settleProjectSystem(project)
         highlightScriptsWithoutGradle()
         fixture.enableInspections(UnknownProjectPathInspection::class.java)
 

@@ -6,6 +6,7 @@ import com.intellij.testFramework.runInEdtAndGet
 import com.intellij.testFramework.runInEdtAndWait
 import nz.adjmunro.toolbelt.core.ToolbeltSettings
 import nz.adjmunro.toolbelt.core.testing.JvmProjectDescriptor
+import nz.adjmunro.toolbelt.core.testing.settleProjectSystem
 
 /** Runs the IDE's real highlighting passes and reads the hints back out of the editor. */
 abstract class MismatchTestCase : BasePlatformTestCase() {
@@ -13,6 +14,11 @@ abstract class MismatchTestCase : BasePlatformTestCase() {
 
     // The Analysis API refuses to run on the EDT, so the test body runs off it.
     override fun runInDispatchThread() = false
+
+    override fun setUp() {
+        super.setUp()
+        settleProjectSystem(project)
+    }
 
     override fun tearDown() {
         try {
